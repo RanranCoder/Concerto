@@ -32,10 +32,39 @@ class ToolInventoryTest {
             assertThat(tool.descriptor().sensitivity()).isNotNull();
             assertThat(tool.descriptor().contractPolicy().verification()).as(tool.name()).doesNotContain("AUDIT_REMAINING");
         }
+        var coverage = new ArrayList<Map<String, Object>>();
+        for (var tool : registry.all()) {
+            var authorities = new ArrayList<>(tool.requiredPermissions());
+            if (tool.requiresLeader()) authorities.add("article:create");
+            var granted = new ToolContext(null, authorities.stream()
+                    .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList(), null, null);
+            var denied = new ToolContext(null, List.of(), null, null);
+            assertThat(registry.visibleTo(tool, granted)).as(tool.name()).isTrue();
+            assertThat(registry.visibleTo(tool, granted.withMode(ToolContext.MODE_READONLY)))
+                    .as(tool.name()).isEqualTo(!tool.writeOperation());
+            if (!tool.requiredPermissions().isEmpty() || tool.requiresLeader())
+                assertThat(registry.visibleTo(tool, denied)).as(tool.name()).isFalse();
+            var grpc = ToolContractPolicy.workerExposure(tool, true);
+            if (ToolContractPolicy.canOfferToWorker(tool, true)) {
+                assertThat(tool.sensitivity().canEgress()).as(tool.name()).isTrue();
+                assertThat(tool instanceof PersistedInteractionTool).as(tool.name()).isFalse();
+            }
+            coverage.add(Map.of("id", tool.name(), "grpc", grpc, "https", ToolContractPolicy.workerExposure(tool, false),
+                    "permissions", tool.requiredPermissions(), "readonly", grpc == ToolContractPolicy.WorkerExposure.READ));
+        }
+        assertThat(coverage.stream().filter(row -> row.get("grpc") == ToolContractPolicy.WorkerExposure.REVIEW_REQUIRED)
+                .map(row -> row.get("id")))
+                .containsExactlyInAnyOrder("createMember", "createSeatLayout", "draftArticleFromActivity",
+                        "generateActivitySchedule", "previewCreditBatch", "publishAnnouncement");
+        assertThat(coverage.stream().filter(row -> ToolContractPolicy.canOfferToWorker(
+                        registry.find(row.get("id").toString()).orElseThrow(), false)).map(row -> row.get("id")))
+                .containsExactlyInAnyOrder("createActivity", "queryActivityOverview", "queryMyPendingWork");
         var output = Path.of("target/agent-tool-inventory.json");
         Files.createDirectories(output.getParent());
         new com.fasterxml.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
                 .writeValue(output.toFile(), registry.all().stream().map(AgentTool::descriptor).toList());
+        new com.fasterxml.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
+                .writeValue(output.resolveSibling("agent-worker-tool-coverage.json").toFile(), coverage);
         var specs=registry.all().stream().map(t->new com.pams.module.agent.llm.LlmProvider.ToolSpec(t.name(),t.description(),t.parametersSchema())).toList();
         var props=new com.pams.module.agent.config.AgentProperties();
         var ctx=new ToolContext(null,List.of(),null,null);

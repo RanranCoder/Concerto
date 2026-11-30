@@ -1,4 +1,5 @@
 import json
+import re
 import ssl
 import threading
 from contextlib import contextmanager, suppress
@@ -61,7 +62,18 @@ def model_server(cert, key):
                     unblock.wait(timeout=20)
                 text = "补充后的答案 [1]" if "以补充要求为准" in prompt else "知识问答夹具完成 [1]"
                 calls = False
-            elif body.get("tools"):
+            elif "批次七多轮夹具" in prompt:
+                inputs = json.loads(prompt)
+                activity = int(re.search(r"#([0-9]+)", inputs["prompt"])[1])
+                if inputs.get("tool_results"):
+                    name = "draftPlanSections"
+                    arguments = {"activityId": activity, "documentBody": "<p>多轮验证正文</p>", "saveDraft": True}
+                else:
+                    name = "getActivityDetail"
+                    arguments = {"activityId": activity}
+                calls = True
+                text = ""
+            elif body.get("tools") and '"tool_results"' not in prompt:
                 text = ""
                 calls = True
                 if "创建活动" in prompt:

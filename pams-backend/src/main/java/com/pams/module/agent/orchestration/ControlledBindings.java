@@ -39,10 +39,18 @@ public final class ControlledBindings {
         if(!valid)throw new BizException(409,"参数类型不符合实际工具契约");
         if(schema.has("enum")){boolean found=false;for(var allowed:schema.get("enum"))if(allowed.equals(value))found=true;if(!found)throw new BizException(409,"参数枚举无效");}
         if(value.isNumber() && (schema.has("minimum")&&value.decimalValue().compareTo(schema.get("minimum").decimalValue())<0 || schema.has("maximum")&&value.decimalValue().compareTo(schema.get("maximum").decimalValue())>0))throw new BizException(409,"参数超出范围");
-        if(value.isTextual() && (value.asText().length()>16000 || schema.has("maxLength")&&value.asText().length()>schema.get("maxLength").asInt()))throw new BizException(409,"参数超过长度限制");
+        if(value.isTextual() && value.asText().length() > schema.path("maxLength").asInt(16000))
+            throw new BizException(409,"参数超过长度限制");
         if(value.isObject()) {
             for(var required:schema.path("required"))if(!value.has(required.asText()))throw new BizException(409,"缺少必要参数："+required.asText());
-            var fields=value.fields();while(fields.hasNext()){var field=fields.next();var property=schema.path("properties").get(field.getKey());if(property==null)throw new BizException(409,"参数超出能力范围");validate(property,field.getValue(),depth+1);}
+            var fields=value.fields();
+            while(fields.hasNext()){
+                var field=fields.next();
+                var property=schema.path("properties").path(field.getKey());
+                if(property.isMissingNode()) property=schema.path("additionalProperties");
+                if(!property.isObject()) throw new BizException(409,"参数超出能力范围");
+                validate(property,field.getValue(),depth+1);
+            }
         }
         if(value.isArray()){if(value.size()>100 || schema.has("maxItems")&&value.size()>schema.get("maxItems").asInt())throw new BizException(409,"数组超过上限");for(var item:value)validate(schema.path("items"),item,depth+1);}
     }

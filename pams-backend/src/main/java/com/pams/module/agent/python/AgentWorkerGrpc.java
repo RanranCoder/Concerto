@@ -165,6 +165,7 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
             var outcome = switch (result.state()) {
                 case "WAITING_INPUT" -> ToolOutcome.TOOL_OUTCOME_WAITING_FOR_INPUT;
                 case "WAITING_CONFIRM" -> ToolOutcome.TOOL_OUTCOME_WAITING_FOR_CONFIRMATION;
+                case "COMPLETED" -> ToolOutcome.TOOL_OUTCOME_JOB_COMPLETED;
                 default -> ToolOutcome.TOOL_OUTCOME_RETURNED;
             };
             var response = InvokeToolResponse.newBuilder().setOutcome(outcome).setContent(result.content());

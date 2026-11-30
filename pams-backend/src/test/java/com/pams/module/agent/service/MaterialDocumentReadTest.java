@@ -26,6 +26,23 @@ class MaterialDocumentReadTest {
         var second=service.read(ctx,Map.of("materialId",2,"cursor",4,"baseline",baseline));assertThat(second.payload()).containsEntry("hasMore",false);verify(files,times(2)).getReadableRecord(3L,ctx);
         Files.writeString(root.resolve("body.txt"),"并发改动");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2,"cursor",4,"baseline",baseline))).hasMessageContaining("已变化");
     }
+    @Test void storedSourceCannotBeReusedAfterPermissionLossOrFileReplacement() throws Exception {
+        var result = service.read(ctx, Map.of("materialId", 2));
+        var source = new AgentMaterialReadService.Source(2L, (String) result.payload().get("baseline"));
+        assertThat(service.stillReadable(ctx, source)).isTrue();
+        Files.writeString(root.resolve("body.txt"), "内容已替换");
+        assertThat(service.stillReadable(ctx, source)).isFalse();
+        when(files.getReadableRecord(3L, ctx)).thenThrow(new com.pams.common.BizException(404, "文件不存在"));
+        assertThat(service.stillReadable(ctx, source)).isFalse();
+    }
+    @Test void workerEgressMasksDocumentTextWithoutChangingNativeDigests() {
+        String digest = "a".repeat(20) + "13812345678" + "b".repeat(33);
+        var policy = new PolicyGuard();
+        String rendered = "授权原文\n{\"baseline\":\"" + digest + "\",\"text\":\"13812345678\"}";
+        assertThat(policy.egressWorkerToolText(Sensitivity.SENSITIVE, rendered))
+                .contains("\"baseline\":\"" + digest + "\"", "\"text\":\"138****5678\"");
+        assertThat(policy.egressWorkerToolText(Sensitivity.RESTRICTED, rendered)).isNull();
+    }
     @Test void fileDenialTraversalSensitiveKindsAndUnsupportedFormatNeverReturnText(){
         file.setPath("../outside.txt");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("非法");
         file.setBizType("ROSTER");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("开放范围");

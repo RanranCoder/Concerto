@@ -417,21 +417,26 @@ public class TaskGate {
      * @param ctx          执行上下文
      */
     public Map<String, Object> confirm(Long taskId, String confirmToken, ToolContext ctx) {
-        return confirm(taskId, confirmToken, ctx, Confirmation.MANUAL);
+        return confirm(taskId, confirmToken, ctx, Confirmation.MANUAL, Map.of());
     }
 
     Map<String, Object> completeTurnDraft(AgentActionPlan plan, ToolContext ctx) {
-        return confirm(plan.planId(), plan.confirmToken(), ctx, Confirmation.DRAFT);
+        return confirm(plan.planId(), plan.confirmToken(), ctx, Confirmation.DRAFT, Map.of());
     }
 
     Map<String, Object> completeDelegatedTurnAction(String toolName, AgentActionPlan plan, ToolContext ctx) {
         if (delegation == null || !ScopedWriteDelegation.supports(toolName)) return null;
-        return confirm(plan.planId(), plan.confirmToken(), ctx, Confirmation.SCOPED);
+        return confirm(plan.planId(), plan.confirmToken(), ctx, Confirmation.SCOPED, Map.of());
     }
 
-    private enum Confirmation { MANUAL, DRAFT, SCOPED }
+    public Map<String, Object> completeWorkerDraft(AgentActionPlan plan, ToolContext ctx, Map<String, Object> invocation) {
+        return confirm(plan.planId(), plan.confirmToken(), ctx, Confirmation.WORKER_DRAFT, invocation);
+    }
 
-    private Map<String, Object> confirm(Long taskId, String confirmToken, ToolContext ctx, Confirmation confirmation) {
+    private enum Confirmation { MANUAL, DRAFT, SCOPED, WORKER_DRAFT }
+
+    private Map<String, Object> confirm(Long taskId, String confirmToken, ToolContext ctx, Confirmation confirmation,
+                                        Map<String, Object> invocation) {
         AgentTask task = repository.findByIdAndUserId(taskId, ctx.getUserId())
                 .orElseThrow(() -> new BizException(4404, "任务不存在或无权访问"));
 
@@ -458,8 +463,9 @@ public class TaskGate {
         if (!registry.visibleTo(tool, ctx)) throw new BizException(4403,"无权限执行该操作");
         AgentActionPlan plan = readPlan(task);
         Long delegatedFrom = null;
-        if (confirmation == Confirmation.SCOPED) {
-            var claim = delegation.claim(task, plan, ctx);
+        if (confirmation == Confirmation.SCOPED || confirmation == Confirmation.WORKER_DRAFT) {
+            var claim = confirmation == Confirmation.SCOPED ? delegation.claim(task, plan, ctx)
+                    : delegation.claimWorkerDraft(task, plan, ctx, invocation);
             if (claim.isEmpty()) return null;
             delegatedFrom = claim.getAsLong();
         } else {

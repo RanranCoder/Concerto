@@ -27,12 +27,18 @@ import java.util.regex.Pattern;
 public class ScopedWriteDelegation {
     public static final String ARTICLE = "draftArticleFromActivity";
     public static final String SCHEDULE = "generateActivitySchedule";
+    private static final String PLAN_DRAFT = "draftPlanSections";
+    private static final String PLAN_REVISION = "preparePlanRevision";
     private static final String ACTIVITY = "(?:请\\h*)?(?:为|给)活动\\h*[#＃]([1-9][0-9]{0,17})\\h*";
     private static final String DATE = "([0-9]{4}-[0-9]{2}-[0-9]{2})";
     private static final String TIME = "([0-9]{2}:[0-9]{2})";
     private static final String END = "[。！!]?";
     private static final Pattern PERSONAL_ARTICLE = Pattern.compile(ACTIVITY
             + "(?:保存|起草并保存|生成并保存)\\h*(?:一份\\h*)?(?:本人|我的|我自己的)\\h*(?:报道|新闻稿|推文)\\h*草稿" + END);
+    private static final Pattern WORD_DRAFT = Pattern.compile(ACTIVITY
+            + "生成并保存\\h*(?:一份\\h*)?(?:Word\\h*)?策划书草稿" + END);
+    private static final Pattern WORD_REVISION = Pattern.compile("(?:请\\h*)?将策划书\\h*[#＃]([1-9][0-9]{0,17})"
+            + "\\h*修订并另存(?:为)?草稿" + END);
     private static final Pattern SCHEDULE_DRAFT = Pattern.compile(ACTIVITY
             + "(?:保存|生成并保存)\\h*(?:一份\\h*)?" + DATE + "\\h*(?:至|到)\\h*" + DATE
             + "\\h*每天\\h*" + TIME + "\\h*(?:至|到)\\h*" + TIME + "\\h*[，,]?\\h*部门\\h*[#＃]([1-9][0-9]{0,17})"
@@ -63,7 +69,20 @@ public class ScopedWriteDelegation {
      */
     @Transactional
     public OptionalLong claim(AgentTask task, AgentActionPlan plan, ToolContext ctx) {
-        if (!supports(task.getToolName()) || ctx == null || ctx.getLoginUser() == null
+        if (!supports(task.getToolName())) return OptionalLong.empty();
+        return claim(task, plan, ctx, text -> matches(task.getToolName(), text, ctx.getUserId(), plan, drafts.arguments(plan)));
+    }
+
+    @Transactional
+    public OptionalLong claimWorkerDraft(AgentTask task, AgentActionPlan plan, ToolContext ctx,
+                                         Map<String, Object> invocation) {
+        return claim(task, plan, ctx, text -> matchesWorkerDraft(task.getToolName(), text, plan,
+                drafts.arguments(plan), invocation));
+    }
+
+    private OptionalLong claim(AgentTask task, AgentActionPlan plan, ToolContext ctx,
+                               java.util.function.Predicate<String> matches) {
+        if (ctx == null || ctx.getLoginUser() == null
                 || ctx.isReadonly() || ctx.isKb() || ctx.getRunId() != null || ctx.getWorkItemId() != null
                 || task.getRunId() != null || task.getWorkItemId() != null
                 || ctx.getRequestId() == null || ctx.getStreamId() == null || ctx.getConversationId() == null
@@ -92,7 +111,7 @@ public class ScopedWriteDelegation {
         if (!Objects.equals(userMessage.getConversationId(), ctx.getConversationId())
                 || !Objects.equals(userMessage.getOrgId(), request.getOrgId())
                 || userMessage.getId() == null
-                || !matches(task.getToolName(), userMessage.getContent(), ctx.getUserId(), plan, drafts.arguments(plan))) {
+                || !matches.test(userMessage.getContent())) {
             return OptionalLong.empty();
         }
         if (tasks.claimOwned(task.getId(), AgentTask.PENDING_CONFIRM, AgentTask.RUNNING,
@@ -103,6 +122,23 @@ public class ScopedWriteDelegation {
         request.setDelegatedTaskId(task.getId());
         requests.save(request);
         return OptionalLong.of(userMessage.getId());
+    }
+
+    static boolean matchesWorkerDraft(String tool, String text, AgentActionPlan plan,
+                                      Map<String, Object> prepared, Map<String, Object> invocation) {
+        if (text == null || text.length() > 2000 || !Boolean.TRUE.equals(invocation.get("saveDraft"))
+                || !plan.reversible() || plan.total() < 1
+                || (plan.skipped() != null && !plan.skipped().isEmpty())) return false;
+        String command = text.strip().lines().reduce((previous, current) -> current).orElse("").strip();
+        if (PLAN_DRAFT.equals(tool)) {
+            var draft = WORD_DRAFT.matcher(command);
+            return draft.matches() && Boolean.TRUE.equals(prepared.get("nativeWordDraft"))
+                    && same(prepared.get("activityId"), draft.group(1));
+        }
+        if (!PLAN_REVISION.equals(tool)) return false;
+        var revision = WORD_REVISION.matcher(command);
+        return revision.matches() && invocation.get("edits") instanceof List<?>
+                && same(invocation.get("planId"), revision.group(1));
     }
 
     static boolean matches(String tool, String text, Long userId, AgentActionPlan plan, Map<String, Object> prepared) {

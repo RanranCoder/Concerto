@@ -55,7 +55,6 @@ import java.util.UUID;
 public class PythonAgentJobs {
     private static final Set<String> ACTIVE = Set.of("QUEUED", "RUNNING");
     private static final Set<String> WAITING = Set.of("WAITING_INPUT", "WAITING_CONFIRM");
-    private static final Set<String> MODEL_TOOLS = Set.of("queryMyPendingWork", "queryActivityOverview", "createActivity");
     private static final int[] RETRY_SECONDS = {30, 120, 600};
     private final JdbcTemplate db;
     private final AgentEventPublisher events;
@@ -73,6 +72,7 @@ public class PythonAgentJobs {
     private final ChatRefsResolver refsResolver;
     private final CollaborationRouter collaboration;
     private final KbPipeline knowledge;
+    private final com.pams.module.agent.service.AgentMaterialReadService materials;
     private final ObjectMapper json = new ObjectMapper();
     private final tools.jackson.databind.json.JsonMapper knowledgeJson = new tools.jackson.databind.json.JsonMapper();
     private final boolean exportCredentials;
@@ -91,6 +91,7 @@ public class PythonAgentJobs {
                            ConversationStore conversations, PolicyGuard policy, AgentProviderService providers,
                            ToolRegistry registry, TaskGate taskGate, TenantAuthorizationService authorization,
                            ChatRefsResolver refsResolver, CollaborationRouter collaboration, KbPipeline knowledge,
+                           com.pams.module.agent.service.AgentMaterialReadService materials,
                            @Value("${pams.agent.python.org-ids:}") List<Long> organizations,
                            @Value("${pams.agent.python.model-org-ids:}") List<Long> modelOrganizations,
                            @Value("${pams.agent.python.write-org-ids:}") List<Long> writeOrganizations,
@@ -111,6 +112,7 @@ public class PythonAgentJobs {
         this.refsResolver = refsResolver;
         this.collaboration = collaboration;
         this.knowledge = knowledge;
+        this.materials = materials;
         this.organizations = List.copyOf(organizations);
         this.modelOrganizations = List.copyOf(modelOrganizations);
         this.writeOrganizations = List.copyOf(writeOrganizations);
@@ -326,6 +328,10 @@ public class PythonAgentJobs {
         if (job == null || !job.model() || ToolContext.MODE_KB.equals(job.mode())) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
+        if (operation != null && !materialSourcesReadable(job)) {
+            terminal(job, "FAILED", identity.username(), false);
+            return null;
+        }
         boolean replay = operation != null && receipt(job, input.lease(), "turn", operation, hash) != null;
         if (!exportCredentials || (!replay && db.update(
                 "UPDATE agent_python_job SET model_calls = model_calls + 1 WHERE id = ? AND model_calls < 12", id) == 0)) {
@@ -359,7 +365,7 @@ public class PythonAgentJobs {
     private List<ToolSpec> modelTools(Job job, boolean grpc) {
         var ctx = toolContext(job);
         return registry.visibleTools(ctx).stream()
-                .filter(tool -> canOffer(tool, grpc))
+                .filter(tool -> ToolContractPolicy.canOfferToWorker(tool, grpc))
                 .map(tool -> new ToolSpec(tool.name(), tool.description(), tool.parametersSchema())).toList();
     }
 
@@ -426,31 +432,30 @@ public class PythonAgentJobs {
         var replay = receipt(job, call.lease(), "tool", operation, hash);
         if (replay != null) {
             var previous = decodeReceipt(replay, RpcToolOutput.class);
-            if (previous.actionId() == null && (!job.leaseLive() || job.attempt() != call.lease().attempt()
+            if (previous.actionId() == null && !"COMPLETED".equals(previous.state())
+                    && (!job.leaseLive() || job.attempt() != call.lease().attempt()
                     || !call.lease().lease_token().equals(job.leaseToken())))
                 throw new BizException(409, "执行租约已失效");
+            if (previous.material() != null && !materials.stillReadable(toolContext(job), previous.material()))
+                throw new BizException(409, "附件已变化或不可访问");
             return previous;
         }
         var descriptor = registry.find(call.name()).map(AgentTool::descriptor).orElse(null);
         if (descriptor == null || !descriptor.schemaVersion().equals(schemaVersion))
             throw new BizException(400, "工具契约版本无效");
-        var output = modelTool(id, call, true);
-        if (output == null) return null;
-        Job current = output.waiting() ? lock(id) : null;
-        // action_id and status are written by the same transaction as this receipt.
-        Long action = output.waiting() ? db.queryForObject(
-                "SELECT action_id FROM agent_python_job WHERE id = ?", Long.class, id) : null;
-        var result = new RpcToolOutput(output.content(), current == null ? "RETURNED" : current.status(), action);
+        var result = modelTool(id, call, true);
+        if (result == null) return null;
         saveReceipt(id, call.lease(), "tool", operation, hash, result);
         return result;
     }
 
     @Transactional
     public ToolOutput modelTool(UUID id, ToolCall call) {
-        return modelTool(id, call, false);
+        var output = modelTool(id, call, false);
+        return output == null ? null : new ToolOutput(output.content(), WAITING.contains(output.state()));
     }
 
-    private ToolOutput modelTool(UUID id, ToolCall call, boolean grpc) {
+    private RpcToolOutput modelTool(UUID id, ToolCall call, boolean grpc) {
         if (call.name() == null || call.arguments() == null || (!grpc && (call.arguments().size() > 10
                 || call.arguments().values().stream().anyMatch(value -> !(value instanceof Number)
                         && !(value instanceof String text && text.length() <= 200)))))
@@ -461,10 +466,14 @@ public class PythonAgentJobs {
         if (!ready(job, identity) || !leaseLive(id)) return null;
         var ctx = toolContext(job);
         var tool = registry.find(call.name())
-                .filter(candidate -> canOffer(candidate, grpc) && registry.visibleTo(candidate, ctx)).orElse(null);
-        if (tool == null) return new ToolOutput("工具不可用或结果受限。");
+                .filter(candidate -> ToolContractPolicy.canOfferToWorker(candidate, grpc) && registry.visibleTo(candidate, ctx)).orElse(null);
+        if (tool == null) return new RpcToolOutput("工具不可用或结果受限。");
+        if (tool.writeOperation() && !materialSourcesReadable(job)) {
+            terminal(job, "FAILED", identity.username(), false);
+            return new RpcToolOutput("附件已变化或不可访问。", "COMPLETED", null, null);
+        }
         if (db.update("UPDATE agent_python_job SET tool_calls = tool_calls + 1 WHERE id = ? AND tool_calls < 8", id) == 0)
-            return new ToolOutput("工具调用达到上限。");
+            return new RpcToolOutput("工具调用达到上限。");
         ToolResult result;
         try {
             if (grpc) ControlledBindings.validate(
@@ -472,26 +481,40 @@ public class PythonAgentJobs {
             result = registry.dispatch(tool.name(), ctx, call.arguments());
         } catch (BizException | java.time.DateTimeException | IllegalArgumentException
                  | org.springframework.security.access.AccessDeniedException invalid) {
-            return new ToolOutput("工具参数或权限校验未通过。");
+            return new RpcToolOutput("工具参数或权限校验未通过。");
         }
         if (tool.writeOperation() && (result.needsInput() || result.plan() != null))
-            return pause(job, ctx, tool, result, call.arguments());
-        var text = policy.egressText(Sensitivity.max(Sensitivity.SENSITIVE, tool.sensitivity()), tool.toLlmText(ctx, result));
+            return prepareAction(job, ctx, tool, result, call.arguments(), grpc);
+        var sensitivity = Sensitivity.max(Sensitivity.SENSITIVE, tool.sensitivity());
+        var rendered = tool.toLlmText(ctx, result);
+        var text = grpc ? policy.egressWorkerToolText(sensitivity, rendered) : policy.egressText(sensitivity, rendered);
         int budget = grpc ? tool.descriptor().contractPolicy().modelResultCharacterBudget() : 2000;
-        return new ToolOutput(text == null ? "工具结果受限。" : bounded(text, budget));
+        var source = grpc && "readMaterialDocument".equals(tool.name()) && result.isOk()
+                ? new com.pams.module.agent.service.AgentMaterialReadService.Source(
+                        ((Number) result.payload().get("materialId")).longValue(), (String) result.payload().get("baseline"))
+                : null;
+        return new RpcToolOutput(text == null ? "工具结果受限。" : bounded(text, budget), "RETURNED", null, source);
     }
 
-    private boolean canOffer(AgentTool tool, boolean grpc) {
-        if (!tool.sensitivity().canEgress()) return false;
-        if (MODEL_TOOLS.contains(tool.name())) return true;
-        return grpc && !(tool instanceof PersistedInteractionTool) && ToolContractPolicy.hasReviewedObjectScope(tool)
-                && (!tool.writeOperation() || ToolContractPolicy.durableReceipt(tool.name()));
-    }
-
-    private ToolOutput pause(Job job, ToolContext ctx, AgentTool tool, ToolResult result, Map<String, Object> arguments) {
+    private RpcToolOutput prepareAction(Job job, ToolContext ctx, AgentTool tool, ToolResult result,
+                                         Map<String, Object> arguments, boolean grpc) {
         var raw = result.plan();
         var plan = raw == null ? null : taskGate.createPlan(ctx, tool, raw.summary(), raw.total(), raw.items(),
                 raw.skipped(), raw.detailLines(), raw.reversible(), raw.preview());
+        if (grpc && plan != null && tool instanceof com.pams.module.agent.core.WriteAgentTool draft
+                && draft.saveDraftInTurn(arguments)) {
+            var receipt = taskGate.completeWorkerDraft(plan, ctx, arguments);
+            if (receipt != null) {
+                var identity = authority(job);
+                if ("SUCCESS".equals(receipt.get("status"))) {
+                    finishSuccess(job, identity, "已保存策划书 Word 草稿，可在活动详情的策划书中继续编辑。", "python",
+                            false, List.of(), draftReferences(receipt));
+                } else {
+                    terminal(job, "FAILED", identity.username(), false);
+                }
+                return new RpcToolOutput("草稿操作已结算。", "COMPLETED", plan.planId(), null);
+            }
+        }
         var form = plan != null ? null : taskGate.createForm(ctx, tool, result.form(), arguments);
         String status = form == null ? "WAITING_CONFIRM" : "WAITING_INPUT";
         long action = plan != null ? plan.planId() : ((Number) form.get("taskId")).longValue();
@@ -516,7 +539,14 @@ public class PythonAgentJobs {
                 events.clear(job.stream());
             }
         });
-        return new ToolOutput("需要用户处理待办。", true);
+        return new RpcToolOutput("需要用户处理待办。", status, action, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> draftReferences(Map<String, Object> receipt) {
+        if (receipt.get("result") instanceof Map<?, ?> result && result.get("references") instanceof List<?> refs)
+            return (List<Map<String, Object>>) refs;
+        return List.of();
     }
 
     public boolean ownsAction(long action, ToolContext ctx) {
@@ -557,6 +587,7 @@ public class PythonAgentJobs {
             return result;
         }
         if (!"WAITING_CONFIRM".equals(job.status())) throw new BizException(409, "确认状态已变化");
+        if (!materialSourcesReadable(job)) throw new BizException(409, "附件已变化或不可访问，请重新发起");
         var result = new java.util.LinkedHashMap<>(taskGate.confirm(action, token,
                 ctx.derive(job.conversation(), job.stream()).withRequestId(job.request())));
         if (!"SUCCESS".equals(result.get("status"))) {
@@ -686,6 +717,10 @@ public class PythonAgentJobs {
         var authority = authority(job);
         if (!ready(job, authority) || !leaseLive(id)) return false;
 
+        if ("SUCCESS".equals(completion.status()) && !materialSourcesReadable(job)) {
+            terminal(job, "FAILED", authority.username(), false);
+            return true;
+        }
         switch (completion.status()) {
             case "RETRY" -> retry(job, authority.username());
             case "FAILED" -> terminal(job, "FAILED", authority.username(), true);
@@ -752,8 +787,13 @@ public class PythonAgentJobs {
 
     private void finishSuccess(Job job, Authority identity, String reply, String provider, boolean degraded,
                                List<Map<String, Object>> citations) {
+        finishSuccess(job, identity, reply, provider, degraded, citations, List.of());
+    }
+
+    private void finishSuccess(Job job, Authority identity, String reply, String provider, boolean degraded,
+                               List<Map<String, Object>> citations, List<Map<String, Object>> references) {
         var message = conversations.save(job.conversation(), AgentMessage.ROLE_ASSISTANT, reply, Sensitivity.NORMAL,
-                null, null, List.of(), job.stream(), provider, null, job.mode(), citations);
+                null, null, references, job.stream(), provider, null, job.mode(), citations);
         conversations.touch(job.conversation());
         terminal(job, "SUCCESS", identity.username(), false);
         var extra = new java.util.LinkedHashMap<String, Object>();
@@ -762,6 +802,7 @@ public class PythonAgentJobs {
         extra.put("degraded", degraded);
         extra.put("provider", provider);
         if (!citations.isEmpty()) extra.put("citations", citations);
+        if (!references.isEmpty()) extra.put("references", references);
         afterCommit(() -> {
             try {
                 events.publish(identity.username(), AgentStreamEvent.messageDelta(job.stream(), 0, 0, reply));
@@ -770,6 +811,19 @@ public class PythonAgentJobs {
                 events.clear(job.stream());
             }
         });
+    }
+
+    private boolean materialSourcesReadable(Job job) {
+        if (!grpcEnabled || !job.model()) return true;
+        var sources = db.query("""
+                SELECT DISTINCT response->'material'->>'materialId', response->'material'->>'baseline'
+                FROM agent_worker_rpc_receipt WHERE job_id = ? AND attempt = ? AND operation = 'tool'
+                  AND response->'material'->>'baseline' IS NOT NULL
+                """, (rs, row) -> new com.pams.module.agent.service.AgentMaterialReadService.Source(
+                rs.getLong(1), rs.getString(2)), job.id(), job.attempt());
+        if (sources.isEmpty()) return true;
+        var ctx = toolContext(job);
+        return sources.stream().allMatch(source -> materials.stillReadable(ctx, source));
     }
 
     private String receipt(Job job, LeaseProof proof, String kind, UUID operation, String hash) {

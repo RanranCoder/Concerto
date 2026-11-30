@@ -53,6 +53,10 @@ public final class PythonJobContract {
         public ToolOutput(String content) { this(content, false); }
         @Override public String toString() { return "ToolOutput[redacted]"; }
     }
-    public record RpcToolOutput(String content, String state, Long actionId) {}
+    public record RpcToolOutput(String content, String state, Long actionId,
+                                com.pams.module.agent.service.AgentMaterialReadService.Source material) {
+        public RpcToolOutput(String content) { this(content, "RETURNED", null, null); }
+        @Override public String toString() { return "RpcToolOutput[state=" + state + "]"; }
+    }
     public record Continuation(String requestId, String streamId, long conversationId) {}
 }

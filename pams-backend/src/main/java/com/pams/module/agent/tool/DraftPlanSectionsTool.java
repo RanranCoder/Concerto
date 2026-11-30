@@ -91,7 +91,7 @@ public class DraftPlanSectionsTool implements WriteAgentTool {
         return ToolArgs.schema("object", ToolArgs.map(
                 "activityId", ToolArgs.prop("integer", "活动 ID，可省略；与 activityName 二选一"),
                 "activityName", ToolArgs.prop("string", ActivityResolver.NAME_DESC),
-                "documentBody", ToolArgs.prop("string", "完整策划书正文，自由结构，无固定章节要求；优先使用此参数"),
+                "documentBody", Map.of("type", "string", "description", "完整策划书正文，自由结构；优先使用此参数", "maxLength", 64000),
                 "saveDraft", ToolArgs.prop("boolean", "用户委托保存 Word 草稿时设为 true。只生成草稿版本，不提交审核"),
                 "background", ToolArgs.prop("string", "「活动背景」正文（你撰写的）"),
                 "purpose", ToolArgs.prop("string", "「活动目的」正文（你撰写的）"),

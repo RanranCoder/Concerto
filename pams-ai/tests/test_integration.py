@@ -28,6 +28,7 @@ from model_server import (
     model_server,
 )
 from scheduling_acceptance import verify_scheduling
+from worker_business_acceptance import verify_draft, verify_material, verify_revision
 
 from concerto.contracts.agent.v1 import agent_pb2 as agent_rpc
 from concerto.contracts.agent.v1.agent_pb2_grpc import AgentWorkerServiceStub
@@ -374,7 +375,8 @@ ssl_options.fail_if_no_peer_cert = false
                 INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
                 SELECT 1, u.role_id, p.id, 'ORG' FROM pams.sys_user u CROSS JOIN pams.permission p
                 WHERE u.id = {uid} AND p.code IN ('activity:view', 'activity:create', 'kb:read', 'kb:index:manage',
-                    'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish')
+                    'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish',
+                    'plan:view', 'plan:edit', 'material:view', 'file:view')
                 """)
             assert internal.get("health").json() == {"schema_version": 1}
             assert internal.get("knowledge/v1/health").json() == {"schema_version": 1}
@@ -800,9 +802,16 @@ ssl_options.fail_if_no_peer_cert = false
                 assert refused.status_code == 403
                 wait(lambda: dbjob(denied_id)["status"] == "REVOKED")
                 assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 撤权活动'") == "0"
-                stop(drain_worker)
                 if worker_grpc:
                     activity_id = int(sql("SELECT id FROM pams.activity WHERE name = 'Python 确认活动'"))
+                    multi = submit(f"批次七多轮夹具\n为活动 #{activity_id} 生成并保存 Word 策划书草稿", mode="standard")
+                    multi_id = multi["requestId"]
+                    saved = wait(lambda: (row := dbjob(multi_id))["status"] == "SUCCESS" and row, timeout=30)
+                    assert (saved["model_calls"], saved["tool_calls"]) == (3, 2)
+                    assert sql(f"SELECT count(*) FROM pams.activity_plan WHERE activity_id={activity_id} "
+                               "AND status='DRAFT' AND document_file_id IS NOT NULL") == "1"
+                stop(drain_worker)
+                if worker_grpc:
                     probe = submit("验证 gRPC 操作回执", refs=[{"type": "activity", "id": activity_id}])
                     delivery = asyncio.run(inspect_model_delivery(dbjob(probe["requestId"])["id"], requeue=False))
                     with worker_channel(worker_target, cert, agent_token) as channel:
@@ -810,6 +819,16 @@ ssl_options.fail_if_no_peer_cert = false
                         preview = submit("验证 gRPC 写入预览回执", mode="standard")
                         delivery = asyncio.run(inspect_model_delivery(dbjob(preview["requestId"])["id"], requeue=False))
                         verify_agent_rpc_preview(AgentWorkerServiceStub(channel), delivery, sql)
+                        def queued(message, mode="readonly"):
+                            accepted = submit(message, mode=mode)
+                            job = dbjob(accepted["requestId"])
+                            return accepted, asyncio.run(inspect_model_delivery(job["id"], requeue=False))
+
+                        stub = AgentWorkerServiceStub(channel)
+                        plan_id = verify_draft(stub, claim_agent_rpc, queued, public, sql, activity_id, explicit=True)
+                        verify_revision(stub, claim_agent_rpc, queued, public, sql, plan_id)
+                        verify_draft(stub, claim_agent_rpc, queued, public, sql, activity_id, explicit=False)
+                        verify_material(stub, claim_agent_rpc, queued, rejects_rpc, sql, tmp_path, uid)
 
             for path in logs:
                 raw = path.read_bytes()

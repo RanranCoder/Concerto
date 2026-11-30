@@ -26,4 +26,16 @@ class ControlledBindingsTest {
         assertThatThrownBy(()->ControlledBindings.validate(json.valueToTree(nested),json.valueToTree(Map.of("changes",List.of("B"))),0)).hasMessageContaining("枚举");
         assertThatThrownBy(()->ControlledBindings.validate(json.valueToTree(schema),json.valueToTree(Map.of("id",1,"privilege",true)),0)).hasMessageContaining("范围");
     }
+    @Test void workerSchemaAcceptsTypedScheduleBaselinesAndBoundedDraftBody() {
+        var json = new ObjectMapper();
+        var schedule = json.valueToTree(new com.pams.module.agent.tool.PrepareSchedulePublicationTool(null).parametersSchema());
+        ControlledBindings.validate(schedule, json.valueToTree(Map.of("scheduleIds", List.of(42),
+                "baselines", Map.of("42", "a".repeat(64)))), 0);
+        assertThatThrownBy(() -> ControlledBindings.validate(schedule, json.valueToTree(Map.of(
+                "scheduleIds", List.of(42), "baselines", Map.of("42", 123))), 0)).hasMessageContaining("类型");
+        var draft = json.valueToTree(new com.pams.module.agent.tool.DraftPlanSectionsTool(null, null, null).parametersSchema());
+        ControlledBindings.validate(draft, json.valueToTree(Map.of("documentBody", "x".repeat(20000))), 0);
+        assertThatThrownBy(() -> ControlledBindings.validate(draft, json.valueToTree(
+                Map.of("documentBody", "x".repeat(64001))), 0)).hasMessageContaining("长度");
+    }
 }

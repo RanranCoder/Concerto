@@ -65,4 +65,24 @@ public record ToolContractPolicy(String objectAuthorization,String resultScope,S
         return !UNREVIEWED_OBJECT_SCOPE.equals(of(tool).objectAuthorization());
     }
     public static boolean durableReceipt(String name){return RECEIPT_WRITES.contains(name);}
+
+    public enum WorkerExposure { READ, PREPARE, INTERACTION, RESTRICTED, REVIEW_REQUIRED }
+
+    public static WorkerExposure workerExposure(AgentTool tool, boolean grpc) {
+        if (!tool.sensitivity().canEgress()) return WorkerExposure.RESTRICTED;
+        if (tool instanceof PersistedInteractionTool) return WorkerExposure.INTERACTION;
+        boolean available = switch (tool.name()) {
+            case "queryMyPendingWork", "queryActivityOverview", "createActivity" -> true;
+            case "draftPlanSections" -> grpc;
+            default -> grpc && hasReviewedObjectScope(tool)
+                    && (!tool.writeOperation() || durableReceipt(tool.name()));
+        };
+        if (!available) return WorkerExposure.REVIEW_REQUIRED;
+        return tool.writeOperation() ? WorkerExposure.PREPARE : WorkerExposure.READ;
+    }
+
+    public static boolean canOfferToWorker(AgentTool tool, boolean grpc) {
+        var exposure = workerExposure(tool, grpc);
+        return exposure == WorkerExposure.READ || exposure == WorkerExposure.PREPARE;
+    }
 }

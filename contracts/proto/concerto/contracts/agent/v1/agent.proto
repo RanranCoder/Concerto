@@ -160,6 +160,8 @@ enum ToolOutcome {
   TOOL_OUTCOME_RETURNED = 1;
   TOOL_OUTCOME_WAITING_FOR_INPUT = 2;
   TOOL_OUTCOME_WAITING_FOR_CONFIRMATION = 3;
+  // Java settled the job and recorded the authorized draft action.
+  TOOL_OUTCOME_JOB_COMPLETED = 4;
 }
 
 message InvokeToolResponse {

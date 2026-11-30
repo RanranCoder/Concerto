@@ -42,6 +42,8 @@ public class PolicyGuard {
      * 更长的数字串（如 18 位身份证）由 {@link #ID_CARD} 先处理，不会被这里误伤。
      */
     private static final Pattern STUDENT_NO = Pattern.compile("(?<!\\d)(\\d{4})\\d{4,6}(\\d{2})(?!\\d)");
+    private static final Pattern TOOL_DIGEST = Pattern.compile(
+            "\"(?:baseline|hash|documentRef|previewFingerprint)\"\\s*:\\s*\"[0-9a-f]{64}\"");
 
     /**
      * 裁决该工具结果能否进入 LLM 上下文。
@@ -87,6 +89,21 @@ public class PolicyGuard {
             return mask(text);
         }
         return text;
+    }
+
+    /** Keep native digests round-trippable when a hexadecimal value contains a long run of digits. */
+    public String egressWorkerToolText(Sensitivity level, String text) {
+        if (level != Sensitivity.SENSITIVE || text == null) return egressText(level, text);
+        int json = text.indexOf('\n') + 1;
+        if (json == 0 || !text.startsWith("{", json)) return mask(text);
+        var allowed = TOOL_DIGEST.matcher(text).region(json, text.length());
+        var masked = new StringBuilder();
+        int start = 0;
+        while (allowed.find()) {
+            masked.append(mask(text.substring(start, allowed.start()))).append(allowed.group());
+            start = allowed.end();
+        }
+        return masked.append(mask(text.substring(start))).toString();
     }
 
     /**

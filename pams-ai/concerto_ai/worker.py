@@ -46,6 +46,7 @@ STUB_REPLY = "Python 规则模式已处理本轮请求。"
 
 
 class WorkerClient:
+    tool_rounds = 1
     def __init__(self, http: httpx.AsyncClient):
         self.http = http
 
@@ -79,6 +80,7 @@ class WorkerClient:
 
 
 class GrpcWorkerClient:
+    tool_rounds = 3
     def __init__(self, channel):
         self.stub = AgentWorkerServiceStub(channel)
 
@@ -171,7 +173,8 @@ class GrpcWorkerClient:
         ), retry=True)
         if response.outcome == agent.TOOL_OUTCOME_RETURNED:
             return response.content
-        if response.outcome in (agent.TOOL_OUTCOME_WAITING_FOR_INPUT, agent.TOOL_OUTCOME_WAITING_FOR_CONFIRMATION):
+        if response.outcome in (agent.TOOL_OUTCOME_WAITING_FOR_INPUT, agent.TOOL_OUTCOME_WAITING_FOR_CONFIRMATION,
+                                agent.TOOL_OUTCOME_JOB_COMPLETED):
             return None
         raise CallbackUnavailable()
 

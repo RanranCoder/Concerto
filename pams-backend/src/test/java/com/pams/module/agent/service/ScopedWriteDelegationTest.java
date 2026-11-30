@@ -12,6 +12,26 @@ class ScopedWriteDelegationTest {
     private final AgentActionPlan draft = new AgentActionPlan(1L, "草稿", 1, List.of(), List.of(), List.of(), true, "test");
 
     @Test
+    void workerDraftRequiresAnExplicitFinalCommandAndThePreparedObject() {
+        var prepared = Map.<String, Object>of("activityId", 123L, "nativeWordDraft", true);
+        var invocation = Map.<String, Object>of("saveDraft", true);
+        var command = "为活动 #123 生成并保存 Word 策划书草稿";
+        assertThat(ScopedWriteDelegation.matchesWorkerDraft("draftPlanSections", "主题：测试\n" + command,
+                draft, prepared, invocation)).isTrue();
+        for (var text : List.of("解释这句话：" + command, command + "并提交", command + "\n只预览",
+                command.replace("123", "321"))) {
+            assertThat(ScopedWriteDelegation.matchesWorkerDraft("draftPlanSections", text, draft, prepared, invocation))
+                    .isFalse();
+        }
+        assertThat(ScopedWriteDelegation.matchesWorkerDraft("draftPlanSections", command, draft,
+                Map.of("activityId", 123L), invocation)).isFalse();
+        assertThat(ScopedWriteDelegation.matchesWorkerDraft("preparePlanRevision", "将策划书 #7 修订并另存为草稿",
+                draft, Map.of(), Map.of("planId", 7L, "saveDraft", true, "edits", List.of(Map.of("after", "新正文"))))).isTrue();
+        assertThat(ScopedWriteDelegation.matchesWorkerDraft("preparePlanRevision", "将策划书 #8 修订并另存为草稿",
+                draft, Map.of(), Map.of("planId", 7L, "saveDraft", true, "edits", List.of(Map.of("after", "新正文"))))).isFalse();
+    }
+
+    @Test
     void personalArticleDelegationCannotBeInheritedFromAQuoteOrBroadenedToAnotherOwner() {
         var ownDraft = Map.<String, Object>of("activityId", 123L, "authorId", 7L, "articleType", "REPORT");
         var directive = "为活动 #123 保存一份本人报道草稿";

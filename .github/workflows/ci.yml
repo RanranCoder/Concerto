@@ -59,7 +59,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: agent-tool-inventory
-          path: pams-backend/target/agent-tool-inventory.json
+          path: |
+            pams-backend/target/agent-tool-inventory.json
+            pams-backend/target/agent-worker-tool-coverage.json
           if-no-files-found: error
 
   redis-integration:
