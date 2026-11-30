@@ -41,6 +41,11 @@ if [[ -n $schema_range ]]; then
   wait_options=(--wait --wait-timeout 120)
 fi
 "${compose[@]}" up -d --no-build --no-deps --pull never "${wait_options[@]}" "${services[@]}"
+if [[ -n $schema_range ]]; then
+  # Refresh the upstream address when Compose keeps Web and replaces the backend.
+  "${compose[@]}" exec -T web nginx -s reload
+fi
+
 for attempt in {1..60}; do
   if [[ $(curl --fail --silent --connect-timeout 2 --max-time 5 "$ready_url") == ready ]]; then
     content_type=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
