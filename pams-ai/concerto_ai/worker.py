@@ -27,7 +27,7 @@ from .contracts import (
     ToolSpec,
 )
 from .model import ModelFailure
-from .orchestration import run_model
+from .orchestration import run_knowledge, run_model
 from .worker_transport import (
     CallbackUnavailable,
     Fenced,
@@ -41,6 +41,7 @@ from .worker_transport import (
 LOG = logging.getLogger("concerto.worker")
 QUEUE = "concerto.agent.python.v1.work"
 MODEL_QUEUE = "concerto.agent.python.v2.work"
+KNOWLEDGE_QUEUE = "concerto.agent.python.knowledge.v1.work"
 STUB_REPLY = "Python 规则模式已处理本轮请求。"
 
 
@@ -81,12 +82,13 @@ class GrpcWorkerClient:
     def __init__(self, channel):
         self.stub = AgentWorkerServiceStub(channel)
 
-    async def claim(self, delivery: Delivery | ModelDelivery) -> Lease | None:
+    async def claim(self, delivery: Delivery | ModelDelivery, *, knowledge_answer: bool = False) -> Lease | None:
         model = isinstance(delivery, ModelDelivery)
         response = await rpc(self.stub.ClaimJob, agent.ClaimJobRequest(
             job_id=str(delivery.job_id), event_id=str(delivery.event_id), org_id=delivery.org_id,
             dispatch_version=delivery.dispatch_version, dispatch_schema_version=delivery.schema_version,
             trace_id=str(delivery.trace_id), kind=agent.JOB_KIND_MODEL if model else agent.JOB_KIND_RULE,
+            knowledge_answer=knowledge_answer,
         ))
         if not response.HasField("lease"):
             return None
@@ -116,18 +118,10 @@ class GrpcWorkerClient:
         ), retry=True)
         directory = await rpc(self.stub.ListTools, agent.ListToolsRequest(lease=lease), retry=True)
         response = await rpc(self.stub.GetModelConnection, agent.GetModelConnectionRequest(lease=lease), retry=True)
-        connection = response.connection
-        protocols = {
-            agent.MODEL_PROTOCOL_RESPONSES: "openai_responses",
-            agent.MODEL_PROTOCOL_CHAT_COMPLETIONS: "openai_chat_completions",
-        }
         roles = {agent.CONTEXT_ROLE_USER: "USER", agent.CONTEXT_ROLE_ASSISTANT: "ASSISTANT"}
         try:
             return ModelTurn(
-                connection=ModelConnection(credential={
-                    "protocol": protocols[connection.protocol], "base_url": connection.base_url,
-                    "model": connection.model, "api_key": connection.api_key,
-                }, addresses=list(connection.addresses)),
+                connection=self._model_connection(response.connection),
                 history=[ContextMessage(role=roles[item.role], content=item.content) for item in turn.history],
                 summary=turn.summary if turn.HasField("summary") else None,
                 tools=[ToolSpec(name=spec.tool.tool_id, schema_version=spec.tool.schema_version,
@@ -136,6 +130,33 @@ class GrpcWorkerClient:
             )
         except (ValueError, KeyError):
             raise CallbackUnavailable() from None
+
+    @staticmethod
+    def _model_connection(connection):
+        protocols = {
+            agent.MODEL_PROTOCOL_RESPONSES: "openai_responses",
+            agent.MODEL_PROTOCOL_CHAT_COMPLETIONS: "openai_chat_completions",
+        }
+        try:
+            return ModelConnection(credential={
+                "protocol": protocols[connection.protocol], "base_url": connection.base_url,
+                "model": connection.model, "api_key": connection.api_key,
+            }, addresses=list(connection.addresses))
+        except (KeyError, ValueError):
+            raise CallbackUnavailable() from None
+
+    async def knowledge_turn(self, job, proof):
+        turn_id = str(uuid4())
+        response = await rpc(self.stub.PrepareKnowledgeAnswer, agent.PrepareKnowledgeAnswerRequest(
+            lease=self._lease(job, proof), turn_id=turn_id,
+        ), timeout=12, retry=True)
+        if not response.HasField("model_input"):
+            return turn_id, None
+        turn = response.model_input
+        return turn_id, (self._model_connection(turn.connection), [
+            {"role": "system", "content": turn.system_prompt},
+            *({"role": "user", "content": prompt} for prompt in turn.user_messages),
+        ])
 
     async def invoke(self, job, proof, tool, arguments, call_id):
         try:
@@ -155,10 +176,12 @@ class GrpcWorkerClient:
         raise CallbackUnavailable()
 
     async def complete(self, job, proof, result):
-        await rpc(self.stub.CompleteJob, agent.CompleteJobRequest(
+        response = await rpc(self.stub.CompleteJob, agent.CompleteJobRequest(
             lease=self._lease(job, proof), operation_id=str(uuid4()),
             status=agent.CompletionStatus.Value("COMPLETION_STATUS_" + result["status"]), reply=result.get("reply"),
+            knowledge_turn_id=result.get("knowledge_turn_id"),
         ), retry=True)
+        return response.knowledge_replan
 
 
 def _legacy_arguments(arguments: dict) -> bool:
@@ -173,8 +196,14 @@ def _legacy_arguments(arguments: dict) -> bool:
 async def execute(
     client: WorkerClient | GrpcWorkerClient, delivery: Delivery | ModelDelivery, delay: float,
     model_tls: ssl.SSLContext | None = None,
+    *, knowledge_answer: bool = False,
 ) -> None:
-    lease = await client.claim(delivery)
+    if knowledge_answer:
+        if not isinstance(client, GrpcWorkerClient):
+            raise InvalidCallback()
+        lease = await client.claim(delivery, knowledge_answer=True)
+    else:
+        lease = await client.claim(delivery)
     if lease is None:
         return
     proof = LeaseProof.from_lease(delivery, lease).model_dump(mode="json")
@@ -182,6 +211,9 @@ async def execute(
     await client.progress(job, proof)
 
     async def compute():
+        if knowledge_answer:
+            await run_knowledge(client, job, proof, model_tls)
+            return None
         if isinstance(delivery, ModelDelivery):
             return await run_model(client, job, proof, lease.prompt, model_tls)
         await asyncio.sleep(delay)
@@ -217,13 +249,13 @@ async def execute(
 
 async def process(
     message: aio_pika.abc.AbstractIncomingMessage, client: WorkerClient | GrpcWorkerClient, delay: float,
-    *, model_tls: ssl.SSLContext | None = None, model_queue: bool = False,
+    *, model_tls: ssl.SSLContext | None = None, model_queue: bool = False, knowledge_answer: bool = False,
 ) -> None:
     async with message.process(requeue=True, ignore_processed=True):
         try:
             if len(message.body) > 4096:
                 raise ValueError
-            delivery_type = ModelDelivery if model_queue else Delivery
+            delivery_type = ModelDelivery if model_queue or knowledge_answer else Delivery
             delivery = delivery_type.model_validate_json(message.body)
             if (str(delivery.event_id) != message.message_id or delivery.trace_id != delivery.job_id
                     or max(delivery.org_id, delivery.dispatch_version) >= 2**63):
@@ -233,7 +265,7 @@ async def process(
             await message.reject(requeue=False)
             return
         try:
-            await execute(client, delivery, delay, model_tls)
+            await execute(client, delivery, delay, model_tls, knowledge_answer=knowledge_answer)
         except Fenced:
             pass
         except InvalidCallback:
@@ -260,6 +292,7 @@ async def worker() -> None:
     delay = float(os.environ.get("PAMS_AI_STUB_DELAY_SECONDS", "0"))
     tls = ssl.create_default_context(cafile=ca)
     model_enabled = os.environ.get("PAMS_AI_MODEL_WORKER_ENABLED", "false").lower() == "true"
+    knowledge_enabled = os.environ.get("PAMS_AI_KB_ANSWER_WORKER_ENABLED", "false").lower() == "true"
     model_tls = ssl.create_default_context(cafile=os.environ.get("PAMS_AI_MODEL_CA_FILE") or None) if model_enabled else None
     if urlsplit(broker).scheme != "amqps":
         raise ValueError("Worker messaging requires AMQPS")
@@ -268,28 +301,31 @@ async def worker() -> None:
     logging.getLogger("aio_pika").setLevel(logging.CRITICAL)
     logging.getLogger("aiormq").setLevel(logging.CRITICAL)
     async with callback_transport(tls) as (transport, connection):
+        if knowledge_enabled and (not model_enabled or transport != "grpc"):
+            raise ValueError("Knowledge answers require the gRPC model worker")
         client = GrpcWorkerClient(connection) if transport == "grpc" else WorkerClient(connection)
         slots = asyncio.Semaphore(concurrency)
 
-        async def consume(message, model_queue=False):
+        async def consume(message, **queue_options):
             async with slots:
-                await process(message, client, delay, model_tls=model_tls, model_queue=model_queue)
+                await process(message, client, delay, model_tls=model_tls, **queue_options)
 
         while True:
             try:
                 connection = await aio_pika.connect(broker, ssl_context=tls, timeout=5)
                 async with connection:
-                    channel = await connection.channel()
-                    await channel.set_qos(prefetch_count=concurrency)
-                    queue = await channel.get_queue(QUEUE, ensure=False)
-                    await queue.consume(consume)
-                    channels = [channel]
+                    consumers = [(QUEUE, consume)]
                     if model_enabled:
-                        model_channel = await connection.channel()
-                        await model_channel.set_qos(prefetch_count=concurrency)
-                        model_queue = await model_channel.get_queue(MODEL_QUEUE, ensure=False)
-                        await model_queue.consume(partial(consume, model_queue=True))
-                        channels.append(model_channel)
+                        consumers.append((MODEL_QUEUE, partial(consume, model_queue=True)))
+                    if knowledge_enabled:
+                        consumers.append((KNOWLEDGE_QUEUE, partial(consume, knowledge_answer=True)))
+                    channels = []
+                    for name, consumer in consumers:
+                        channel = await connection.channel()
+                        await channel.set_qos(prefetch_count=concurrency)
+                        queue = await channel.get_queue(name, ensure=False)
+                        await queue.consume(consumer)
+                        channels.append(channel)
                     LOG.info("Agent worker consuming deliveries model_queue=%s", model_enabled)
                     await wait_for_broker_close(connection, channels)
             except (aio_pika.exceptions.AMQPException, OSError, TimeoutError):

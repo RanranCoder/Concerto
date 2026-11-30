@@ -64,6 +64,8 @@ pams:
       org-ids: ${PAMS_AGENT_PYTHON_ORG_IDS:}
       model-org-ids: ${PAMS_AGENT_PYTHON_MODEL_ORG_IDS:}
       write-org-ids: ${PAMS_AGENT_PYTHON_WRITE_ORG_IDS:}
+      kb-org-ids: ${PAMS_AGENT_PYTHON_KB_ORG_IDS:}
+      kb-worker-enabled: ${PAMS_AI_KB_ANSWER_WORKER_ENABLED:false}
       tls-port: ${PAMS_AGENT_PYTHON_TLS_PORT:8444}
       tls-cert: ${PAMS_AGENT_PYTHON_TLS_CERT:}
       tls-key: ${PAMS_AGENT_PYTHON_TLS_KEY:}

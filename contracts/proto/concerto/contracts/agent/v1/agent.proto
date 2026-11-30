@@ -12,6 +12,7 @@ service AgentWorkerService {
   rpc GetModelConnection(GetModelConnectionRequest) returns (GetModelConnectionResponse);
   rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
   rpc PrepareModelTurn(PrepareModelTurnRequest) returns (PrepareModelTurnResponse);
+  rpc PrepareKnowledgeAnswer(PrepareKnowledgeAnswerRequest) returns (PrepareKnowledgeAnswerResponse);
   rpc InvokeTool(InvokeToolRequest) returns (InvokeToolResponse);
   rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
 }
@@ -30,6 +31,8 @@ message ClaimJobRequest {
   uint32 dispatch_schema_version = 5;
   string trace_id = 6;
   JobKind kind = 7;
+  // Set only for deliveries from the dedicated knowledge answer queue.
+  bool knowledge_answer = 8;
 }
 
 message AgentLease {
@@ -127,6 +130,22 @@ message PrepareModelTurnResponse {
   optional string summary = 2;
 }
 
+message PrepareKnowledgeAnswerRequest {
+  AgentLease lease = 1;
+  string turn_id = 2;
+}
+
+message PrepareKnowledgeAnswerResponse {
+  // Absent when Java can finish without a model call.
+  KnowledgeModelInput model_input = 1;
+}
+
+message KnowledgeModelInput {
+  ModelConnection connection = 1;
+  string system_prompt = 2;
+  repeated string user_messages = 3;
+}
+
 message InvokeToolRequest {
   AgentLease lease = 1;
   ToolRef tool = 2;
@@ -162,6 +181,10 @@ message CompleteJobRequest {
   string operation_id = 2;
   CompletionStatus status = 3;
   optional string reply = 4;
+  optional string knowledge_turn_id = 5;
 }
 
-message CompleteJobResponse {}
+message CompleteJobResponse {
+  // Java accepted new steering input and discarded the preceding answer.
+  bool knowledge_replan = 1;
+}

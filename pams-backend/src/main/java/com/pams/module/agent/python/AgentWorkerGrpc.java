@@ -14,6 +14,7 @@ import com.pams.module.agent.python.PythonJobContract.Delivery;
 import com.pams.module.agent.python.PythonJobContract.LeaseProof;
 import com.pams.module.agent.python.PythonJobContract.ModelInput;
 import com.pams.module.agent.python.PythonJobContract.ToolCall;
+import com.pams.module.agent.provider.AgentProviderService.WorkerModelConnection;
 import io.grpc.stub.StreamObserver;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
@@ -54,7 +55,7 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
                 default -> throw new IllegalArgumentException("Invalid job kind");
             };
             var lease = jobs.claim(id, new Delivery(event, id, request.getDispatchVersion(), request.getOrgId(),
-                    type, request.getDispatchSchemaVersion(), uuid(request.getTraceId())));
+                    type, request.getDispatchSchemaVersion(), uuid(request.getTraceId())), request.getKnowledgeAnswer());
             if (lease == null) return ClaimJobResponse.getDefaultInstance();
             return ClaimJobResponse.newBuilder()
                     .setLease(AgentLease.newBuilder().setJobId(id.toString()).setEventId(event.toString())
@@ -86,16 +87,20 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
         withLease(request.getLease(), observer, (id, proof) -> {
             var connection = jobs.modelConnection(id, proof);
             if (connection == null) throw fenced();
-            var credential = connection.credential();
-            var protocol = switch (credential.protocol()) {
-                case "openai_responses" -> ModelProtocol.MODEL_PROTOCOL_RESPONSES;
-                case "openai_chat_completions" -> ModelProtocol.MODEL_PROTOCOL_CHAT_COMPLETIONS;
-                default -> throw new IllegalStateException("Unsupported model protocol");
-            };
-            return GetModelConnectionResponse.newBuilder().setConnection(ModelConnection.newBuilder()
-                    .setProtocol(protocol).setBaseUrl(credential.base_url()).setModel(credential.model())
-                    .setApiKey(credential.api_key()).addAllAddresses(connection.addresses())).build();
+            return GetModelConnectionResponse.newBuilder().setConnection(wireConnection(connection)).build();
         });
+    }
+
+    private static ModelConnection wireConnection(WorkerModelConnection connection) {
+        var credential = connection.credential();
+        var protocol = switch (credential.protocol()) {
+            case "openai_responses" -> ModelProtocol.MODEL_PROTOCOL_RESPONSES;
+            case "openai_chat_completions" -> ModelProtocol.MODEL_PROTOCOL_CHAT_COMPLETIONS;
+            default -> throw new IllegalStateException("Unsupported model protocol");
+        };
+        return ModelConnection.newBuilder().setProtocol(protocol).setBaseUrl(credential.base_url())
+                .setModel(credential.model()).setApiKey(credential.api_key())
+                .addAllAddresses(connection.addresses()).build();
     }
 
     @Override
@@ -136,6 +141,21 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
     }
 
     @Override
+    public void prepareKnowledgeAnswer(PrepareKnowledgeAnswerRequest request,
+                                       StreamObserver<PrepareKnowledgeAnswerResponse> observer) {
+        withLease(request.getLease(), observer, (id, proof) -> {
+            var turn = jobs.prepareKnowledgeAnswer(id, proof, uuid(request.getTurnId()), hash(request));
+            if (turn == null) throw fenced();
+            if (turn.connection() == null) return PrepareKnowledgeAnswerResponse.getDefaultInstance();
+            return PrepareKnowledgeAnswerResponse.newBuilder().setModelInput(KnowledgeModelInput.newBuilder()
+                    .setConnection(wireConnection(turn.connection()))
+                    .setSystemPrompt(turn.messages().getFirst().content())
+                    .addAllUserMessages(turn.messages().subList(1, turn.messages().size()).stream()
+                            .map(com.pams.module.agent.llm.LlmProvider.ChatMessage::content).toList())).build();
+        });
+    }
+
+    @Override
     public void invokeTool(InvokeToolRequest request, StreamObserver<InvokeToolResponse> observer) {
         withLease(request.getLease(), observer, (id, proof) -> {
             var tool = request.getTool();
@@ -162,9 +182,11 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
                 case COMPLETION_STATUS_FAILED -> "FAILED";
                 default -> throw new IllegalArgumentException("Invalid completion status");
             };
-            if (!jobs.complete(id, new Completion(proof, status, request.hasReply() ? request.getReply() : null),
-                    uuid(request.getOperationId()), hash(request))) throw fenced();
-            return CompleteJobResponse.getDefaultInstance();
+            var replan = jobs.complete(id, new Completion(proof, status, request.hasReply() ? request.getReply() : null),
+                    uuid(request.getOperationId()), hash(request),
+                    request.hasKnowledgeTurnId() ? uuid(request.getKnowledgeTurnId()) : null);
+            if (replan == null) throw fenced();
+            return CompleteJobResponse.newBuilder().setKnowledgeReplan(replan).build();
         });
     }
 

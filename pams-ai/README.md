@@ -33,7 +33,7 @@ Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目�
 - 合并 `docker-compose.postgresql.yml` 和 `docker-compose.agent-python.yml`。通过 `PAMS_RABBIT_HOST` 和 `PAMS_RABBIT_PORT` 指定内部网络可达的 AMQPS Broker。Java 使用可发布与声明拓扑的账号和 PKCS#12 信任库，Worker 使用仅能消费工作队列的账号和 CA 文件。Java Worker 接口与 Python API 分别配置服务令牌，服务证书 SAN 覆盖实际 DNS 名。Python API 容器以 UID 10001 读取自己的证书文件，各内部 TLS 端口都只在服务网开放。
 - 用 `PAMS_AGENT_PYTHON_ORG_IDS` 配置 stub 组织，用 `PAMS_AGENT_PYTHON_MODEL_ORG_IDS` 配置模型测试组织。模型路由需要 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`、`PAMS_AI_MODEL_WORKER_ENABLED=true` 及组织已选用的 HTTPS 服务商。Worker 的 RabbitMQ 账号需要能够消费 v2 工作队列，使用私有 CA 时可设置容器内的 `PAMS_AI_MODEL_CA_FILE`。模型测试组织没有默认服务商时，只读请求使用 stub。
 - `PAMS_AGENT_PYTHON_WRITE_ORG_IDS` 必须是模型组织列表的子集，默认留空。开启后，试点标准模式的写能力限于创建活动，并由 Java 确认门禁执行。续跑使用同一服务商版本，只开放读工具。
-- 清空三个 Agent 组织列表可停止新聊天进入 Python。保留 Worker、凭据导出和原服务商版本处理既有任务。退出 Worker 前同时检查 `QUEUED`、`RUNNING`、`WAITING_INPUT` 和 `WAITING_CONFIRM`，确认类任务仍可能登记续跑。
+- 清空 Agent stub、模型、写入和问答组织列表可停止新聊天进入 Python。保留 Worker、凭据导出和原服务商版本处理既有任务。退出 Worker 前同时检查 `QUEUED`、`RUNNING`、`WAITING_INPUT` 和 `WAITING_CONFIRM`，确认类任务仍可能登记续跑。
 
 [Compose 配置](../docker-compose.agent-python.yml) · [数据库迁移](../scripts/postgresql/README.md) · [生产放量与在途任务处置](../docs/Concerto-批次4生产放量操作手册.md)
 
@@ -59,6 +59,10 @@ docker compose -f docker-compose.postgresql.yml -f docker-compose.agent-python.y
 Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选择 `https` 或 `grpc`，默认 `https`。独立运行时在每个 Worker 设置 `PAMS_AI_JAVA_TRANSPORT=grpc`、`PAMS_AI_JAVA_GRPC_URL=https://<Java 主机>:<端口>`、相应的服务令牌及 `PAMS_AI_CA_FILE`。可通过切回 HTTPS 并重建对应 Worker 回退协议。RabbitMQ 投递和任务状态由同一套 Java 服务维护。
 
 [批次 3 接口、兼容配置与验收](../docs/Concerto-平台升级-批次3.md)
+
+## 知识库问答推理
+
+为 gRPC 模型 Worker 设置 `PAMS_AI_KB_ANSWER_WORKER_ENABLED=true`，再用 `PAMS_AGENT_PYTHON_KB_ORG_IDS` 选择已启用 Python 模型的组织。默认关闭。Java 按当前权限检索和回填引用，Python 只运行本轮生成。执行中补充指令会触发重新检索。清空问答组织名单将新问答切回 Java，停用 Worker 前先处理已经受理的任务。 [批次 5 配置与回退](../docs/Concerto-平台升级-批次5.md)
 
 ## 知识库计算与重建
 

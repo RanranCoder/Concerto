@@ -30,6 +30,11 @@ def model_server(cert, key):
                     unblock.wait(timeout=20)
                 text = "协调摘要包含合成号码 13912345678"
                 calls = False
+            elif "【资料】" in prompt:
+                if "暂停知识问答夹具" in prompt:
+                    unblock.wait(timeout=20)
+                text = "补充后的答案 [1]" if "以补充要求为准" in prompt else "知识问答夹具完成 [1]"
+                calls = False
             elif body.get("tools"):
                 text = ""
                 calls = True

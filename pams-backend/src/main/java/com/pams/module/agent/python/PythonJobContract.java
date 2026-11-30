@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.pams.module.agent.provider.AgentProviderService.WorkerModelConnection;
+import com.pams.module.agent.llm.LlmProvider.ChatMessage;
 
 public final class PythonJobContract {
     private PythonJobContract() {}
@@ -41,6 +42,9 @@ public final class PythonJobContract {
     public record ModelTurn(WorkerModelConnection connection, List<ContextMessage> history, String summary,
                             List<ToolSpec> tools) {
         @Override public String toString() { return "ModelTurn[redacted]"; }
+    }
+    public record KnowledgeTurn(WorkerModelConnection connection, List<ChatMessage> messages) {
+        @Override public String toString() { return "KnowledgeTurn[redacted]"; }
     }
     public record ToolCall(LeaseProof lease, String name, Map<String, Object> arguments) {
         @Override public String toString() { return "ToolCall[name=" + name + "]"; }

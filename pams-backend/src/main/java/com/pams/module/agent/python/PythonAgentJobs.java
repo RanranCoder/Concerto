@@ -20,6 +20,9 @@ import com.pams.module.agent.orchestration.ControlledBindings;
 import com.pams.module.agent.orchestration.CollaborationRouter;
 import com.pams.module.agent.service.AgentRequestService;
 import com.pams.module.agent.service.ConversationStore;
+import com.pams.module.agent.service.KbPipeline;
+import com.pams.module.agent.service.LongTermMemory;
+import com.pams.module.agent.service.SteeringInput;
 import com.pams.module.agent.service.TaskGate;
 import com.pams.module.agent.stream.AgentEventPublisher;
 import com.pams.module.agent.stream.AgentStreamEvent;
@@ -63,14 +66,18 @@ public class PythonAgentJobs {
     private final List<Long> organizations;
     private final List<Long> modelOrganizations;
     private final List<Long> writeOrganizations;
+    private final List<Long> knowledgeOrganizations;
     private final ToolRegistry registry;
     private final TaskGate taskGate;
     private final TenantAuthorizationService authorization;
     private final ChatRefsResolver refsResolver;
     private final CollaborationRouter collaboration;
+    private final KbPipeline knowledge;
     private final ObjectMapper json = new ObjectMapper();
+    private final tools.jackson.databind.json.JsonMapper knowledgeJson = new tools.jackson.databind.json.JsonMapper();
     private final boolean exportCredentials;
     private final boolean grpcEnabled;
+    private final boolean knowledgeWorkerEnabled;
     private final int leaseSeconds;
 
     record Job(UUID id, String request, long org, long user, long authzVersion, long conversation,
@@ -78,16 +85,19 @@ public class PythonAgentJobs {
                boolean leaseLive, boolean deadlineLive, String prompt, Long provider, Long providerVersion,
                int inputVersion, boolean model, String history) {}
     record Authority(String username, boolean authorized, boolean cancelled) {}
+    record KnowledgeWork(UUID turnId, int cursor, KbPipeline.PreparedAnswer answer) {}
 
     public PythonAgentJobs(JdbcTemplate db, AgentEventPublisher events, AgentRequestService requests,
                            ConversationStore conversations, PolicyGuard policy, AgentProviderService providers,
                            ToolRegistry registry, TaskGate taskGate, TenantAuthorizationService authorization,
-                           ChatRefsResolver refsResolver, CollaborationRouter collaboration,
+                           ChatRefsResolver refsResolver, CollaborationRouter collaboration, KbPipeline knowledge,
                            @Value("${pams.agent.python.org-ids:}") List<Long> organizations,
                            @Value("${pams.agent.python.model-org-ids:}") List<Long> modelOrganizations,
                            @Value("${pams.agent.python.write-org-ids:}") List<Long> writeOrganizations,
+                           @Value("${pams.agent.python.kb-org-ids:}") List<Long> knowledgeOrganizations,
                            @Value("${pams.agent.python.export-credentials:false}") boolean exportCredentials,
                            @Value("${pams.worker.grpc.enabled:false}") boolean grpcEnabled,
+                           @Value("${pams.agent.python.kb-worker-enabled:false}") boolean knowledgeWorkerEnabled,
                            @Value("${pams.agent.python.lease-seconds:30}") int leaseSeconds) {
         this.db = db;
         this.events = events;
@@ -100,15 +110,22 @@ public class PythonAgentJobs {
         this.authorization = authorization;
         this.refsResolver = refsResolver;
         this.collaboration = collaboration;
+        this.knowledge = knowledge;
         this.organizations = List.copyOf(organizations);
         this.modelOrganizations = List.copyOf(modelOrganizations);
         this.writeOrganizations = List.copyOf(writeOrganizations);
+        this.knowledgeOrganizations = List.copyOf(knowledgeOrganizations);
         this.exportCredentials = exportCredentials;
         this.grpcEnabled = grpcEnabled;
+        this.knowledgeWorkerEnabled = knowledgeWorkerEnabled;
         if (!this.modelOrganizations.isEmpty() && !exportCredentials)
             throw new IllegalStateException("Python model routing requires task credential export");
         if (!this.modelOrganizations.containsAll(this.writeOrganizations))
             throw new IllegalStateException("Python write pilot requires the organization's model routing");
+        if ((knowledgeWorkerEnabled && !grpcEnabled)
+                || (!this.knowledgeOrganizations.isEmpty()
+                    && (!knowledgeWorkerEnabled || !this.modelOrganizations.containsAll(this.knowledgeOrganizations))))
+            throw new IllegalStateException("Python knowledge routing requires its gRPC worker and the organization's model routing");
         if (leaseSeconds < 6 || leaseSeconds > 120) throw new IllegalArgumentException("Invalid Python job lease duration");
         this.leaseSeconds = leaseSeconds;
         if (!Boolean.TRUE.equals(db.queryForObject("""
@@ -119,8 +136,10 @@ public class PythonAgentJobs {
     }
 
     public boolean routes(String message, ToolContext ctx, List<Map<String, Object>> refs, boolean collab) {
-        if (ctx.isKb() || (!refs.isEmpty() && !grpcEnabled)) return false;
         long org = ctx.getLoginUser().getOrgId();
+        if (ctx.isKb()) return knowledgeOrganizations.contains(org) && refs.isEmpty()
+                && !LongTermMemory.isCommand(message) && providers.workerProvider(org) != null;
+        if (!refs.isEmpty() && !grpcEnabled) return false;
         if (!refs.isEmpty() && (!modelOrganizations.contains(org) || providers.workerProvider(org) == null)) return false;
         if (ctx.isReadonly()) return organizations.contains(org) || modelOrganizations.contains(org);
         return writeOrganizations.contains(org) && providers.workerProvider(org) != null
@@ -155,6 +174,7 @@ public class PythonAgentJobs {
             throw new BizException(409, "模型配置已变化，请重新发起");
         var attached = refsResolver.resolve(refs, bound);
         queue(request, ctx.getMode(), prompt, model, provider, null);
+        if (ctx.isKb()) requests.openSteering(stream);
         conversations.save(conversation.getId(), AgentMessage.ROLE_USER, message, Sensitivity.NORMAL, null,
                 null, attached.references(), stream, null, null, ctx.getMode(), null);
         conversations.touch(conversation.getId());
@@ -183,7 +203,7 @@ public class PythonAgentJobs {
                 request.getConversationId(), request.getStreamId(), mode, prompt,
                 provider == null ? null : provider.id(), provider == null ? null : provider.version(),
                 model ? "MODEL" : "STUB", model ? 2 : 1,
-                model ? snapshotHistory(request.getConversationId()) : null, parent);
+                model && !ToolContext.MODE_KB.equals(mode) ? snapshotHistory(request.getConversationId()) : null, parent);
         dispatch(id, 1, "work", 0);
     }
 
@@ -194,12 +214,19 @@ public class PythonAgentJobs {
 
     @Transactional
     public Lease claim(UUID id, Delivery delivery) {
+        return claim(id, delivery, false);
+    }
+
+    @Transactional
+    public Lease claim(UUID id, Delivery delivery, boolean knowledgeAnswer) {
         if (delivery == null || !delivery.supported() || !id.equals(delivery.job_id()) || !id.equals(delivery.trace_id()))
             throw new BizException(400, "任务契约无效");
         Job job = lock(id);
         if (job == null || job.org() != delivery.org_id() || job.dispatch() != delivery.dispatch_version()
                 || job.inputVersion() != delivery.schema_version() || !"QUEUED".equals(job.status())
                 || !matchesEvent(job, delivery.event_id())) return null;
+        if (knowledgeAnswer != ToolContext.MODE_KB.equals(job.mode()) || knowledgeAnswer && !knowledgeWorkerEnabled)
+            throw new BizException(400, "任务队列类型无效");
         var authority = authority(job);
         if (!ready(job, authority)) return null;
         UUID token = UUID.randomUUID();
@@ -209,7 +236,7 @@ public class PythonAgentJobs {
                 WHERE id = ? AND deadline > clock_timestamp()
                 """, token, leaseSeconds, id);
         if (claimed == 0) return null;
-        return new Lease(job.attempt() + 1, token, job.inputVersion(), job.prompt(), leaseSeconds / 3);
+        return new Lease(job.attempt() + 1, token, job.inputVersion(), knowledgeAnswer ? "" : job.prompt(), leaseSeconds / 3);
     }
 
     @Transactional
@@ -262,7 +289,7 @@ public class PythonAgentJobs {
     @Transactional
     public WorkerModelConnection modelConnection(UUID id, LeaseProof proof) {
         Job job = leased(id, proof);
-        if (job == null || !job.model() || !exportCredentials) return null;
+        if (job == null || !job.model() || !exportCredentials || ToolContext.MODE_KB.equals(job.mode())) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
         try {
@@ -278,7 +305,8 @@ public class PythonAgentJobs {
         Job job = leased(id, proof);
         if (job == null || !job.model()) return null;
         var identity = authority(job);
-        return ready(job, identity) && leaseLive(id) ? modelTools(job, true) : null;
+        if (!ready(job, identity) || !leaseLive(id)) return null;
+        return ToolContext.MODE_KB.equals(job.mode()) ? List.of() : modelTools(job, true);
     }
 
     String toolVersion(String name) {
@@ -295,7 +323,7 @@ public class PythonAgentJobs {
         if (input.summary() != null && input.summary().length() > 1000)
             throw new BizException(400, "模型摘要过长");
         Job job = leased(id, input.lease());
-        if (job == null || !job.model()) return null;
+        if (job == null || !job.model() || ToolContext.MODE_KB.equals(job.mode())) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
         boolean replay = operation != null && receipt(job, input.lease(), "turn", operation, hash) != null;
@@ -336,6 +364,63 @@ public class PythonAgentJobs {
     }
 
     @Transactional
+    public KnowledgeTurn prepareKnowledgeAnswer(UUID id, LeaseProof proof, UUID operation, String hash) {
+        var job = leased(id, proof);
+        if (job == null || !job.model() || !ToolContext.MODE_KB.equals(job.mode())) return null;
+        var identity = authority(job);
+        if (!ready(job, identity) || !leaseLive(id)) return null;
+        boolean replay = receipt(job, proof, "turn", operation, hash) != null;
+        var instructions = requests.steeringAfter(job.stream(), 0, false);
+        var ctx = toolContext(job);
+        var previous = knowledgeWork(job);
+        if (replay && (previous == null || !previous.turnId().equals(operation))) {
+            // A newer turn may already own this lease. Replaying an old operation cannot start another model call.
+            throw new BizException(409, "知识问答轮次已变化");
+        }
+        int cursor = replay ? previous.cursor() : instructions.size();
+        var question = SteeringInput.appendTo(job.prompt(), instructions.subList(0, cursor));
+        var prepared = previous != null && previous.cursor() == cursor
+                ? previous.answer() : knowledge.prepare(question, ctx);
+        var reviewed = knowledge.review(prepared, ctx);
+        var work = new KnowledgeWork(operation, cursor, reviewed);
+        if (!work.equals(previous)) {
+            try {
+                db.update("UPDATE agent_python_job SET context_history = ? WHERE id = ?",
+                        knowledgeJson.writeValueAsString(work), id);
+            } catch (tools.jackson.core.JacksonException ex) {
+                throw new IllegalStateException("Cannot save the approved knowledge input", ex);
+            }
+        }
+        if (!leaseLive(id)) return null;
+        var connection = reviewed.fragments().isEmpty() ? null : workerKnowledgeConnection(job, identity, replay);
+        if (connection == null && !reviewed.fragments().isEmpty()) return null;
+        if (!replay) saveReceipt(id, proof, "turn", operation, hash, null);
+        return new KnowledgeTurn(connection, connection == null ? List.of() : knowledge.modelMessages(question, reviewed, ctx));
+    }
+
+    private WorkerModelConnection workerKnowledgeConnection(Job job, Authority identity, boolean replay) {
+        if (!exportCredentials || (!replay && db.update("UPDATE agent_python_job SET model_calls = model_calls + 1 "
+                + "WHERE id = ? AND model_calls < 12", job.id()) == 0)) {
+            terminal(job, "FAILED", identity.username(), false);
+            return null;
+        }
+        try {
+            return providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
+        } catch (BizException unavailable) {
+            terminal(job, "FAILED", identity.username(), false);
+            return null;
+        }
+    }
+
+    private KnowledgeWork knowledgeWork(Job job) {
+        try {
+            return job.history() == null ? null : knowledgeJson.readValue(job.history(), KnowledgeWork.class);
+        } catch (tools.jackson.core.JacksonException ex) {
+            throw new IllegalStateException("Cannot read the approved knowledge input", ex);
+        }
+    }
+
+    @Transactional
     public RpcToolOutput invokeTool(UUID id, ToolCall call, String schemaVersion, UUID operation, String hash) {
         var job = lock(id);
         var replay = receipt(job, call.lease(), "tool", operation, hash);
@@ -371,7 +456,7 @@ public class PythonAgentJobs {
                         && !(value instanceof String text && text.length() <= 200)))))
             throw new BizException(400, "工具参数无效");
         Job job = leased(id, call.lease());
-        if (job == null || !job.model()) return null;
+        if (job == null || !job.model() || ToolContext.MODE_KB.equals(job.mode())) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
         var ctx = toolContext(job);
@@ -556,6 +641,7 @@ public class PythonAgentJobs {
                 .map(AgentMessage::getStreamId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         var history = recent.stream()
                 .filter(message -> Sensitivity.of(message.getSensitivity()).canEgress() && message.getContent() != null)
+                .filter(message -> !ToolContext.MODE_KB.equals(message.getMode()))
                 .filter(message -> !restrictedStreams.contains(message.getStreamId()))
                 .map(message -> new ContextMessage(message.getRole(), bounded(
                         policy.egressText(Sensitivity.SENSITIVE, message.getContent()), 1000))).toList();
@@ -594,13 +680,9 @@ public class PythonAgentJobs {
 
     @Transactional
     public boolean complete(UUID id, Completion completion) {
-        if (completion == null || !Set.of("SUCCESS", "RETRY", "FAILED").contains(
-                java.util.Objects.toString(completion.status(), "")) ||
-                ("SUCCESS".equals(completion.status()) ? completion.reply() == null || completion.reply().isBlank()
-                    || completion.reply().length() > 2000 : completion.reply() != null))
-            throw new BizException(400, "任务结果无效");
+        validateCompletion(completion, false);
         Job job = leased(id, completion.lease());
-        if (job == null) return false;
+        if (job == null || ToolContext.MODE_KB.equals(job.mode())) return false;
         var authority = authority(job);
         if (!ready(job, authority) || !leaseLive(id)) return false;
 
@@ -610,19 +692,7 @@ public class PythonAgentJobs {
             case "SUCCESS" -> {
                 String reply = policy.egressText(Sensitivity.SENSITIVE, completion.reply());
                 String provider = job.model() ? "python" : "stub";
-                var message = conversations.save(job.conversation(), AgentMessage.ROLE_ASSISTANT, reply,
-                        Sensitivity.NORMAL, null, null, List.of(), job.stream(), provider, null, job.mode(), null);
-                conversations.touch(job.conversation());
-                terminal(job, "SUCCESS", authority.username(), false);
-                afterCommit(() -> {
-                    try {
-                        events.publish(authority.username(), AgentStreamEvent.messageDelta(job.stream(), 0, 0, reply));
-                        events.publish(authority.username(), AgentStreamEvent.messageDone(job.stream(), 0, reply,
-                                Map.of("messageId", message.getId(), "executionState", "SUCCESS", "degraded", !job.model(), "provider", provider)));
-                    } finally {
-                        events.clear(job.stream());
-                    }
-                });
+                finishSuccess(job, authority, reply, provider, !job.model(), List.of());
             }
             default -> throw new IllegalStateException();
         }
@@ -630,11 +700,76 @@ public class PythonAgentJobs {
     }
 
     @Transactional
-    public boolean complete(UUID id, Completion completion, UUID operation, String hash) {
-        if (receipt(lock(id), completion.lease(), "complete", operation, hash) != null) return true;
-        if (!complete(id, completion)) return false;
-        saveReceipt(id, completion.lease(), "complete", operation, hash, null);
-        return true;
+    public Boolean complete(UUID id, Completion completion, UUID operation, String hash, UUID knowledgeTurn) {
+        var job = lock(id);
+        var replay = receipt(job, completion.lease(), "complete", operation, hash);
+        if (replay != null) return "true".equals(replay);
+        if (job == null) return null;
+        boolean replan = false;
+        if (ToolContext.MODE_KB.equals(job.mode())) {
+            validateCompletion(completion, true);
+            job = leased(id, completion.lease());
+            if (job == null) return null;
+            var identity = authority(job);
+            if (!ready(job, identity) || !leaseLive(id)) return null;
+            switch (completion.status()) {
+                case "RETRY" -> retry(job, identity.username());
+                case "FAILED" -> terminal(job, "FAILED", identity.username(), true);
+                case "SUCCESS" -> replan = finishKnowledge(job, identity, completion.reply(), knowledgeTurn);
+                default -> throw new IllegalStateException();
+            }
+        } else {
+            if (knowledgeTurn != null) throw new BizException(400, "任务结果无效");
+            if (!complete(id, completion)) return null;
+        }
+        saveReceipt(id, completion.lease(), "complete", operation, hash, replan);
+        return replan;
+    }
+
+    private void validateCompletion(Completion completion, boolean knowledgeAnswer) {
+        if (completion == null || !Set.of("SUCCESS", "RETRY", "FAILED").contains(
+                Objects.toString(completion.status(), ""))) throw new BizException(400, "任务结果无效");
+        String reply = completion.reply();
+        if ("SUCCESS".equals(completion.status()) ? (reply == null ? !knowledgeAnswer
+                : reply.isBlank() || reply.length() > 2000) : reply != null)
+            throw new BizException(400, "任务结果无效");
+    }
+
+    private boolean finishKnowledge(Job job, Authority identity, String reply, UUID turnId) {
+        var work = knowledgeWork(job);
+        if (work == null || !work.turnId().equals(turnId)) throw new BizException(409, "知识问答轮次已变化");
+        if (!requests.steeringAfter(job.stream(), work.cursor(), true).isEmpty()) return true;
+        if ((reply == null) != work.answer().fragments().isEmpty()) throw new BizException(400, "知识问答结果无效");
+        var ctx = toolContext(job);
+        var question = SteeringInput.appendTo(job.prompt(), requests.steeringAfter(job.stream(), 0, false));
+        var result = knowledge.finish(question, job.conversation(), ctx, work.answer(),
+                policy.egressText(Sensitivity.SENSITIVE, reply), reply == null ? null : "python", false);
+        requests.markSteeringConsumed(job.stream(), work.cursor());
+        finishSuccess(job, identity, result.reply(), result.provider() == null ? "knowledge" : result.provider(),
+                false, result.citations());
+        return false;
+    }
+
+    private void finishSuccess(Job job, Authority identity, String reply, String provider, boolean degraded,
+                               List<Map<String, Object>> citations) {
+        var message = conversations.save(job.conversation(), AgentMessage.ROLE_ASSISTANT, reply, Sensitivity.NORMAL,
+                null, null, List.of(), job.stream(), provider, null, job.mode(), citations);
+        conversations.touch(job.conversation());
+        terminal(job, "SUCCESS", identity.username(), false);
+        var extra = new java.util.LinkedHashMap<String, Object>();
+        extra.put("messageId", message.getId());
+        extra.put("executionState", "SUCCESS");
+        extra.put("degraded", degraded);
+        extra.put("provider", provider);
+        if (!citations.isEmpty()) extra.put("citations", citations);
+        afterCommit(() -> {
+            try {
+                events.publish(identity.username(), AgentStreamEvent.messageDelta(job.stream(), 0, 0, reply));
+                events.publish(identity.username(), AgentStreamEvent.messageDone(job.stream(), 0, reply, extra));
+            } finally {
+                events.clear(job.stream());
+            }
+        });
     }
 
     private String receipt(Job job, LeaseProof proof, String kind, UUID operation, String hash) {

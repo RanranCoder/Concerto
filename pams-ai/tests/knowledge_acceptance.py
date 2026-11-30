@@ -36,6 +36,66 @@ def recall(sql, submit, wait):
     return sum(scores) / len(scores)
 
 
+def verify_worker_answers(public, sql, submit, wait, dbjob, model_requests, unblock):
+    def finished(question):
+        return wait(lambda: dbjob(question["requestId"])["status"] == "SUCCESS", timeout=25)
+
+    def frames(question):
+        return public.get(f"agent/streams/{question['streamId']}/events").raise_for_status().text
+
+    before = len(model_requests)
+    sql("UPDATE pams.kb_chunk SET as_of=timestamp '2026-11-29 09:17:31' WHERE source_id=101 AND org_id=1")
+    cited = submit("志愿时长 如何补录？联系电话 13812345678", mode="kb")
+    finished(cited)
+    assert len(model_requests) == before + 1
+    _, payload, allowed = model_requests[-1]
+    assert allowed and not payload.get("tools")
+    model_input = json.dumps(payload, ensure_ascii=False)
+    assert "补录人需保留原始记录" in model_input
+    assert "138****5678" in model_input and "13812345678" not in model_input
+    assert '"citations"' in frames(cited)
+    stored = sql(f"SELECT citations_json FROM pams.agent_message WHERE role='ASSISTANT' AND stream_id='{cited['streamId']}'")
+    assert json.loads(stored)[0]["sourceId"] == 101
+    assert dbjob(cited["requestId"])["context_history"] is None
+    assert dbjob(cited["requestId"])["tool_calls"] == 0
+
+    absent = submit("ZZZNoSuchFixtureToken", mode="kb")
+    finished(absent)
+    assert "没有找到能支撑这个问题的资料" in frames(absent)
+    assert len(model_requests) == before + 1 and dbjob(absent["requestId"])["model_calls"] == 0
+
+    unblock.clear()
+    count = len(model_requests)
+    revoked = submit("介绍信 在哪里登记 暂停知识问答夹具", mode="kb")
+    try:
+        wait(lambda: len(model_requests) == count + 1)
+        sql("UPDATE pams.kb_document SET required_permission='fixture:never-granted' WHERE id=103")
+        unblock.set()
+        finished(revoked)
+        assert "没有找到能支撑这个问题的资料" in frames(revoked)
+        assert "知识问答夹具完成" not in frames(revoked)
+        assert sql(f"SELECT skip_reason FROM pams.kb_retrieval_log WHERE stream_id='{revoked['streamId']}'") == "access_changed"
+    finally:
+        unblock.set()
+        sql("UPDATE pams.kb_document SET required_permission=NULL WHERE id=103")
+
+    unblock.clear()
+    count = len(model_requests)
+    revised = submit("志愿时长 如何补录 暂停知识问答夹具", mode="kb")
+    try:
+        wait(lambda: len(model_requests) == count + 1)
+        response = public.post(f"agent/requests/{revised['requestId']}/instructions", json={
+            "inputId": "kb-integration-steering", "text": "志愿时长 以补充要求为准",
+        })
+        assert response.raise_for_status().json()["data"]["position"] == 1
+    finally:
+        unblock.set()
+    finished(revised)
+    assert "补充后的答案" in frames(revised) and "知识问答夹具完成" not in frames(revised)
+    assert dbjob(revised["requestId"])["model_calls"] == 2
+    assert sql(f"SELECT count(*) FROM pams.kb_retrieval_log WHERE stream_id='{revised['streamId']}'") == "1"
+
+
 def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start_worker, stop_api, start_api,
                      wait_queue, gate, report_failure=None):
     sql("""

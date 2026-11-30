@@ -8,6 +8,22 @@ import httpx
 from . import model
 
 
+async def run_knowledge(callback, job, proof: dict, tls: ssl.SSLContext | None) -> None:
+    async with httpx.AsyncClient(
+        trust_env=False, verify=tls or True, timeout=httpx.Timeout(55, connect=5), follow_redirects=False,
+    ) as client:
+        while True:
+            turn_id, turn = await callback.knowledge_turn(job, proof)
+            reply = None
+            if turn is not None:
+                connection, messages = turn
+                async with asyncio.timeout(120):
+                    answer = await model.complete(client, connection, messages, [], 1200)
+                reply = _answer_text(answer)
+            if not await callback.complete(job, proof, {"status": "SUCCESS", "reply": reply, "knowledge_turn_id": turn_id}):
+                return
+
+
 async def run_model(callback, job, proof: dict, prompt: str, tls: ssl.SSLContext | None) -> str | None:
     async with httpx.AsyncClient(
         trust_env=False, verify=tls or True, timeout=httpx.Timeout(55, connect=5), follow_redirects=False,
@@ -51,10 +67,14 @@ async def run_model(callback, job, proof: dict, prompt: str, tls: ssl.SSLContext
                     {"prompt": prompt, "summary": final_turn.summary, "tool_results": facts}, ensure_ascii=False,
                 )},
             ], [], 1200)
-        if response.calls or not response.text.strip():
-            raise model.ModelFailure()
-        # Java's completion limit is in UTF-16 units.
-        text = response.text.strip().encode("utf-16-le", errors="ignore")[:4000].decode("utf-16-le", errors="ignore")
-        if not text:
-            raise model.ModelFailure()
-        return text
+        return _answer_text(response)
+
+
+def _answer_text(response):
+    if response.calls or not response.text.strip():
+        raise model.ModelFailure()
+    # Java's completion limit is in UTF-16 units.
+    text = response.text.strip().encode("utf-16-le", errors="ignore")[:4000].decode("utf-16-le", errors="ignore")
+    if not text:
+        raise model.ModelFailure()
+    return text

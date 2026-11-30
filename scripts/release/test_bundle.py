@@ -74,6 +74,14 @@ class ReleaseBundleTest(unittest.TestCase):
         with patch.dict(agent, PAMS_AI_MODEL_WORKER_ENABLED="false"):
             with self.assertRaisesRegex(ValueError, "model consumer"):
                 deployment_check(manifest, config)
+        with patch.dict(backend, PAMS_AGENT_PYTHON_KB_ORG_IDS="1"):
+            with self.assertRaisesRegex(ValueError, "dedicated consumer"):
+                deployment_check(manifest, config)
+            with patch.dict(backend, PAMS_AI_KB_ANSWER_WORKER_ENABLED="true"):
+                with self.assertRaisesRegex(ValueError, "gRPC model worker"):
+                    deployment_check(manifest, config)
+                with patch.dict(agent, PAMS_AI_KB_ANSWER_WORKER_ENABLED="true"):
+                    self.assertEqual(deployment_check(manifest, config), ["81", "81"])
         del services["ai-index-worker"]
         with self.assertRaisesRegex(ValueError, "knowledge profile"):
             deployment_check(manifest, config)

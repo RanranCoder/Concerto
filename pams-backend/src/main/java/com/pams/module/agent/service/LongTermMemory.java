@@ -146,11 +146,19 @@ public class LongTermMemory {
         if(metrics!=null)metrics.memoryRead(ctx,count);
         return count==0?"":text.toString();
     }
+    public static boolean isCommand(String message) {
+        String text = message.trim();
+        return Set.of("关闭长期记忆", "开启长期记忆", "查看长期记忆").contains(text)
+                || text.startsWith("忘记：") || text.startsWith("忘记:")
+                || text.startsWith("记住：") || text.startsWith("记住:");
+    }
+
     /** Exact top-level commands only. Quotes, tool results and model output never enter here. */
     @Transactional public String command(AgentMessage source,ToolContext ctx) {
         if(!"USER".equals(source.getRole()))return null;
         conversations.require(source.getConversationId(),ctx.getUserId());
         String text=source.getContent().trim();
+        if (!isCommand(text)) return null;
         if(text.equals("关闭长期记忆")){setEnabled(ctx,false);return "已关闭长期记忆。已有记忆保留，但不会读取或新增；可随时删除。";}
         if(text.equals("开启长期记忆")){setEnabled(ctx,true);return "已开启长期记忆。";}
         if(text.equals("查看长期记忆")) {
@@ -160,8 +168,6 @@ public class LongTermMemory {
             return out.toString();
         }
         boolean forget=text.startsWith("忘记：")||text.startsWith("忘记:");
-        boolean remember=text.startsWith("记住：")||text.startsWith("记住:");
-        if(!forget&&!remember)return null;
         try {
             String input=text.substring(3).trim(),scope="USER";
             if(input.startsWith("【PROJECT:")||input.startsWith("【项目:")) {int end=input.indexOf('】');if(end<0)throw new BizException(400,"项目范围格式无效");scope=input.startsWith("【项目:")?"PROJECT:"+input.substring(4,end):input.substring(1,end);input=input.substring(end+1).trim();}

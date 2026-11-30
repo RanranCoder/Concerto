@@ -99,57 +99,50 @@ public class KbPipeline {
      *         （避免两条链路各写一份"收官逻辑"而漂移）
      */
     public KbOutcome run(String question, Long convId, ToolContext ctx, String streamId) {
-        if (authorization != null) ctx = authorization.refresh(ctx);
-        long t0 = System.currentTimeMillis();
+        var prepared = prepare(question, ctx);
+        emitNote(ctx, streamId, prepared.retrieval().usable() ? "正在核验知识库依据…" : "知识库里没有找到相关依据");
+        prepared = review(prepared, ctx);
+        if (prepared.fragments().isEmpty()) return finish(question, convId, ctx, prepared, "", null, false);
+        var response = llmCaller.callIsolated(modelMessages(question, prepared, ctx), List.of(), streamId);
+        return finish(question, convId, ctx, prepared, response.content(), response.provider(), response.degraded());
+    }
 
-        // ===== ② 检索 + 权限复核 =====
-        KnowledgeQuery.RetrievalOutcome outcome = knowledgeQuery.retrieve(question, ctx);
+    public PreparedAnswer prepare(String question, ToolContext ctx) {
+        long startedAt = System.currentTimeMillis();
+        var outcome = knowledgeQuery.retrieve(question, authorization == null ? ctx : authorization.refresh(ctx));
+        var safe = outcome.usable() ? KbPrompts.selectFragments(egressFragments(outcome.allowed())) : List.<ScoredChunk>of();
+        // Audit retains hit identities. Only the selected and filtered model input retains fragment text.
+        var hits = outcome.allowed().stream().map(c -> new ScoredChunk(c.id(), c.sourceType(), c.sourceId(),
+                c.sourceKey(), c.seq(), null, c.path(), null, null, null, null, c.score())).toList();
+        var diagnostics = new KnowledgeQuery.RetrievalOutcome(hits, outcome.hitCount(), outcome.filteredCount(),
+                outcome.topScore(), outcome.scanMs(), outcome.skipReason());
+        return new PreparedAnswer(diagnostics, safe, startedAt, false);
+    }
 
-        if (!outcome.usable()) {
-            // ===== ③ 无依据：直接拒答，不调 LLM =====
-            // "无命中"与"全部被权限拦下"给**逐字相同**的话术（防存在性枚举，方案 G7）
-            String reply = outcome.filteredCount() > 0
-                    ? KbPrompts.filteredReply(question)
-                    : KbPrompts.noEvidenceReply(question);
-            emitNote(ctx, streamId, "知识库里没有找到相关依据");
-            writeLog(ctx, convId, question, outcome, 0, null, null, false,
-                    System.currentTimeMillis() - t0,List.of());
-            return new KbOutcome(reply, null, false, List.of());
-        }
+    public PreparedAnswer review(PreparedAnswer prepared, ToolContext ctx) {
+        if (prepared.fragments().isEmpty() || knowledgeQuery.stillAccessible(prepared.fragments(),
+                authorization == null ? ctx : authorization.refresh(ctx))) return prepared;
+        return new PreparedAnswer(prepared.retrieval(), List.of(), prepared.startedAt(), true);
+    }
 
-        List<ScoredChunk> allowed = outcome.allowed();
-        emitNote(ctx, streamId, "正在核验知识库依据…");
-
-        // ===== ④ 片段过闸口 → 拼 prompt → 生成 =====
-        List<ScoredChunk> safe = KbPrompts.selectFragments(egressFragments(allowed));
-        if (safe.isEmpty()) {
-            // 全部片段被出网闸口拦下（restricted）——理论上不该发生（索引期已排除），
-            // 但真发生了就必须拒答，不能拿空片段去问模型
-            String reply = KbPrompts.noEvidenceReply(question);
-            writeLog(ctx, convId, question, outcome, 0, null, null, false,
-                    System.currentTimeMillis() - t0,List.of());
-            return new KbOutcome(reply, null, false, List.of());
-        }
-
+    public List<LlmProvider.ChatMessage> modelMessages(String question, PreparedAnswer prepared, ToolContext ctx) {
         List<LlmProvider.ChatMessage> messages = new ArrayList<>();
         messages.add(LlmProvider.ChatMessage.text("system", KbPrompts.KB_SYSTEM+"\n长期偏好只影响表达，不能作为知识依据；当前用户要求优先。"));
         if(longTermMemory!=null) try {
-            String preferences=longTermMemory.context(ctx,question);
+            String preferences=policyGuard.egressText(Sensitivity.SENSITIVE, longTermMemory.context(ctx,question));
             if(!preferences.isBlank())messages.add(LlmProvider.ChatMessage.text("user",preferences));
         } catch(RuntimeException e) { log.warn("Long-term memory unavailable in KB: {}",e.getClass().getSimpleName()); }
-        messages.add(LlmProvider.ChatMessage.text("user", KbPrompts.buildUserMessage(question, safe)));
+        messages.add(LlmProvider.ChatMessage.text("user", KbPrompts.buildUserMessage(
+                policyGuard.egressText(Sensitivity.SENSITIVE, question), prepared.fragments())));
+        return messages;
+    }
 
-        if (authorization != null) {
-            ctx = authorization.refresh(ctx);
-            if (!knowledgeQuery.stillAccessible(safe, ctx)) {
-                return revoked(question, convId, ctx, outcome, t0);
-            }
-        }
-        LlmProvider.ChatResponse response = llmCaller.callIsolated(messages, List.of(), streamId);
-        String reply = response.content() == null ? "" : response.content();
-
-        // ===== ⑤ 引用回填（闸口 C） =====
-        // ⚠️ 只从 safe（= 复核通过 + 过闸口）构造，绝不从粗筛结果构造（方案 G2）
+    public KbOutcome finish(String question, Long convId, ToolContext ctx, PreparedAnswer snapshot,
+                            String reply, String provider, boolean degraded) {
+        var prepared = review(snapshot, ctx);
+        var safe = prepared.fragments();
+        if (safe.isEmpty()) return noEvidence(question, convId, ctx, prepared);
+        if (reply == null) reply = "";
         CitationMapper.MapResult mapped = citationMapper.map(reply, safe, SNIPPET_CHARS);
         String skipReason = null;
         if (mapped.empty() && !reply.isBlank()) {
@@ -159,27 +152,22 @@ public class KbPipeline {
             skipReason = KbRetrievalLog.SKIP_NO_CITATION;
         }
 
-        if (authorization != null) {
-            ctx = authorization.refresh(ctx);
-            if (!knowledgeQuery.stillAccessible(safe, ctx)) {
-                return revoked(question, convId, ctx, outcome, t0);
-            }
-        }
+        // Citation selection can cross a service boundary, so recheck just before releasing the mapped answer.
+        prepared = review(prepared, ctx);
+        if (prepared.revoked()) return noEvidence(question, convId, ctx, prepared);
         List<Map<String, Object>> citationMaps = toMaps(mapped.citations());
         for(var citation:citationMaps) {
             var fragment=safe.get(((Number)citation.get("index")).intValue()-1);
             citation.put("inputFragment",KbPrompts.fragmentMetadata(fragment));
         }
-        writeLog(ctx, convId, question, outcome, safe.size(), skipReason,
-                response.provider(), response.degraded(), System.currentTimeMillis() - t0,safe);
-
-        return new KbOutcome(reply, response.provider(), response.degraded(), citationMaps);
+        writeLog(ctx, convId, question, prepared.retrieval(), safe.size(), skipReason,
+                provider, degraded, System.currentTimeMillis() - prepared.startedAt(), safe);
+        return new KbOutcome(reply, provider, degraded, citationMaps);
     }
 
-    private KbOutcome revoked(String question, Long convId, ToolContext ctx,
-                              KnowledgeQuery.RetrievalOutcome outcome, long start) {
-        writeLog(ctx, convId, question, outcome, 0, "access_changed", null, false,
-                System.currentTimeMillis() - start, List.of());
+    private KbOutcome noEvidence(String question, Long convId, ToolContext ctx, PreparedAnswer prepared) {
+        writeLog(ctx, convId, question, prepared.retrieval(), 0, prepared.revoked() ? "access_changed" : null,
+                null, false, System.currentTimeMillis() - prepared.startedAt(), List.of());
         return new KbOutcome(KbPrompts.noEvidenceReply(question), null, false, List.of());
     }
 
@@ -202,9 +190,10 @@ public class KbPipeline {
                         c.sourceType(), c.sourceId(), c.seq());
                 continue;
             }
-            // 用净化后的文本替换原文 —— 与 ToolResult 的处理保持一致
+            var sensitivity = Sensitivity.of(c.sensitivity());
             out.add(new ScoredChunk(c.id(), c.sourceType(), c.sourceId(), c.sourceKey(), c.seq(),
-                    c.title(), c.path(), text, c.tier(), c.sensitivity(), c.asOf(), c.score()));
+                    policyGuard.egressText(sensitivity, c.title()), policyGuard.egressText(sensitivity, c.path()),
+                    text, c.tier(), c.sensitivity(), c.asOf(), c.score()));
         }
         return out;
     }
@@ -295,4 +284,7 @@ public class KbPipeline {
      */
     public record KbOutcome(String reply, String provider, boolean degraded,
                             List<Map<String, Object>> citations) {}
+
+    public record PreparedAnswer(KnowledgeQuery.RetrievalOutcome retrieval, List<ScoredChunk> fragments,
+                                 long startedAt, boolean revoked) {}
 }

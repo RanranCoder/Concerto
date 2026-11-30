@@ -2,6 +2,7 @@ package com.pams.module.agent.python;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pams.module.agent.core.ToolContext;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeoutException;
 class PythonJobDispatcher {
     private static final String EXCHANGE = "concerto.agent.python.v1";
     private static final String MODEL_QUEUE = "concerto.agent.python.v2";
+    private static final String KNOWLEDGE_QUEUE = "concerto.agent.python.knowledge.v1";
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PythonJobDispatcher.class);
     private final JdbcTemplate db;
     private final RabbitTemplate broker;
@@ -60,6 +62,17 @@ class PythonJobDispatcher {
                 BindingBuilder.bind(modelDead).to(exchange).with("model.dead"));
     }
 
+    @Bean
+    @ConditionalOnProperty(name = "pams.agent.python.kb-worker-enabled", havingValue = "true")
+    static Declarables pythonKnowledgeAnswerTopology() {
+        var exchange = new DirectExchange(EXCHANGE);
+        var work = QueueBuilder.durable(KNOWLEDGE_QUEUE + ".work").quorum().withArgument("x-delivery-limit", -1)
+                .deadLetterExchange(EXCHANGE).deadLetterRoutingKey("knowledge.dead").build();
+        var dead = QueueBuilder.durable(KNOWLEDGE_QUEUE + ".dead").quorum().build();
+        return new Declarables(work, dead, BindingBuilder.bind(work).to(exchange).with("knowledge.work"),
+                BindingBuilder.bind(dead).to(exchange).with("knowledge.dead"));
+    }
+
     @Bean(defaultCandidate = false)
     static ThreadPoolTaskScheduler pythonJobScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
@@ -89,7 +102,7 @@ class PythonJobDispatcher {
 
     private boolean publishNext() {
         var pending = db.query("""
-                SELECT d.event_id, d.job_id, d.dispatch_version, j.org_id, d.route, j.engine, j.input_version
+                SELECT d.event_id, d.job_id, d.dispatch_version, j.org_id, d.route, j.engine, j.input_version, j.mode
                 FROM agent_python_dispatch d JOIN agent_python_job j ON j.id = d.job_id
                 WHERE d.published_at IS NULL AND d.available_at <= clock_timestamp()
                     AND (d.route = 'dead' OR (j.status = 'QUEUED' AND j.dispatch_version = d.dispatch_version))
@@ -97,9 +110,10 @@ class PythonJobDispatcher {
                 """, (rs, row) -> {
             UUID id = rs.getObject(2, UUID.class);
             boolean model = "MODEL".equals(rs.getString(6));
+            String prefix = ToolContext.MODE_KB.equals(rs.getString(8)) ? "knowledge." : model ? "model." : "";
             return new Pending(new PythonJobContract.Delivery(rs.getObject(1, UUID.class), id, rs.getLong(3),
                     rs.getLong(4), model ? PythonJobContract.MODEL_TYPE : PythonJobContract.STUB_TYPE,
-                    rs.getInt(7), id), (model ? "model." : "") + rs.getString(5));
+                    rs.getInt(7), id), prefix + rs.getString(5));
         }).stream().findFirst().orElse(null);
         if (pending == null) return false;
         UUID event = pending.delivery().event_id();

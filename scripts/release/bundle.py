@@ -171,6 +171,15 @@ def deployment_check(manifest, config):
         or not enabled(backend, "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS")
     ):
         raise ValueError("model routing requires the model consumer and credential export")
+    if backend.get("PAMS_AGENT_PYTHON_KB_ORG_IDS", "").strip() and (
+        backend.get("PAMS_AI_KB_ANSWER_WORKER_ENABLED", "false").lower() != "true"
+    ):
+        raise ValueError("knowledge answer routing requires its dedicated consumer")
+    if backend.get("PAMS_AI_KB_ANSWER_WORKER_ENABLED", "false").lower() == "true" and (
+        selected["agent"] != "grpc" or not enabled(agent, "PAMS_AI_MODEL_WORKER_ENABLED")
+        or agent.get("PAMS_AI_KB_ANSWER_WORKER_ENABLED", "false").lower() != "true"
+    ):
+        raise ValueError("the knowledge answer consumer requires the gRPC model worker")
     if worker_grpc:
         token_keys = ["PAMS_AI_AGENT_GRPC_TOKEN"]
         if knowledge:

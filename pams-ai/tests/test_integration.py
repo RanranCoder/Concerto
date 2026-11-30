@@ -20,7 +20,7 @@ import httpx
 import pytest
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from jsonschema import Draft202012Validator
-from knowledge_acceptance import verify_knowledge
+from knowledge_acceptance import verify_knowledge, verify_worker_answers
 from model_server import (
     SYNTHETIC_CIPHERTEXT,
     SYNTHETIC_MASTER_KEY,
@@ -266,6 +266,8 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_AGENT_PYTHON_ENABLED": "true", "PAMS_AGENT_PYTHON_ORG_IDS": "1",
             "PAMS_AGENT_PYTHON_MODEL_ORG_IDS": "1", "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS": "true",
             "PAMS_AGENT_PYTHON_WRITE_ORG_IDS": "1",
+            "PAMS_AGENT_PYTHON_KB_ORG_IDS": "1" if worker_grpc else "",
+            "PAMS_AI_KB_ANSWER_WORKER_ENABLED": str(worker_grpc).lower(),
             "PAMS_AI_ENCRYPTION_KEY": SYNTHETIC_MASTER_KEY, "PAMS_AI_INTERNAL_HOSTS": "127.0.0.1",
             "PAMS_SCHEDULING_PYTHON_ENABLED": "true", "PAMS_SCHEDULING_PYTHON_ORGS": "1",
             "PAMS_SCHEDULING_PYTHON_URL": f"https://127.0.0.1:{api_port}/internal/scheduling/v1/",
@@ -326,11 +328,12 @@ ssl_options.fail_if_no_peer_cert = false
                              cwd=AI, env={**os.environ, **env}, timeout=5) == "")
             return proc
 
-        def worker(name, delay, model=False):
+        def worker(name, delay, model=False, knowledge=False):
             env = {
                 **worker_env, "PAMS_AI_AGENT_GRPC_TOKEN": agent_token,
                 "PAMS_AI_STUB_DELAY_SECONDS": str(delay),
                 "PAMS_AI_MODEL_WORKER_ENABLED": str(model).lower(), "PAMS_AI_MODEL_CA_FILE": str(cert),
+                "PAMS_AI_KB_ANSWER_WORKER_ENABLED": str(knowledge).lower(),
                 "PAMS_AI_CONSUMER_HEARTBEAT": str(tmp_path / (name + "-heartbeat")),
             }
             proc = start(name, [sys.executable, "-m", "concerto_ai.worker"], env, AI)
@@ -560,7 +563,7 @@ ssl_options.fail_if_no_peer_cert = false
 
                 next_job = submit("查询我的活动，号码 13812345678", conversation)
                 asyncio.run(inspect_model_delivery(dbjob(next_job["requestId"])["id"]))
-                model_worker = worker("worker-model", 0, model=True)
+                model_worker = worker("worker-model", 0, model=True, knowledge=worker_grpc)
                 for protocol, endpoint in (("openai_responses", "/v1/responses"),
                                            ("openai_chat_completions", "/v1/chat/completions")):
                     if protocol != "openai_responses":
@@ -584,8 +587,51 @@ ssl_options.fail_if_no_peer_cert = false
                     frames = public.get(f"agent/streams/{next_job['streamId']}/events").text
                     assert "event:MESSAGE_DONE" in frames and "137****5678" in frames and "13712345678" not in frames
 
+                if worker_grpc:
+                    verify_worker_answers(public, sql, submit, wait, dbjob, model_requests, unblock)
+                    unblock.clear()
+                    count = len(model_requests)
+                    recovering = submit("志愿时长 如何补录 暂停知识问答夹具", mode="kb")
+                    wait(lambda: len(model_requests) == count + 1, timeout=20)
+                    kb_request = recovering["requestId"]
+                    first_attempt = dbjob(kb_request)
+                    assert first_attempt["context_history"]
+                    kb_job = first_attempt["id"]
+                    proof = json.loads(sql(f"""
+                        SELECT json_build_object('job_id', j.id, 'event_id', d.event_id, 'dispatch_version', j.dispatch_version,
+                                                 'attempt', j.attempt, 'lease_token', j.lease_token)
+                        FROM pams.agent_python_job j JOIN pams.agent_python_dispatch d
+                          ON d.job_id=j.id AND d.dispatch_version=j.dispatch_version AND d.route='work'
+                        WHERE j.id='{kb_job}'
+                        """))
+                    with worker_channel(worker_target, cert, agent_token) as channel:
+                        stub = AgentWorkerServiceStub(channel)
+                        lease = agent_rpc.AgentLease(**proof)
+                        assert not stub.ListTools(agent_rpc.ListToolsRequest(lease=lease), timeout=5).tools
+                        rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.GetModelConnection,
+                                    agent_rpc.GetModelConnectionRequest(lease=lease))
+                        rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.CompleteJob, agent_rpc.CompleteJobRequest(
+                            lease=lease, operation_id=str(uuid4()), status=agent_rpc.COMPLETION_STATUS_SUCCESS,
+                            reply="未获准发布的模型文本", knowledge_turn_id=str(uuid4()),
+                        ))
+                    stop(model_worker)
+                    sql("UPDATE pams.agent_python_job SET lease_until=clock_timestamp()-interval '1 second' "
+                        f"WHERE id='{kb_job}'")
+                    wait(lambda: dbjob(kb_request)["dispatch_version"] == 2)
+                    sql("UPDATE pams.agent_python_dispatch SET available_at=clock_timestamp() "
+                        f"WHERE job_id='{kb_job}' AND dispatch_version=2")
+                    unblock.set()
+                    model_worker = worker("worker-knowledge-recovered", 0, model=True, knowledge=True)
+                    wait(lambda: dbjob(kb_request)["status"] == "SUCCESS", timeout=25)
+                    assert dbjob(kb_request)["attempt"] == 2
+                    assert model_requests[-1] == model_requests[-2]
+                    stream = recovering["streamId"]
+                    assert sql(f"SELECT count(*) FROM pams.agent_message WHERE stream_id='{stream}' AND role='ASSISTANT'") == "1"
+                    assert sql(f"SELECT count(*) FROM pams.kb_retrieval_log WHERE stream_id='{stream}'") == "1"
+                unblock.clear()
+                count = len(model_requests)
                 paused = submit("暂停模型夹具")
-                wait(lambda: len(model_requests) == 7, timeout=20)
+                wait(lambda: len(model_requests) == count + 1, timeout=20)
                 response = public.post(f"agent/chat/{paused['streamId']}/abort")
                 assert response.json()["data"]["aborted"]
                 wait(lambda: dbjob(paused["requestId"])["status"] == "CANCELLED")
@@ -629,13 +675,19 @@ ssl_options.fail_if_no_peer_cert = false
                 assert dbjob(queued["requestId"])["status"] == "QUEUED"
                 stop(java)
                 java = start_java("java-routing-paused", PAMS_AGENT_PYTHON_ORG_IDS="",
-                                  PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="")
+                                  PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="",
+                                  PAMS_AGENT_PYTHON_KB_ORG_IDS="")
                 wait(lambda: public.get("ready").status_code == 200)
                 assert internal.get("health").status_code == 200
                 routed_to_java = submit("查询活动，测试灰度暂停后的新请求")
                 assert not dbjob(routed_to_java["requestId"])
                 java_frames = public.get(f"agent/streams/{routed_to_java['streamId']}/events").text
                 assert "event:MESSAGE_DONE" in java_frames
+                if worker_grpc:
+                    kb_on_java = submit("志愿时长 如何补录", mode="kb")
+                    assert not dbjob(kb_on_java["requestId"])
+                    wait(lambda: sql("SELECT count(*) FROM pams.kb_retrieval_log "
+                                     f"WHERE stream_id='{kb_on_java['streamId']}'") == "1")
 
                 # Keep the existing dispatcher and worker contract available until the old jobs settle.
                 flight_id = in_flight["requestId"]
