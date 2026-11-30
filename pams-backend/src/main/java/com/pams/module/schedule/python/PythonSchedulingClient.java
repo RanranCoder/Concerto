@@ -3,7 +3,11 @@ package com.pams.module.schedule.python;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.OrgContext;
+import com.pams.config.PythonComputeGrpc;
 import com.pams.config.PythonComputeTransport;
+import com.pams.contracts.scheduling.v1.ComputeAvailabilityRequest;
+import com.pams.contracts.scheduling.v1.SchedulingServiceGrpc;
+import com.pams.contracts.scheduling.v1.WeekMasks;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
@@ -15,6 +19,7 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -23,15 +28,20 @@ import java.util.stream.Collectors;
 @ConditionalOnProperty(name = "pams.scheduling.python.enabled", havingValue = "true")
 public class PythonSchedulingClient {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int MAX_RESPONSE = 4_000_000;
 
     private final PythonComputeTransport transport;
+    private final PythonComputeGrpc grpc;
     private final Set<Long> organizations;
 
     public PythonSchedulingClient(@Value("${pams.scheduling.python.url:}") URI base,
                                   @Value("${pams.scheduling.python.token:}") String token,
                                   @Value("${pams.scheduling.python.ca:}") String ca,
-                                  @Value("${pams.scheduling.python.orgs:}") String orgs) throws Exception {
-        transport = new PythonComputeTransport(base, token, ca, "/internal/scheduling/v1/", 4_000_000);
+                                  @Value("${pams.scheduling.python.orgs:}") String orgs,
+                                  Optional<PythonComputeGrpc> grpc) throws Exception {
+        this.grpc = grpc.orElse(null);
+        transport = this.grpc == null
+                ? new PythonComputeTransport(base, token, ca, "/internal/scheduling/v1/", MAX_RESPONSE) : null;
         organizations = Arrays.stream(orgs.split(",")).map(String::strip).filter(org -> !org.isEmpty())
                 .map(Long::parseLong).collect(Collectors.toUnmodifiableSet());
     }
@@ -42,12 +52,21 @@ public class PythonSchedulingClient {
 
     public AvailabilityResult availability(Availability input) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) return null;
-        return transport.compute("availability", input, new TypeReference<>() {});
+        if (grpc == null) return transport.compute("availability", input, new TypeReference<>() {});
+        var request = ComputeAvailabilityRequest.newBuilder().setInputVersion(input.input_version())
+                .setMaxWeek(input.max_week())
+                .addAllBusy(input.busy().stream().map(row -> WeekMasks.newBuilder().addAllMasks(row).build()).toList())
+                .build();
+        var result = grpc.compute(SchedulingServiceGrpc.getComputeAvailabilityMethod(), request, MAX_RESPONSE);
+        return result == null ? null : new AvailabilityResult(1, result.getInputVersion(),
+                result.getFreeList().stream().map(WeekMasks::getMasksList).toList());
     }
 
     public PlanningResult activity(Planning input) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) return null;
-        return transport.compute("activity", input, new TypeReference<>() {});
+        if (grpc == null) return transport.compute("activity", input, new TypeReference<>() {});
+        var result = grpc.compute(SchedulingServiceGrpc.getPlanActivityMethod(), SchedulingProto.request(input), MAX_RESPONSE);
+        return result == null ? null : SchedulingProto.result(result);
     }
 
     public static String version(Object input) {

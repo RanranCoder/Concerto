@@ -16,6 +16,9 @@ services:
       PAMS_AGENT_KB_PYTHON_ORGS: ${PAMS_AGENT_KB_PYTHON_ORGS:-}
       PAMS_AGENT_KB_PYTHON_URL: https://ai-api:8443/internal/knowledge/v1/
       PAMS_AGENT_KB_PYTHON_CA: /run/knowledge-ca/ca.crt
+      PAMS_AI_COMPUTE_GRPC_ENABLED: ${PAMS_AI_COMPUTE_GRPC_ENABLED:-false}
+      PAMS_AI_COMPUTE_GRPC_URL: https://ai-api:8445
+      PAMS_AI_COMPUTE_GRPC_CA: /run/knowledge-ca/ca.crt
       PAMS_AI_API_TOKEN: ${PAMS_AI_API_TOKEN:?Configure a separate Python API service token}
       PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS: ${PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS:-false}
       PAMS_RABBIT_HOST: ${PAMS_RABBIT_HOST:?Set the TLS RabbitMQ host}
@@ -38,8 +41,11 @@ services:
       PAMS_AI_API_TLS_CERT: /run/ai-tls/tls.crt
       PAMS_AI_API_TLS_KEY: /run/ai-tls/tls.key
       PAMS_AI_API_WORKERS: ${PAMS_AI_API_WORKERS:-1}
+      PAMS_AI_GRPC_PORT: "8445"
+      PAMS_AI_GRPC_WORKERS: ${PAMS_AI_GRPC_WORKERS:-4}
     volumes:
       - ${PAMS_AI_API_TLS_DIR:?Set the Python API TLS directory}:/run/ai-tls:ro
+      - ${PAMS_AI_KNOWLEDGE_CA_DIR:-./pams-ai}:/run/knowledge-ca:ro
   ai-worker:
     image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
     restart: unless-stopped

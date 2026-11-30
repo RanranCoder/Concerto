@@ -6,6 +6,7 @@ dependencies = [
     "aio-pika>=9.5,<10",
     "fastapi>=0.121,<1",
     "grpcio==1.78.0",
+    "grpcio-health-checking==1.78.0",
     "httpx>=0.28,<1",
     "protobuf>=6.31.1,<7",
     "pydantic>=2.12,<3",

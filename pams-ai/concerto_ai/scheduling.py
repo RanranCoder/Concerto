@@ -29,14 +29,31 @@ class AvailabilityResult(BaseModel):
 class Candidate(BaseModel):
     person: int = Field(ge=0)
     bound: bool
+
+
+class TextCandidate(Candidate):
     weeks: str | None = Field(max_length=512)
 
+    def available(self, week: int | None) -> bool:
+        return teaching_week_allowed(self.weeks, week)
 
-class Slot(BaseModel):
+
+class MaskedCandidate(Candidate):
+    free_week_mask: Weeks | None
+
+    def available(self, week: int | None) -> bool:
+        if self.free_week_mask is None:
+            return True
+        if week is None:
+            raise ValueError("Semester Monday required for week-scoped availability")
+        return 1 <= week <= 30 and bool(self.free_week_mask & (1 << (week - 1)))
+
+
+class Slot[C: Candidate](BaseModel):
     day: date
     start: int = Field(ge=0, lt=86_400_000_000_000)
     end: int = Field(gt=0, le=86_400_000_000_000)
-    candidates: list[Candidate] = Field(max_length=20_000)
+    candidates: list[C] = Field(max_length=20_000)
 
 
 class Shift(BaseModel):
@@ -47,13 +64,17 @@ class Shift(BaseModel):
     busy: list[int]
 
 
-class Planning(BaseModel):
+class PlanningRequest[C: Candidate](BaseModel):
     schema_version: Literal[1]
     input_version: Version
     semester_start: date | None
     people_limit: int = Field(ge=0)
-    slots: list[Slot] = Field(max_length=4096)
+    slots: list[Slot[C]] = Field(max_length=4096)
     shifts: list[Shift] = Field(max_length=20_000)
+
+
+Planning = PlanningRequest[TextCandidate]
+MaskedPlanning = PlanningRequest[MaskedCandidate]
 
 
 Reason = Literal["UNBOUND", "BUSY", "EXISTING_SHIFT", "INSUFFICIENT_CANDIDATES", "NO_TIMETABLE"]
@@ -84,7 +105,7 @@ def teaching_week_allowed(text: str | None, week: int | None) -> bool:
     if not text or not text.strip():
         return True
     if week is None:
-        raise HTTPException(422, "Semester Monday required for week-scoped availability")
+        raise ValueError("Semester Monday required for week-scoped availability")
     for part in text.translate(SEPARATORS).split(";"):
         if match := WEEK_SEGMENT.fullmatch(part.strip()):
             lo = int(match[1])
@@ -101,20 +122,20 @@ def overlaps(start: int, end: int, other_start: int | None, other_end: int | Non
     return other_start is None or other_end is None or start < other_end and end > other_start
 
 
-def plan(request: Planning) -> PlanningResult:
+def plan(request: Planning | MaskedPlanning) -> PlanningResult:
     usage: Counter[int] = Counter()
     shifts = defaultdict(list)
     assignments = defaultdict(list)
     for shift in request.shifts:
         shifts[shift.day].append(shift)
     if request.semester_start and request.semester_start.weekday() != 0:
-        raise HTTPException(422, "Semester start must be a Monday")
+        raise ValueError("Semester start must be a Monday")
 
     selected = []
     for slot in request.slots:
         week = (slot.day - request.semester_start).days // 7 + 1 if request.semester_start else None
         free = {} if slot.day.weekday() >= 5 or week is not None and week < 1 else {
-            c.person: c for c in slot.candidates if teaching_week_allowed(c.weeks, week)
+            c.person: c for c in slot.candidates if c.available(week)
         }
         colliding = [s for s in shifts[slot.day] if overlaps(slot.start, slot.end, s.start, s.end)]
         blocked = any(s.blocks_slot for s in colliding)
@@ -156,6 +177,9 @@ def router(auth) -> APIRouter:
 
     @api.post("/activity")
     def compute_activity(request: Planning) -> PlanningResult:
-        return plan(request)
+        try:
+            return plan(request)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     return api

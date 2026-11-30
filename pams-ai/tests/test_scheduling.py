@@ -2,7 +2,6 @@ import asyncio
 
 import httpx
 import pytest
-from fastapi import HTTPException
 
 from concerto_ai.api import create_app
 from concerto_ai.scheduling import (
@@ -60,9 +59,9 @@ def test_solver_blocks_overlap_and_ambiguous_people_and_keeps_adjacency():
 
 
 def test_semester_date_is_required_only_for_week_scoped_calendars():
-    with pytest.raises(HTTPException):
+    with pytest.raises(ValueError):
         plan(request([slot(100, 200, [(0, "1-4", True)])], start=None))
-    with pytest.raises(HTTPException):
+    with pytest.raises(ValueError):
         plan(request([], start="2026-09-08"))
     assert plan(request([slot(100, 200, [(0, None, True)])], start=None)).slots[0].picked == [0]
 

@@ -140,12 +140,18 @@ def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start
     assert state == {"jobId": job, "status": "SUCCESS", "attempt": 3, "activeVersion": job}
     assert internal.post(route + "complete", json={"lease_token": str(uuid4())}).status_code == 409
 
+    public.put("kb/documents/108", json={
+        "title": "图书流转", "body": "𠮷木图书尚可借阅" * 120,
+    }).raise_for_status()
+    assert gate.with_suffix(".chunks").exists()
+    assert sql("SELECT count(*) || ':' || max(length(content)) FROM pams.kb_chunk WHERE source_id=108") == "3:500"
     assert "补录人需保留原始记录" in sql(
         "SELECT content FROM pams.kb_chunk WHERE org_id=1 AND source_id=101")
     cited_stream = submit("志愿时长 补录时间？", mode="kb")["streamId"]
     frame = public.get(f"agent/streams/{cited_stream}/events").text
     assert "event:MESSAGE_DONE" in frame and "event:MESSAGE_DELTA" not in frame
     assert '"sourceId":101' in frame and "fixture:never-granted" not in frame
+    assert all(gate.with_suffix("." + operation).exists() for operation in ("terms", "rank", "citations"))
     python = recall(sql, submit, wait)
     print(f"中文固定查询集 Recall@5 Java={baseline:.3f} Python={python:.3f}")
     assert python >= baseline * 0.95

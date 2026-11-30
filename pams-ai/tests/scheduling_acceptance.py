@@ -36,7 +36,7 @@ def workbook(lesson):
     return data.getvalue()
 
 
-def verify_scheduling(public, sql, actor, wait, gate, measure_preview):
+def verify_scheduling(public, sql, actor, wait, gate, measure_preview, use_grpc):
     department = 51001
     activity = 51001
     sql(f"""
@@ -95,6 +95,19 @@ def verify_scheduling(public, sql, actor, wait, gate, measure_preview):
     assert odd["days"][0]["slots"][0]["count"] == 0
     assert preview(request | {"startDate": "2026-09-19", "endDate": "2026-09-19"})["draftCount"] == 0
     assert public.post(route + "preview", json=request | {"semesterStartDate": "2026-09-08"}).status_code == 400
+    if use_grpc:
+        completed = gate.with_suffix(".activity")
+        completed.unlink()
+        gate.with_suffix(".retry").touch()
+        assert preview(request) == shown and completed.exists()
+        completed.unlink()
+        timeout = gate.with_suffix(".timeout")
+        timeout.touch()
+        try:
+            assert preview(request) == shown
+            assert not completed.exists()
+        finally:
+            timeout.unlink()
     measure_preview(request)
 
     def confirm(data):
@@ -105,7 +118,7 @@ def verify_scheduling(public, sql, actor, wait, gate, measure_preview):
         try:
             pending = workers.submit(confirm, shown)
             wait(lambda: gate.with_suffix(".entered").exists(), timeout=5)
-            # The organization row must be available while the HTTP calculation is in flight.
+            # The organization row must be available while the calculation is in flight.
             sql(f"""SELECT id FROM pams.organization WHERE id=1 FOR UPDATE NOWAIT;
                     UPDATE pams.no_class_schedule SET created_at=created_at+interval '1 second'
                     WHERE dept_id={department}""")

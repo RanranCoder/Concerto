@@ -22,6 +22,7 @@ uv run --locked python generate_proto.py
 uv run --locked ruff check generate_proto.py concerto_ai tests
 uv run --locked pytest -q
 PAMS_AI_INTEGRATION=1 uv run --locked pytest -q tests/test_integration.py
+PAMS_AI_INTEGRATION=1 PAMS_AI_TEST_COMPUTE_TRANSPORT=https uv run --locked pytest -q tests/test_integration.py
 ```
 
 Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目录执行 `docker build -f pams-ai/Dockerfile .`。 [共享契约](../contracts/README.md)
@@ -29,12 +30,27 @@ Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目�
 ## 预发配置
 
 - 用现有 PostgreSQL 迁移入口更新到 V80。运行使用 `postgresql` profile 与运行角色。V78 的待处理 stub 任务保留 v1 兼容契约。
-- 合并 `docker-compose.postgresql.yml` 和 `docker-compose.agent-python.yml`。通过 `PAMS_RABBIT_HOST` 和 `PAMS_RABBIT_PORT` 指定内部网络可达的 AMQPS Broker。Java 使用可发布与声明拓扑的账号和 PKCS#12 信任库，Worker 使用仅能消费工作队列的账号和 CA 文件。Java Worker 接口与 Python API 分别配置服务令牌，服务证书 SAN 覆盖实际 DNS 名。Python API 容器以 UID 10001 读取自己的证书文件，两个 TLS 端口都只在服务网开放。
+- 合并 `docker-compose.postgresql.yml` 和 `docker-compose.agent-python.yml`。通过 `PAMS_RABBIT_HOST` 和 `PAMS_RABBIT_PORT` 指定内部网络可达的 AMQPS Broker。Java 使用可发布与声明拓扑的账号和 PKCS#12 信任库，Worker 使用仅能消费工作队列的账号和 CA 文件。Java Worker 接口与 Python API 分别配置服务令牌，服务证书 SAN 覆盖实际 DNS 名。Python API 容器以 UID 10001 读取自己的证书文件，各内部 TLS 端口都只在服务网开放。
 - 用 `PAMS_AGENT_PYTHON_ORG_IDS` 配置 stub 组织，用 `PAMS_AGENT_PYTHON_MODEL_ORG_IDS` 配置模型测试组织。模型路由需要 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`、`PAMS_AI_MODEL_WORKER_ENABLED=true` 及组织已选用的 HTTPS 服务商。Worker 的 RabbitMQ 账号需要能够消费 v2 工作队列，使用私有 CA 时可设置容器内的 `PAMS_AI_MODEL_CA_FILE`。模型测试组织没有默认服务商时，只读请求使用 stub。
 - `PAMS_AGENT_PYTHON_WRITE_ORG_IDS` 必须是模型组织列表的子集，默认留空。开启后，试点标准模式的写能力限于创建活动，并由 Java 确认门禁执行。续跑使用同一服务商版本，只开放读工具。
 - 清空三个 Agent 组织列表可停止新聊天进入 Python。保留 Worker、凭据导出和原服务商版本处理既有任务。退出 Worker 前同时检查 `QUEUED`、`RUNNING`、`WAITING_INPUT` 和 `WAITING_CONFIRM`，确认类任务仍可能登记续跑。
 
 [Compose 配置](../docker-compose.agent-python.yml) · [数据库迁移](../scripts/postgresql/README.md) · [生产放量与在途任务处置](../docs/Concerto-批次4生产放量操作手册.md)
+
+## 同步计算 gRPC
+
+Compose 的 `ai-api` 通过内部 TLS 端口 `8445` 提供排班和知识库计算，通过 `8443` 兼容 HTTPS 客户端。升级 Python 镜像后，设置 `PAMS_AI_COMPUTE_GRPC_ENABLED=true` 并重新创建后端容器，即可为已启用 Python 计算的组织使用 gRPC。改回 `false` 并重新创建后端容器可恢复 HTTPS。
+
+独立运行时，在 Python 设置 `PAMS_AI_GRPC_PORT`。在 Java 设置 `PAMS_AI_COMPUTE_GRPC_URL=https://<计算服务主机>:<端口>`、`PAMS_AI_COMPUTE_GRPC_CA` 和 `PAMS_AI_COMPUTE_GRPC_ENABLED=true`。两端使用专用的 `PAMS_AI_API_TOKEN`，证书 SAN 须匹配实际访问主机。gRPC 并发预算使用 `PAMS_AI_GRPC_WORKERS`，默认 4。
+
+分别验证 Java 的 `/api/ready` 与 Python 的 gRPC 健康状态。Compose 已挂载 CA 时，可以从服务网络验证证书、身份和计算端口。
+
+```bash
+docker compose -f docker-compose.postgresql.yml -f docker-compose.agent-python.yml exec ai-api \
+  python -m concerto_ai.compute_grpc ai-api:8445 /run/knowledge-ca/ca.crt
+```
+
+[批次 2 接口与验收](../docs/Concerto-平台升级-批次2.md)
 
 ## 知识库计算与重建
 
@@ -48,7 +64,7 @@ Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目�
 
 ## 无课表与活动排班
 
-- 设置 `PAMS_SCHEDULING_PYTHON_ENABLED=true`，并在 `PAMS_SCHEDULING_PYTHON_ORGS` 填入试点组织 ID。Compose 复用 `ai-api` 的令牌和 `PAMS_AI_KNOWLEDGE_CA_DIR`。独立运行时设置 `PAMS_SCHEDULING_PYTHON_URL` 为内部 HTTPS 地址，路径以 `/internal/scheduling/v1/` 结尾，并配置 `PAMS_SCHEDULING_PYTHON_CA`。沿用已验证的 PostgreSQL V80，无新增迁移。
+- 设置 `PAMS_SCHEDULING_PYTHON_ENABLED=true`，并在 `PAMS_SCHEDULING_PYTHON_ORGS` 填入试点组织 ID。Compose 复用 `ai-api` 的令牌和 `PAMS_AI_KNOWLEDGE_CA_DIR`。独立运行 HTTPS 兼容模式时，设置 `PAMS_SCHEDULING_PYTHON_URL` 为内部 HTTPS 地址，路径以 `/internal/scheduling/v1/` 结尾，并配置 `PAMS_SCHEDULING_PYTHON_CA`。数据库继续使用 PostgreSQL V80。
 - Java 读取并校验课表文件，向 Python 发送无姓名的周次位图或候选序号。内部调用限时两秒。服务不可用时由 Java 使用同一输入进行计算。
 - 试点排班预览输出 `inputVersion` 和 `unassignedReasons`。计算完成后，Java 再加锁复核当前权限、输入和预览指纹。期间发生变化时，重新预览后才能保存。发布时复核重叠班次与候选账号，自动草稿还会校验当前无课表。
 - 局部导入失败时可以下载本次成功文件的结果，排班仍使用上一次完整导入的无课表。关闭 `PAMS_SCHEDULING_PYTHON_ENABLED` 可恢复原 Java 路径。

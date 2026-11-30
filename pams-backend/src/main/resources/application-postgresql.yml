@@ -32,6 +32,12 @@ spring:
         missing-queues-fatal: false
 
 pams:
+  compute:
+    grpc:
+      enabled: ${PAMS_AI_COMPUTE_GRPC_ENABLED:false}
+      url: ${PAMS_AI_COMPUTE_GRPC_URL:}
+      token: ${PAMS_AI_API_TOKEN:}
+      ca: ${PAMS_AI_COMPUTE_GRPC_CA:}
   scheduling:
     python:
       enabled: ${PAMS_SCHEDULING_PYTHON_ENABLED:false}

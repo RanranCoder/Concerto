@@ -15,6 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import aio_pika
+import grpc
 import httpx
 import pytest
 from jsonschema import Draft202012Validator
@@ -26,6 +27,8 @@ from model_server import (
     model_server,
 )
 from scheduling_acceptance import verify_scheduling
+
+from concerto_ai.compute_grpc import check_health
 
 AI = Path(__file__).resolve().parents[1]
 ROOT = AI.parent
@@ -79,6 +82,9 @@ def jwt(secret, uid):
 
 
 def test_java_rabbit_python_sse_contract(tmp_path):
+    transport = os.environ.get("PAMS_AI_TEST_COMPUTE_TRANSPORT", "grpc")
+    assert transport in ("https", "grpc")
+    use_grpc = transport == "grpc"
     pg = "pams-ai-pg-" + uuid4().hex[:8]
     rabbit = "pams-ai-mq-" + uuid4().hex[:8]
     processes = []
@@ -169,7 +175,8 @@ ssl_options.fail_if_no_peer_cert = false
         sql(f"UPDATE pams.organization SET owner_user_id = {uid} WHERE id = 1")
         wait(lambda: docker("exec", rabbit, "rabbitmq-diagnostics", "-q", "check_running"))
         rabbit_port = host_port(rabbit, 5671)
-        http_port, tls_port, api_port = port(), port(), port()
+        http_port, tls_port, api_port, grpc_port = port(), port(), port(), port()
+        grpc_target = f"127.0.0.1:{grpc_port}"
         java_url = f"https://127.0.0.1:{tls_port}/internal/agent-python/"
         rabbit_url = f"amqps://acceptance:{passwords['rabbit']}@127.0.0.1:{rabbit_port}/"
         java_env = {
@@ -185,6 +192,8 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_AGENT_KB_PYTHON_ENABLED": "true", "PAMS_AGENT_KB_PYTHON_ORGS": "1",
             "PAMS_AGENT_KB_PYTHON_URL": f"https://127.0.0.1:{api_port}/internal/knowledge/v1/",
             "PAMS_AI_API_TOKEN": api_token, "PAMS_AGENT_KB_PYTHON_CA": str(cert),
+            "PAMS_AI_COMPUTE_GRPC_ENABLED": str(use_grpc).lower(),
+            "PAMS_AI_COMPUTE_GRPC_URL": "https://" + grpc_target, "PAMS_AI_COMPUTE_GRPC_CA": str(cert),
             "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AGENT_PYTHON_TLS_PORT": str(tls_port),
             "PAMS_AGENT_PYTHON_TLS_CERT": str(cert), "PAMS_AGENT_PYTHON_TLS_KEY": str(key),
             "PAMS_RABBIT_HOST": "127.0.0.1", "PAMS_RABBIT_PORT": str(rabbit_port),
@@ -199,12 +208,13 @@ ssl_options.fail_if_no_peer_cert = false
         gate = tmp_path / "citation.gate"
         scheduling_gate = tmp_path / "scheduling.gate"
 
-        def api(pause_citations=False):
-            args = ([str(AI / "tests/knowledge_api_gate.py")] if pause_citations
+        def api(use_gates=False):
+            args = ([str(AI / "tests/knowledge_api_gate.py")] if use_gates
                     else ["-m", "concerto_ai.api"])
             return start("python-api-" + uuid4().hex[:6], [sys.executable, *args], {
                 "PAMS_AI_API_TOKEN": api_token, "PAMS_AI_API_TLS_CERT": str(cert), "PAMS_AI_API_TLS_KEY": str(key),
                 "PAMS_AI_API_PORT": str(api_port), "PAMS_TEST_KB_CITATION_GATE": str(gate),
+                "PAMS_AI_GRPC_PORT": str(grpc_port),
                 "PAMS_TEST_SCHEDULING_GATE": str(scheduling_gate), "PYTHONPATH": str(AI),
             }, AI)
 
@@ -236,15 +246,21 @@ ssl_options.fail_if_no_peer_cert = false
             sql(f"""
                 INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
                 SELECT 1, u.role_id, p.id, 'ORG' FROM pams.sys_user u CROSS JOIN pams.permission p
-                WHERE u.id = {uid} AND p.code IN ('activity:view', 'activity:create', 'kb:read', 'kb:index:manage', 'course:manage', 'schedule:generate', 'schedule:publish')
+                WHERE u.id = {uid} AND p.code IN ('activity:view', 'activity:create', 'kb:read', 'kb:index:manage',
+                    'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish')
                 """)
             assert internal.get("health").json() == {"schema_version": 1}
             assert internal.get("health", headers={"Authorization": "Bearer " + api_token}).status_code == 401
             assert internal.get(f"http://127.0.0.1:{http_port}/internal/agent-python/health").status_code == 404
             health = f"https://127.0.0.1:{api_port}/internal/health"
-            assert httpx.get(health, verify=tls, trust_env=False).status_code == 401
+            wait(lambda: httpx.get(health, verify=tls, trust_env=False).status_code == 401)
             assert httpx.get(health, verify=tls, trust_env=False,
                              headers={"Authorization": "Bearer " + api_token}).json()["schema_version"] == 1
+            if use_grpc:
+                assert check_health(grpc_target, cert, api_token)
+                with pytest.raises(grpc.RpcError) as rejected:
+                    check_health(grpc_target, cert, service_token)
+                assert rejected.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
             def submit(message="请测试 13812345678", conversation=None, mode="readonly"):
                 response = public.post("agent/chat", json={
@@ -255,11 +271,21 @@ ssl_options.fail_if_no_peer_cert = false
                 return response.json()["data"]
 
             def restart_api():
-                api(pause_citations=True)
+                api(use_gates=True)
                 wait(lambda: httpx.get(health, verify=tls, trust_env=False).status_code == 401)
+                if use_grpc:
+                    assert check_health(grpc_target, cert, api_token)
+
+            def stop_api():
+                stop(api_proc)
+                assert public.get("ready").status_code == 200
+                if use_grpc:
+                    with pytest.raises(grpc.RpcError) as unavailable:
+                        check_health(grpc_target, cert, api_token)
+                    assert unavailable.value.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
 
             verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, index_worker,
-                             lambda: stop(api_proc), restart_api,
+                             stop_api, restart_api,
                              lambda: wait(lambda: "concerto.knowledge.python.v1.work" in
                                           docker("exec", rabbit, "rabbitmqctl", "-q", "list_queues", "name")), gate)
 
@@ -279,7 +305,9 @@ ssl_options.fail_if_no_peer_cert = false
                 )
                 print(report)
 
-            verify_scheduling(public, sql, uid, wait, scheduling_gate, measure_preview)
+            verify_scheduling(public, sql, uid, wait, scheduling_gate, measure_preview, use_grpc)
+            if use_grpc:
+                assert "status=DEADLINE_EXCEEDED" in (tmp_path / "java.log").read_text(encoding="utf-8")
 
             # A future schema is dead-lettered; a duplicate current event remains safe.
             first = submit()
