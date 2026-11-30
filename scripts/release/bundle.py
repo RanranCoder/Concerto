@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,16 @@ IMAGE_REF = re.compile(
     r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)+@sha256:[0-9a-f]{64}"
 )
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+SERVICE_TOKEN = re.compile(r"[A-Za-z0-9_=-]{32,}")
+
+
+def postgresql_compatibility():
+    resources = ROOT / "pams-backend/src/main/resources"
+    profile = (resources / "application-postgresql.yml").read_text(encoding="utf-8")
+    bounds = dict(re.findall(r"^    (min|max)-schema-version: '([0-9]+)'$", profile, re.MULTILINE))
+    migrations = (resources / "db/migration-postgresql").glob("V*__*.sql")
+    target = max(int(path.name.split("__", 1)[0][1:]) for path in migrations)
+    return {"backendMin": int(bounds["min"]), "backendMax": int(bounds["max"]), "fullStack": target}
 
 
 def checkout_commit():
@@ -68,13 +79,14 @@ def create(directory, image_params, candidate):
     files = {name: (ROOT / name).read_bytes() for name in COMPOSE_FILES}
     files[IMAGE_OVERLAY] = json_bytes(image_overlay(images))
     manifest = {
-        "formatVersion": 1,
+        "formatVersion": 2,
         "sourceCommit": commit,
         "images": images,
         "files": {name: sha256(data) for name, data in files.items()},
         "compatibility": {
-            "postgresql": {"backendMin": 76, "backendMax": 80, "fullStack": 80},
+            "postgresql": postgresql_compatibility(),
             "rabbitmq": {"notification": [1], "agent": [1, 2], "knowledge": [1]},
+            "transports": {name: ["https", "grpc"] for name in ("compute", "agent", "knowledge")},
         },
     }
     directory.mkdir(parents=True)
@@ -85,7 +97,8 @@ def create(directory, image_params, candidate):
 
 def verify(directory, require_candidate):
     manifest = json.loads((directory / "release.json").read_bytes())
-    if type(manifest["formatVersion"]) is not int or manifest["formatVersion"] != 1:
+    version = manifest["formatVersion"]
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("unsupported release bundle format")
     commit = manifest["sourceCommit"]
     if commit is None:
@@ -104,6 +117,12 @@ def verify(directory, require_candidate):
             type(v) is not int or v < 1 for v in queues[name]
         ):
             raise ValueError(f"invalid RabbitMQ contract versions for {name}")
+    if version == 2:
+        transports = manifest["compatibility"]["transports"]
+        for name in ("compute", "agent", "knowledge"):
+            values = transports[name]
+            if not isinstance(values, list) or not values or any(value not in ("https", "grpc") for value in values):
+                raise ValueError(f"invalid transport compatibility for {name}")
 
     images = manifest["images"]
     validate_images(images)
@@ -118,6 +137,55 @@ def verify(directory, require_candidate):
     return manifest
 
 
+def deployment_check(manifest, config):
+    if manifest["formatVersion"] == 1:
+        return []
+
+    services = config["services"]
+    backend = services["backend"]["environment"]
+    agent = services["ai-worker"]["environment"]
+    index = services.get("ai-index-worker", {}).get("environment")
+
+    def enabled(env, key):
+        value = env[key].lower()
+        if value not in ("true", "false"):
+            raise ValueError(f"set {key} to true or false")
+        return value == "true"
+
+    compute_grpc = enabled(backend, "PAMS_AI_COMPUTE_GRPC_ENABLED")
+    worker_grpc = enabled(backend, "PAMS_AI_WORKER_GRPC_ENABLED")
+    knowledge = enabled(backend, "PAMS_AGENT_KB_PYTHON_ENABLED")
+    transports = manifest["compatibility"]["transports"]
+    selected = {"compute": "grpc" if compute_grpc else "https", "agent": agent["PAMS_AI_JAVA_TRANSPORT"]}
+    if index is not None:
+        selected["knowledge"] = index["PAMS_AI_JAVA_TRANSPORT"]
+    for name, mode in selected.items():
+        if mode not in transports[name]:
+            raise ValueError(f"{name} transport is outside the release compatibility range")
+    if not worker_grpc and any(selected.get(name) == "grpc" for name in ("agent", "knowledge")):
+        raise ValueError("gRPC callbacks require PAMS_AI_WORKER_GRPC_ENABLED=true")
+    if knowledge != (index is not None):
+        raise ValueError("enable the knowledge profile together with PAMS_AGENT_KB_PYTHON_ENABLED")
+    if backend["PAMS_AGENT_PYTHON_MODEL_ORG_IDS"].strip() and (
+        not enabled(agent, "PAMS_AI_MODEL_WORKER_ENABLED")
+        or not enabled(backend, "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS")
+    ):
+        raise ValueError("model routing requires the model consumer and credential export")
+    if worker_grpc:
+        token_keys = ["PAMS_AI_AGENT_GRPC_TOKEN"]
+        if knowledge:
+            token_keys.append("PAMS_AI_INDEX_GRPC_TOKEN")
+        identities = {backend["PAMS_AGENT_PYTHON_TOKEN"], backend["PAMS_AI_API_TOKEN"]}
+        for key in token_keys:
+            token = backend[key]
+            if not SERVICE_TOKEN.fullmatch(token) or token in identities:
+                raise ValueError(f"configure an independent service identity in {key}")
+            identities.add(token)
+
+    postgres = manifest["compatibility"]["postgresql"]
+    return [str(postgres["fullStack"]), str(postgres["backendMax"])]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -129,10 +197,15 @@ def main():
     check.add_argument("directory", type=Path)
     check.add_argument("--candidate", action="store_true", help="require a candidate with a source commit")
     check.add_argument("--image", choices=IMAGE_NAMES, help="print one verified image reference")
+    deploy = commands.add_parser("deployment-check", help="validate resolved Compose JSON from stdin")
+    deploy.add_argument("directory", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "create":
             create(args.directory, args.image, args.candidate)
+        elif args.command == "deployment-check":
+            manifest = verify(args.directory, require_candidate=True)
+            print(*deployment_check(manifest, json.load(sys.stdin)))
         else:
             manifest = verify(args.directory, args.candidate)
             print(manifest["images"][args.image] if args.image else "Release bundle verified")

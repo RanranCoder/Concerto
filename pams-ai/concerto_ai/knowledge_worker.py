@@ -21,6 +21,7 @@ from .worker_transport import (
     callback_transport,
     post,
     rpc,
+    wait_for_broker_close,
 )
 
 LOG = logging.getLogger(__name__)
@@ -175,7 +176,7 @@ async def worker() -> None:
                     queue = await channel.get_queue(QUEUE, ensure=False)
                     await queue.consume(consume)
                     LOG.info("Knowledge index worker consuming deliveries")
-                    await asyncio.shield(connection.closed())
+                    await wait_for_broker_close(connection, [channel])
             except (aio_pika.exceptions.AMQPException, OSError, TimeoutError):
                 LOG.warning("Knowledge index worker broker connection unavailable")
             await asyncio.sleep(2)

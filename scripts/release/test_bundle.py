@@ -7,6 +7,7 @@ from bundle import (
     IMAGE_NAMES,
     IMAGE_OVERLAY,
     create,
+    deployment_check,
     json_bytes,
     sha256,
     verify,
@@ -29,6 +30,53 @@ class ReleaseBundleTest(unittest.TestCase):
         manifest = verify(self.directory, require_candidate=True)
         self.assertEqual(manifest["sourceCommit"], "a" * 40)
         self.assertEqual(manifest["images"], dict(entry.split("=", 1) for entry in self.images))
+        self.assertEqual(manifest["formatVersion"], 2)
+        self.assertEqual(manifest["compatibility"]["postgresql"], {"backendMin": 76, "backendMax": 81, "fullStack": 81})
+
+    def test_historical_manifest_can_still_be_verified(self):
+        create(self.directory, self.images, candidate=False)
+        manifest = verify(self.directory, require_candidate=False)
+        manifest["formatVersion"] = 1
+        manifest["compatibility"].pop("transports")
+        manifest["compatibility"]["postgresql"] = {"backendMin": 76, "backendMax": 80, "fullStack": 80}
+        (self.directory / "release.json").write_bytes(json_bytes(manifest))
+        legacy = verify(self.directory, require_candidate=False)
+        self.assertEqual(deployment_check(legacy, {}), [])
+
+    def test_deployment_validates_effective_protocol_and_consumer_configuration(self):
+        create(self.directory, self.images, candidate=False)
+        manifest = verify(self.directory, require_candidate=False)
+        backend = {
+            "PAMS_AI_COMPUTE_GRPC_ENABLED": "true",
+            "PAMS_AI_WORKER_GRPC_ENABLED": "true",
+            "PAMS_AGENT_KB_PYTHON_ENABLED": "true",
+            "PAMS_AGENT_PYTHON_MODEL_ORG_IDS": "1",
+            "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS": "true",
+            "PAMS_AGENT_PYTHON_TOKEN": "a" * 32,
+            "PAMS_AI_API_TOKEN": "b" * 32,
+            "PAMS_AI_AGENT_GRPC_TOKEN": "c" * 32,
+            "PAMS_AI_INDEX_GRPC_TOKEN": "d" * 32,
+        }
+        agent = {"PAMS_AI_JAVA_TRANSPORT": "grpc", "PAMS_AI_MODEL_WORKER_ENABLED": "true"}
+        index = {"PAMS_AI_JAVA_TRANSPORT": "https"}
+        services = {"backend": {"environment": backend}, "ai-worker": {"environment": agent},
+                    "ai-index-worker": {"environment": index}}
+        config = {"services": services}
+        self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+        index["PAMS_AI_JAVA_TRANSPORT"] = "grpc"
+        self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+        with patch.dict(backend, PAMS_AI_WORKER_GRPC_ENABLED="false"):
+            with self.assertRaisesRegex(ValueError, "gRPC callbacks require"):
+                deployment_check(manifest, config)
+        with patch.dict(backend, PAMS_AI_INDEX_GRPC_TOKEN=backend["PAMS_AI_AGENT_GRPC_TOKEN"]):
+            with self.assertRaisesRegex(ValueError, "PAMS_AI_INDEX_GRPC_TOKEN"):
+                deployment_check(manifest, config)
+        with patch.dict(agent, PAMS_AI_MODEL_WORKER_ENABLED="false"):
+            with self.assertRaisesRegex(ValueError, "model consumer"):
+                deployment_check(manifest, config)
+        del services["ai-index-worker"]
+        with self.assertRaisesRegex(ValueError, "knowledge profile"):
+            deployment_check(manifest, config)
 
     def test_rehearsal_cannot_be_used_as_candidate(self):
         create(self.directory, self.images, candidate=False)

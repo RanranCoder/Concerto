@@ -1,6 +1,6 @@
 # Concerto PostgreSQL 发布包
 
-[镜像工作流](../../.github/workflows/build-push-images.yml)在累计 CI 通过后构建后端、Web 和 Python 镜像，分别上传 GHCR 与阿里云 ACR 的发布包。按部署节点可达的镜像源选择对应工作流产物。每个包记录源提交 SHA、镜像 digest、Compose 文件校验和及 PostgreSQL 和 RabbitMQ 兼容版本。Python API 和两个 Worker 共用同一个镜像。
+[镜像工作流](../../.github/workflows/build-push-images.yml)在累计 CI 通过后构建后端、Web 和 Python 镜像，分别上传 GHCR 与阿里云 ACR 的发布包。按部署节点可达的镜像源选择对应工作流产物。每个包记录源提交 SHA、镜像 digest、Compose 文件校验和及 PostgreSQL 和 RabbitMQ 兼容版本。格式 2 同时记录计算服务和两个 Worker 支持的传输协议。Python API 和两个 Worker 共用同一个镜像。
 
 ## 核验和接入 Compose
 
@@ -22,9 +22,9 @@ compose=(docker compose --project-directory "$PWD" --env-file "$PWD/.env" -p "$p
 bash /opt/concerto/deploy.sh "$project" "$release_dir" "$site_url"
 ```
 
-脚本持有与迁移入口共用的部署锁，更新后端、Web、Python API 和 Worker。启用 `knowledge` 时一并更新索引 Worker。脚本通过给定站点地址等待 `/api/ready`，随后验证首页返回 HTML，且 `/api/ping` 返回预期的 API 结果。任一检查失败时，部署命令返回失败。内网预发使用受信任的 HTTPS 地址，另按放量手册验证登录和业务入口。
+脚本持有与迁移入口共用的部署锁。对格式 2 发布包，脚本先核对生效的 Compose 协议和 Worker 配置，再从目标后端镜像启动只读 SQL 预检，使用运行角色核对 Flyway 版本和初始化状态。预检通过后更新服务，并等待已启用的计算接口和 Worker 通过健康检查。脚本随后验证站点 `/api/ready`、首页 HTML 及 `/api/ping`。任一检查失败时部署命令返回失败。内网预发使用受信任的 HTTPS 地址，另按放量手册验证登录及真实业务任务消费和回执。
 
-数据库迁移按独立批次的手册执行，迁移入口可用 `python3 "$bundle_tool" verify "$release_dir" --candidate --image backend` 取得固定后端引用。按预发放行记录保存生产环境配置版本。回退前校验上一个发布包仍支持当前数据库版本及在途消息，再用对应环境配置和上一发布包重新运行脚本。
+数据库迁移按独立批次的手册执行，迁移入口可用 `python3 "$bundle_tool" verify "$release_dir" --candidate --image backend` 取得固定后端引用。按预发放行记录保存生产环境配置版本。回退前校验上一个发布包仍支持当前数据库版本及在途消息，再用对应环境配置和上一发布包重新运行脚本。格式 1 发布包沿用旧部署路径，回退前按其清单单独核对数据库版本。V80 包只适用于 V80 范围内的数据库。
 
 本地演练可以用 `bundle.py create` 和各镜像的 digest 生成不含提交 SHA 的发布包。生产核验的 `--candidate` 模式会拒绝此类包。包内校验和用于校验文件和镜像引用一致性，产物来源由受保护工作流与传输渠道核对。
 

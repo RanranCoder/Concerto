@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/internal/agent-python/knowledge/v1/jobs/{id}")
+@RequestMapping("/internal/agent-python/knowledge/v1")
 @Profile("postgresql & !postgresql-candidate")
 @ConditionalOnProperty(name = "pams.agent.kb.python.enabled", havingValue = "true")
 class PythonKnowledgeRebuildController {
@@ -19,25 +19,30 @@ class PythonKnowledgeRebuildController {
         this.rebuild = rebuild;
     }
 
-    @PostMapping("/claim")
+    @GetMapping("/health")
+    Map<String, Integer> health() {
+        return Map.of("schema_version", 1);
+    }
+
+    @PostMapping("/jobs/{id}/claim")
     PythonKnowledgeRebuild.Claim claim(@PathVariable UUID id, @RequestBody PythonKnowledgeRebuild.Delivery delivery) {
         return rebuild.claim(id, delivery);
     }
 
-    @PostMapping("/next")
+    @PostMapping("/jobs/{id}/next")
     ResponseEntity<PythonKnowledgeRebuild.Page> next(@PathVariable UUID id,
                                                      @RequestBody PythonKnowledgeRebuild.Proof proof) {
         var page = rebuild.next(id, proof);
         return page == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(page);
     }
 
-    @PostMapping("/stage")
+    @PostMapping("/jobs/{id}/stage")
     ResponseEntity<Void> stage(@PathVariable UUID id, @RequestBody PythonKnowledgeRebuild.Stage stage) {
         rebuild.stage(id, stage);
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping("/complete")
+    @PostMapping("/jobs/{id}/complete")
     Map<String, Boolean> complete(@PathVariable UUID id, @RequestBody PythonKnowledgeRebuild.Proof proof) {
         return Map.of("activated", rebuild.complete(id, proof));
     }

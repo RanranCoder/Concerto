@@ -44,8 +44,17 @@ services:
       PAMS_AI_API_TLS_CERT: /run/ai-tls/tls.crt
       PAMS_AI_API_TLS_KEY: /run/ai-tls/tls.key
       PAMS_AI_API_WORKERS: ${PAMS_AI_API_WORKERS:-1}
+      PAMS_AI_COMPUTE_GRPC_ENABLED: ${PAMS_AI_COMPUTE_GRPC_ENABLED:-false}
+      PAMS_SCHEDULING_PYTHON_ENABLED: ${PAMS_SCHEDULING_PYTHON_ENABLED:-false}
+      PAMS_AGENT_KB_PYTHON_ENABLED: ${PAMS_AGENT_KB_PYTHON_ENABLED:-false}
       PAMS_AI_GRPC_PORT: "8445"
       PAMS_AI_GRPC_WORKERS: ${PAMS_AI_GRPC_WORKERS:-4}
+    healthcheck: &ai-healthcheck
+      test: ["CMD", "python", "-m", "concerto_ai.release_health", "compute"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 60s
     volumes:
       - ${PAMS_AI_API_TLS_DIR:?Set the Python API TLS directory}:/run/ai-tls:ro
       - ${PAMS_AI_KNOWLEDGE_CA_DIR:-./pams-ai}:/run/knowledge-ca:ro
@@ -63,8 +72,12 @@ services:
       PAMS_AI_AMQP_URL: ${PAMS_AI_AMQP_URL:?Set the AMQPS connection for the Worker account}
       PAMS_AI_CA_FILE: /run/worker-ca/ca.crt
       PAMS_AI_WORKER_CONCURRENCY: ${PAMS_AI_WORKER_CONCURRENCY:-2}
+      PAMS_AI_CONSUMER_HEARTBEAT: /tmp/concerto-agent-consumer
       PAMS_AI_MODEL_WORKER_ENABLED: ${PAMS_AI_MODEL_WORKER_ENABLED:-false}
       PAMS_AI_MODEL_CA_FILE: ${PAMS_AI_MODEL_CA_FILE:-}
+    healthcheck:
+      <<: *ai-healthcheck
+      test: ["CMD", "python", "-m", "concerto_ai.release_health", "agent"]
     volumes:
       - ${PAMS_AI_WORKER_CA_DIR:?Set the Worker CA bundle directory}:/run/worker-ca:ro
   ai-index-worker:
@@ -82,5 +95,9 @@ services:
       PAMS_AI_AMQP_URL: ${PAMS_AI_INDEX_AMQP_URL:-${PAMS_AI_AMQP_URL}}
       PAMS_AI_CA_FILE: /run/worker-ca/ca.crt
       PAMS_AI_INDEX_WORKER_CONCURRENCY: ${PAMS_AI_INDEX_WORKER_CONCURRENCY:-1}
+      PAMS_AI_CONSUMER_HEARTBEAT: /tmp/concerto-index-consumer
+    healthcheck:
+      <<: *ai-healthcheck
+      test: ["CMD", "python", "-m", "concerto_ai.release_health", "index"]
     volumes:
       - ${PAMS_AI_WORKER_CA_DIR:?Set the Worker CA bundle directory}:/run/worker-ca:ro

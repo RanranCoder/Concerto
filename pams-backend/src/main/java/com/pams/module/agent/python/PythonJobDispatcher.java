@@ -32,6 +32,7 @@ class PythonJobDispatcher {
     private final PythonAgentJobs jobs;
     private final TransactionTemplate transactions;
     private final ObjectMapper json = new ObjectMapper();
+    private boolean topologyInitialized;
 
     record Pending(PythonJobContract.Delivery delivery, String route) {}
 
@@ -64,6 +65,18 @@ class PythonJobDispatcher {
         var scheduler = new ThreadPoolTaskScheduler();
         scheduler.setThreadNamePrefix("agent-python-");
         return scheduler;
+    }
+
+    @Scheduled(fixedDelay = 5000, scheduler = "pythonJobScheduler")
+    void initializeTopology() {
+        if (topologyInitialized) return;
+        try {
+            // Opening the first channel lets Spring's RabbitAdmin declare both Worker topologies.
+            broker.execute(channel -> null);
+            topologyInitialized = true;
+        } catch (AmqpException ex) {
+            LOG.warn("Worker broker topology initialization is pending");
+        }
     }
 
     @Scheduled(fixedDelay = 1000, initialDelay = 3000, scheduler = "pythonJobScheduler")

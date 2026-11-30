@@ -18,6 +18,7 @@ import aio_pika
 import grpc
 import httpx
 import pytest
+from grpc_health.v1 import health_pb2, health_pb2_grpc
 from jsonschema import Draft202012Validator
 from knowledge_acceptance import verify_knowledge
 from model_server import (
@@ -283,6 +284,12 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_RABBIT_USER": "acceptance", "PAMS_RABBIT_PASSWORD": passwords["rabbit"], "PAMS_RABBIT_TLS": "true",
             "PAMS_RABBIT_TRUST_STORE": trust.as_uri(), "PAMS_RABBIT_TRUST_STORE_PASSWORD": passwords["trust"],
         }
+        preflight = ["java", "-jar", str(jar), "check-postgresql"]
+        with pytest.raises(subprocess.CalledProcessError) as incompatible:
+            run(*preflight, "80", "80", env={**os.environ, **java_env}, cwd=tmp_path, timeout=20)
+        assert "outside 80" in incompatible.value.stderr
+        assert "passed at V81" in run(*preflight, "81", "81", env={**os.environ, **java_env}, cwd=tmp_path, timeout=20)
+
         def start_java(name, **overrides):
             return start(name, ["java", "-jar", str(jar), f"--server.port={http_port}", "--pams.agent.provider=stub",
                                 "--pams.agent.python.lease-seconds=6"], {**java_env, **overrides}, tmp_path)
@@ -310,16 +317,27 @@ ssl_options.fail_if_no_peer_cert = false
         }
 
         def index_worker():
-            return start("knowledge-worker", [sys.executable, "-m", "concerto_ai.knowledge_worker"], {
+            env = {
                 **worker_env, "PAMS_AI_INDEX_GRPC_TOKEN": index_token,
-            }, AI)
+                "PAMS_AI_CONSUMER_HEARTBEAT": str(tmp_path / "knowledge-worker-heartbeat"),
+            }
+            proc = start("knowledge-worker", [sys.executable, "-m", "concerto_ai.knowledge_worker"], env, AI)
+            wait(lambda: run(sys.executable, "-m", "concerto_ai.release_health", "index",
+                             cwd=AI, env={**os.environ, **env}, timeout=5) == "")
+            return proc
 
         def worker(name, delay, model=False):
-            return start(name, [sys.executable, "-m", "concerto_ai.worker"], {
+            env = {
                 **worker_env, "PAMS_AI_AGENT_GRPC_TOKEN": agent_token,
                 "PAMS_AI_STUB_DELAY_SECONDS": str(delay),
                 "PAMS_AI_MODEL_WORKER_ENABLED": str(model).lower(), "PAMS_AI_MODEL_CA_FILE": str(cert),
-            }, AI)
+                "PAMS_AI_CONSUMER_HEARTBEAT": str(tmp_path / (name + "-heartbeat")),
+            }
+            proc = start(name, [sys.executable, "-m", "concerto_ai.worker"], env, AI)
+            if name == "worker-before-crash":
+                wait(lambda: run(sys.executable, "-m", "concerto_ai.release_health", "agent",
+                                 cwd=AI, env={**os.environ, **env}, timeout=5) == "")
+            return proc
 
         tls = ssl.create_default_context(cafile=str(cert))
         with (
@@ -329,6 +347,8 @@ ssl_options.fail_if_no_peer_cert = false
                          headers={"Authorization": "Bearer " + service_token}) as internal,
         ):
             wait(lambda: public.get("ready").status_code == 200)
+            wait(lambda: {QUEUE, MODEL_QUEUE, "concerto.knowledge.python.v1.work"}.issubset(
+                docker("exec", rabbit, "rabbitmqctl", "-q", "list_queues", "name").splitlines()))
             wait(lambda: sql("SELECT count(*) FROM pams.authorization_bootstrap WHERE org_id = 1") == "1")
             sql(f"""
                 INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
@@ -337,12 +357,20 @@ ssl_options.fail_if_no_peer_cert = false
                     'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish')
                 """)
             assert internal.get("health").json() == {"schema_version": 1}
+            assert internal.get("knowledge/v1/health").json() == {"schema_version": 1}
             if worker_grpc:
+                agent_health = health_pb2.HealthCheckRequest(service=agent_rpc.DESCRIPTOR.services_by_name[
+                    "AgentWorkerService"].full_name)
+                index_health = health_pb2.HealthCheckRequest(service=index_rpc.DESCRIPTOR.services_by_name[
+                    "IndexWorkerService"].full_name)
                 for rejected_token in (service_token, api_token, index_token):
                     with worker_channel(worker_target, cert, rejected_token) as channel:
                         rejects_rpc(grpc.StatusCode.UNAUTHENTICATED, AgentWorkerServiceStub(channel).ClaimJob,
                                     agent_rpc.ClaimJobRequest())
                 with worker_channel(worker_target, cert, agent_token) as channel:
+                    probe = health_pb2_grpc.HealthStub(channel).Check
+                    assert probe(agent_health, timeout=2).status == health_pb2.HealthCheckResponse.SERVING
+                    rejects_rpc(grpc.StatusCode.PERMISSION_DENIED, probe, index_health)
                     rejects_rpc(grpc.StatusCode.UNAUTHENTICATED, IndexWorkerServiceStub(channel).ClaimJob,
                                 index_rpc.ClaimJobRequest())
                     rejects_rpc(grpc.StatusCode.INVALID_ARGUMENT, AgentWorkerServiceStub(channel).ClaimJob,

@@ -22,6 +22,20 @@ class CallbackUnavailable(Exception):
     """The callback could not be completed."""
 
 
+async def wait_for_broker_close(connection, channels):
+    path = os.environ.get("PAMS_AI_CONSUMER_HEARTBEAT")
+    heartbeat = Path(path) if path else None
+    closed = [connection.closed(), *(channel.closed() for channel in channels)]
+    try:
+        while not any(signal.done() for signal in closed):
+            if heartbeat:
+                heartbeat.touch()
+            await asyncio.wait(closed, timeout=2 if heartbeat else None, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        if heartbeat:
+            heartbeat.unlink(missing_ok=True)
+
+
 async def post(http, job_id, operation, body):
     response = await http.post(f"jobs/{job_id}/{operation}", json=body)
     if response.status_code in (404, 409):

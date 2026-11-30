@@ -35,6 +35,7 @@ from .worker_transport import (
     callback_transport,
     post,
     rpc,
+    wait_for_broker_close,
 )
 
 LOG = logging.getLogger("concerto.worker")
@@ -282,13 +283,15 @@ async def worker() -> None:
                     await channel.set_qos(prefetch_count=concurrency)
                     queue = await channel.get_queue(QUEUE, ensure=False)
                     await queue.consume(consume)
+                    channels = [channel]
                     if model_enabled:
                         model_channel = await connection.channel()
                         await model_channel.set_qos(prefetch_count=concurrency)
                         model_queue = await model_channel.get_queue(MODEL_QUEUE, ensure=False)
                         await model_queue.consume(partial(consume, model_queue=True))
+                        channels.append(model_channel)
                     LOG.info("Agent worker consuming deliveries model_queue=%s", model_enabled)
-                    await asyncio.shield(connection.closed())
+                    await wait_for_broker_close(connection, channels)
             except (aio_pika.exceptions.AMQPException, OSError, TimeoutError):
                 LOG.warning("Worker broker connection unavailable")
             await asyncio.sleep(2)

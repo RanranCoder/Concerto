@@ -29,8 +29,18 @@ if grep -qx ai-index-worker <<< "$enabled_services"; then
   services+=(ai-index-worker)
 fi
 
+schema_range=$("${compose[@]}" config --format json |
+  python3 "$repo/scripts/release/bundle.py" deployment-check "$release")
+
 "${compose[@]}" pull "${services[@]}"
-"${compose[@]}" up -d --no-build --no-deps --pull never "${services[@]}"
+wait_options=()
+if [[ -n $schema_range ]]; then
+  read -r schema_min schema_max <<< "$schema_range"
+  "${compose[@]}" run --rm --no-deps --pull never -T backend \
+    check-postgresql "$schema_min" "$schema_max"
+  wait_options=(--wait --wait-timeout 120)
+fi
+"${compose[@]}" up -d --no-build --no-deps --pull never "${wait_options[@]}" "${services[@]}"
 for attempt in {1..60}; do
   if [[ $(curl --fail --silent --connect-timeout 2 --max-time 5 "$ready_url") == ready ]]; then
     content_type=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \

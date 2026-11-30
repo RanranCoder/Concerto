@@ -29,7 +29,7 @@ Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目�
 
 ## 预发配置
 
-- 用现有 PostgreSQL 迁移入口更新到 V80。运行使用 `postgresql` profile 与运行角色。V78 的待处理 stub 任务保留 v1 兼容契约。
+- 用现有 PostgreSQL 迁移入口更新到 V81。运行使用 `postgresql` profile 与运行角色。V78 的待处理 stub 任务保留 v1 兼容契约。
 - 合并 `docker-compose.postgresql.yml` 和 `docker-compose.agent-python.yml`。通过 `PAMS_RABBIT_HOST` 和 `PAMS_RABBIT_PORT` 指定内部网络可达的 AMQPS Broker。Java 使用可发布与声明拓扑的账号和 PKCS#12 信任库，Worker 使用仅能消费工作队列的账号和 CA 文件。Java Worker 接口与 Python API 分别配置服务令牌，服务证书 SAN 覆盖实际 DNS 名。Python API 容器以 UID 10001 读取自己的证书文件，各内部 TLS 端口都只在服务网开放。
 - 用 `PAMS_AGENT_PYTHON_ORG_IDS` 配置 stub 组织，用 `PAMS_AGENT_PYTHON_MODEL_ORG_IDS` 配置模型测试组织。模型路由需要 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`、`PAMS_AI_MODEL_WORKER_ENABLED=true` 及组织已选用的 HTTPS 服务商。Worker 的 RabbitMQ 账号需要能够消费 v2 工作队列，使用私有 CA 时可设置容器内的 `PAMS_AI_MODEL_CA_FILE`。模型测试组织没有默认服务商时，只读请求使用 stub。
 - `PAMS_AGENT_PYTHON_WRITE_ORG_IDS` 必须是模型组织列表的子集，默认留空。开启后，试点标准模式的写能力限于创建活动，并由 Java 确认门禁执行。续跑使用同一服务商版本，只开放读工具。
