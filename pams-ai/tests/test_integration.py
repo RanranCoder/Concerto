@@ -28,6 +28,10 @@ from model_server import (
 )
 from scheduling_acceptance import verify_scheduling
 
+from concerto.contracts.agent.v1 import agent_pb2 as agent_rpc
+from concerto.contracts.agent.v1.agent_pb2_grpc import AgentWorkerServiceStub
+from concerto.contracts.indexing.v1 import indexing_pb2 as index_rpc
+from concerto.contracts.indexing.v1.indexing_pb2_grpc import IndexWorkerServiceStub
 from concerto_ai.compute_grpc import check_health
 
 AI = Path(__file__).resolve().parents[1]
@@ -69,6 +73,76 @@ def port():
         return local.getsockname()[1]
 
 
+def worker_channel(target, cert, token):
+    return grpc.secure_channel(target, grpc.composite_channel_credentials(
+        grpc.ssl_channel_credentials(cert.read_bytes()), grpc.access_token_call_credentials(token),
+    ))
+
+
+def rejects_rpc(code, method, request):
+    with pytest.raises(grpc.RpcError) as error:
+        method(request, timeout=5)
+    assert error.value.code() == code
+
+
+def claim_agent_rpc(stub, delivery):
+    job_id = delivery["job_id"]
+    claim = agent_rpc.ClaimJobRequest(
+        job_id=job_id, event_id=delivery["event_id"], org_id=delivery["org_id"],
+        dispatch_version=delivery["dispatch_version"], dispatch_schema_version=delivery["schema_version"],
+        trace_id=delivery["trace_id"], kind=agent_rpc.JOB_KIND_MODEL,
+    )
+    response = stub.ClaimJob(claim, timeout=5)
+    assert response.HasField("lease")
+    assert not stub.ClaimJob(claim, timeout=5).HasField("lease")
+    return response.lease
+
+
+def verify_agent_rpc_receipts(stub, delivery, activity_id, sql):
+    job_id = delivery["job_id"]
+    lease = claim_agent_rpc(stub, delivery)
+    stub.RenewLease(agent_rpc.RenewLeaseRequest(lease=lease), timeout=5)
+    request = agent_rpc.PrepareModelTurnRequest(lease=lease, turn_id=str(uuid4()))
+    turn = stub.PrepareModelTurn(request, timeout=5)
+    assert any("Python 确认活动" in entry.content and f"ID {activity_id}" in entry.content for entry in turn.history)
+    assert turn == stub.PrepareModelTurn(request, timeout=5)
+    request.summary = "different input"
+    rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.PrepareModelTurn, request)
+    directory = stub.ListTools(agent_rpc.ListToolsRequest(lease=lease), timeout=5)
+    tools = {spec.tool.tool_id: spec.tool for spec in directory.tools}
+    assert {"queryActivityOverview", "getActivityDetail"} <= tools.keys() and "createActivity" not in tools
+    invocation = agent_rpc.InvokeToolRequest(lease=lease, tool=tools["getActivityDetail"], call_id=str(uuid4()),
+                                             arguments_json=json.dumps({"activityId": activity_id}).encode())
+    result = stub.InvokeTool(invocation, timeout=5)
+    assert result.outcome == agent_rpc.TOOL_OUTCOME_RETURNED and "Python 确认活动" in result.content
+    assert result == stub.InvokeTool(invocation, timeout=5)
+    invocation.arguments_json = b'{"limit":1}'
+    rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.InvokeTool, invocation)
+    completion = agent_rpc.CompleteJobRequest(lease=lease, operation_id=str(uuid4()),
+                                               status=agent_rpc.COMPLETION_STATUS_SUCCESS, reply="回执复验")
+    stub.CompleteJob(completion, timeout=5)
+    stub.CompleteJob(completion, timeout=5)
+    completion.operation_id = str(uuid4())
+    rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.CompleteJob, completion)
+    assert sql(f"SELECT model_calls || ':' || tool_calls FROM pams.agent_python_job WHERE id='{job_id}'") == "1:1"
+    assert sql(f"SELECT count(*) FROM pams.agent_worker_rpc_receipt WHERE job_id='{job_id}'") == "3"
+
+
+def verify_agent_rpc_preview(stub, delivery, sql):
+    lease = claim_agent_rpc(stub, delivery)
+    directory = stub.ListTools(agent_rpc.ListToolsRequest(lease=lease), timeout=5)
+    tools = {spec.tool.tool_id: spec.tool for spec in directory.tools}
+    request = agent_rpc.InvokeToolRequest(
+        lease=lease, tool=tools["createActivity"], call_id=str(uuid4()),
+        arguments_json=json.dumps({"name": "Python 回执活动", "startDate": "2026-12-10"}).encode(),
+    )
+    result = stub.InvokeTool(request, timeout=5)
+    assert result.outcome == agent_rpc.TOOL_OUTCOME_WAITING_FOR_CONFIRMATION and result.HasField("action_id")
+    assert result == stub.InvokeTool(request, timeout=5)
+    assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 回执活动'") == "0"
+    assert sql(f"SELECT tool_calls FROM pams.agent_python_job WHERE id='{delivery['job_id']}'") == "1"
+
+
 def jwt(secret, uid):
     def encode(value):
         return base64.urlsafe_b64encode(value).rstrip(b"=")
@@ -85,12 +159,17 @@ def test_java_rabbit_python_sse_contract(tmp_path):
     transport = os.environ.get("PAMS_AI_TEST_COMPUTE_TRANSPORT", "grpc")
     assert transport in ("https", "grpc")
     use_grpc = transport == "grpc"
+    worker_transport = os.environ.get("PAMS_AI_TEST_WORKER_TRANSPORT", "grpc")
+    assert worker_transport in ("https", "grpc")
+    worker_grpc = worker_transport == "grpc"
     pg = "pams-ai-pg-" + uuid4().hex[:8]
     rabbit = "pams-ai-mq-" + uuid4().hex[:8]
     processes = []
     logs = []
     database = "pams_ai_acceptance"
     service_token = secrets.token_urlsafe(40)
+    agent_token = secrets.token_urlsafe(40)
+    index_token = secrets.token_urlsafe(40)
     api_token = secrets.token_urlsafe(40)
     jwt_secret = secrets.token_urlsafe(40)
     passwords = {name: secrets.token_hex(16) for name in ("pg", "rabbit", "migrator", "runtime", "trust")}
@@ -175,8 +254,9 @@ ssl_options.fail_if_no_peer_cert = false
         sql(f"UPDATE pams.organization SET owner_user_id = {uid} WHERE id = 1")
         wait(lambda: docker("exec", rabbit, "rabbitmq-diagnostics", "-q", "check_running"))
         rabbit_port = host_port(rabbit, 5671)
-        http_port, tls_port, api_port, grpc_port = port(), port(), port(), port()
+        http_port, tls_port, api_port, grpc_port, worker_port = port(), port(), port(), port(), port()
         grpc_target = f"127.0.0.1:{grpc_port}"
+        worker_target = f"127.0.0.1:{worker_port}"
         java_url = f"https://127.0.0.1:{tls_port}/internal/agent-python/"
         rabbit_url = f"amqps://acceptance:{passwords['rabbit']}@127.0.0.1:{rabbit_port}/"
         java_env = {
@@ -196,6 +276,9 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_AI_COMPUTE_GRPC_URL": "https://" + grpc_target, "PAMS_AI_COMPUTE_GRPC_CA": str(cert),
             "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AGENT_PYTHON_TLS_PORT": str(tls_port),
             "PAMS_AGENT_PYTHON_TLS_CERT": str(cert), "PAMS_AGENT_PYTHON_TLS_KEY": str(key),
+            "PAMS_AI_WORKER_GRPC_ENABLED": str(worker_grpc).lower(),
+            "PAMS_AI_WORKER_GRPC_PORT": str(worker_port),
+            "PAMS_AI_AGENT_GRPC_TOKEN": agent_token, "PAMS_AI_INDEX_GRPC_TOKEN": index_token,
             "PAMS_RABBIT_HOST": "127.0.0.1", "PAMS_RABBIT_PORT": str(rabbit_port),
             "PAMS_RABBIT_USER": "acceptance", "PAMS_RABBIT_PASSWORD": passwords["rabbit"], "PAMS_RABBIT_TLS": "true",
             "PAMS_RABBIT_TRUST_STORE": trust.as_uri(), "PAMS_RABBIT_TRUST_STORE_PASSWORD": passwords["trust"],
@@ -220,16 +303,20 @@ ssl_options.fail_if_no_peer_cert = false
 
         api_proc = api()
 
+        worker_env = {
+            "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AI_CA_FILE": str(cert),
+            "PAMS_AI_JAVA_URL": java_url, "PAMS_AI_AMQP_URL": rabbit_url,
+            "PAMS_AI_JAVA_TRANSPORT": worker_transport, "PAMS_AI_JAVA_GRPC_URL": "https://" + worker_target,
+        }
+
         def index_worker():
             return start("knowledge-worker", [sys.executable, "-m", "concerto_ai.knowledge_worker"], {
-                "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AI_CA_FILE": str(cert),
-                "PAMS_AI_JAVA_URL": java_url, "PAMS_AI_AMQP_URL": rabbit_url,
+                **worker_env, "PAMS_AI_INDEX_GRPC_TOKEN": index_token,
             }, AI)
 
         def worker(name, delay, model=False):
             return start(name, [sys.executable, "-m", "concerto_ai.worker"], {
-                "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AI_CA_FILE": str(cert),
-                "PAMS_AI_JAVA_URL": java_url, "PAMS_AI_AMQP_URL": rabbit_url,
+                **worker_env, "PAMS_AI_AGENT_GRPC_TOKEN": agent_token,
                 "PAMS_AI_STUB_DELAY_SECONDS": str(delay),
                 "PAMS_AI_MODEL_WORKER_ENABLED": str(model).lower(), "PAMS_AI_MODEL_CA_FILE": str(cert),
             }, AI)
@@ -250,6 +337,16 @@ ssl_options.fail_if_no_peer_cert = false
                     'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish')
                 """)
             assert internal.get("health").json() == {"schema_version": 1}
+            if worker_grpc:
+                for rejected_token in (service_token, api_token, index_token):
+                    with worker_channel(worker_target, cert, rejected_token) as channel:
+                        rejects_rpc(grpc.StatusCode.UNAUTHENTICATED, AgentWorkerServiceStub(channel).ClaimJob,
+                                    agent_rpc.ClaimJobRequest())
+                with worker_channel(worker_target, cert, agent_token) as channel:
+                    rejects_rpc(grpc.StatusCode.UNAUTHENTICATED, IndexWorkerServiceStub(channel).ClaimJob,
+                                index_rpc.ClaimJobRequest())
+                    rejects_rpc(grpc.StatusCode.INVALID_ARGUMENT, AgentWorkerServiceStub(channel).ClaimJob,
+                                agent_rpc.ClaimJobRequest())
             assert internal.get("health", headers={"Authorization": "Bearer " + api_token}).status_code == 401
             assert internal.get(f"http://127.0.0.1:{http_port}/internal/agent-python/health").status_code == 404
             health = f"https://127.0.0.1:{api_port}/internal/health"
@@ -262,10 +359,10 @@ ssl_options.fail_if_no_peer_cert = false
                     check_health(grpc_target, cert, service_token)
                 assert rejected.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
-            def submit(message="请测试 13812345678", conversation=None, mode="readonly"):
+            def submit(message="请测试 13812345678", conversation=None, mode="readonly", refs=None):
                 response = public.post("agent/chat", json={
                     "requestId": uuid4().hex, "background": True, "message": message, "conversationId": conversation,
-                    "mode": mode, "collab": False,
+                    "mode": mode, "collab": False, "refs": refs or [],
                 })
                 response.raise_for_status()
                 return response.json()["data"]
@@ -284,10 +381,21 @@ ssl_options.fail_if_no_peer_cert = false
                         check_health(grpc_target, cert, api_token)
                     assert unavailable.value.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
 
+            def report_index_failure(job_id, lease_token):
+                with worker_channel(worker_target, cert, index_token) as channel:
+                    stub = IndexWorkerServiceStub(channel)
+                    proof = index_rpc.IndexLease(job_id=job_id, lease_token=lease_token)
+                    report = index_rpc.FailJobRequest(
+                        lease=proof, reason=index_rpc.INDEX_FAILURE_REASON_COMPUTATION_FAILED,
+                    )
+                    stub.FailJob(report, timeout=5)
+                    rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.FailJob, report)
+
             verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, index_worker,
                              stop_api, restart_api,
                              lambda: wait(lambda: "concerto.knowledge.python.v1.work" in
-                                          docker("exec", rabbit, "rabbitmqctl", "-q", "list_queues", "name")), gate)
+                                          docker("exec", rabbit, "rabbitmqctl", "-q", "list_queues", "name")), gate,
+                             report_failure=report_index_failure if worker_grpc else None)
 
             def measure_preview(request):
                 release = os.environ.get("PAMS_AI_BENCHMARK_RELEASE")
@@ -403,7 +511,7 @@ ssl_options.fail_if_no_peer_cert = false
                     VALUES ({conversation}, 1, 'ASSISTANT', 'RESTRICTED_FIXTURE_MARKER', 'restricted')
                     """)
 
-                async def inspect_model_delivery(job_id):
+                async def inspect_model_delivery(job_id, *, requeue=True):
                     connection = await aio_pika.connect(rabbit_url, ssl_context=tls)
                     async with connection:
                         channel = await connection.channel()
@@ -414,8 +522,11 @@ ssl_options.fail_if_no_peer_cert = false
                                 Draft202012Validator(MODEL_SCHEMA).validate(payload)
                                 assert payload["job_id"] == job_id
                                 assert b"13812345678" not in item.body and SYNTHETIC_MODEL_KEY.encode() not in item.body
-                                await item.reject(requeue=True)
-                                return
+                                if requeue:
+                                    await item.reject(requeue=True)
+                                else:
+                                    await item.ack()
+                                return payload
                             await asyncio.sleep(0.25)
                     raise AssertionError("Java did not publish v2 model work")
 
@@ -550,11 +661,21 @@ ssl_options.fail_if_no_peer_cert = false
                 wait(lambda: dbjob(denied_id)["status"] == "REVOKED")
                 assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 撤权活动'") == "0"
                 stop(drain_worker)
+                if worker_grpc:
+                    activity_id = int(sql("SELECT id FROM pams.activity WHERE name = 'Python 确认活动'"))
+                    probe = submit("验证 gRPC 操作回执", refs=[{"type": "activity", "id": activity_id}])
+                    delivery = asyncio.run(inspect_model_delivery(dbjob(probe["requestId"])["id"], requeue=False))
+                    with worker_channel(worker_target, cert, agent_token) as channel:
+                        verify_agent_rpc_receipts(AgentWorkerServiceStub(channel), delivery, activity_id, sql)
+                        preview = submit("验证 gRPC 写入预览回执", mode="standard")
+                        delivery = asyncio.run(inspect_model_delivery(dbjob(preview["requestId"])["id"], requeue=False))
+                        verify_agent_rpc_preview(AgentWorkerServiceStub(channel), delivery, sql)
 
             for path in logs:
                 raw = path.read_bytes()
                 assert all(value not in raw for value in (
-                    b"13812345678", b"13912345678", service_token.encode(), SYNTHETIC_MODEL_KEY.encode(),
+                    b"13812345678", b"13912345678", service_token.encode(), agent_token.encode(),
+                    index_token.encode(), SYNTHETIC_MODEL_KEY.encode(),
                 ))
     except Exception:
         for path in logs:

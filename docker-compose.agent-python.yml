@@ -8,6 +8,9 @@ services:
       PAMS_AGENT_PYTHON_TOKEN: ${PAMS_AGENT_PYTHON_TOKEN:?Configure the Java Worker service token}
       PAMS_AGENT_PYTHON_TLS_CERT: /run/worker-tls/tls.crt
       PAMS_AGENT_PYTHON_TLS_KEY: /run/worker-tls/tls.key
+      PAMS_AI_WORKER_GRPC_ENABLED: ${PAMS_AI_WORKER_GRPC_ENABLED:-false}
+      PAMS_AI_AGENT_GRPC_TOKEN: ${PAMS_AI_AGENT_GRPC_TOKEN:-}
+      PAMS_AI_INDEX_GRPC_TOKEN: ${PAMS_AI_INDEX_GRPC_TOKEN:-}
       PAMS_SCHEDULING_PYTHON_ENABLED: ${PAMS_SCHEDULING_PYTHON_ENABLED:-false}
       PAMS_SCHEDULING_PYTHON_ORGS: ${PAMS_SCHEDULING_PYTHON_ORGS:-}
       PAMS_SCHEDULING_PYTHON_URL: https://ai-api:8443/internal/scheduling/v1/
@@ -53,6 +56,9 @@ services:
     command: ["python", "-m", "concerto_ai.worker"]
     environment:
       PAMS_AI_JAVA_URL: https://backend:8444/internal/agent-python/
+      PAMS_AI_JAVA_TRANSPORT: ${PAMS_AI_AGENT_TRANSPORT:-https}
+      PAMS_AI_JAVA_GRPC_URL: https://backend:8446
+      PAMS_AI_AGENT_GRPC_TOKEN: ${PAMS_AI_AGENT_GRPC_TOKEN:-}
       PAMS_AGENT_PYTHON_TOKEN: ${PAMS_AGENT_PYTHON_TOKEN:?Configure the Java Worker service token}
       PAMS_AI_AMQP_URL: ${PAMS_AI_AMQP_URL:?Set the AMQPS connection for the Worker account}
       PAMS_AI_CA_FILE: /run/worker-ca/ca.crt
@@ -69,6 +75,9 @@ services:
     command: ["python", "-m", "concerto_ai.knowledge_worker"]
     environment:
       PAMS_AI_JAVA_URL: https://backend:8444/internal/agent-python/
+      PAMS_AI_JAVA_TRANSPORT: ${PAMS_AI_INDEX_TRANSPORT:-https}
+      PAMS_AI_JAVA_GRPC_URL: https://backend:8446
+      PAMS_AI_INDEX_GRPC_TOKEN: ${PAMS_AI_INDEX_GRPC_TOKEN:-}
       PAMS_AGENT_PYTHON_TOKEN: ${PAMS_AGENT_PYTHON_TOKEN:?Configure the Java Worker service token}
       PAMS_AI_AMQP_URL: ${PAMS_AI_INDEX_AMQP_URL:-${PAMS_AI_AMQP_URL}}
       PAMS_AI_CA_FILE: /run/worker-ca/ca.crt

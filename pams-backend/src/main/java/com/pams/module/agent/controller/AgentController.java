@@ -92,8 +92,8 @@ public class AgentController {
         var refs = extractRefs(body.get("refs"));
         if (!Boolean.TRUE.equals(body.get("background")))
             return Result.ok(orchestrator.chatSync(message, conversationId, context, refs, collab));
-        if (pythonJobs != null && pythonJobs.routes(context, refs))
-            return Result.ok(pythonJobs.submit(message, context));
+        if (pythonJobs != null && pythonJobs.routes(message, context, refs, collab))
+            return Result.ok(pythonJobs.submit(message, context, refs));
         return Result.ok(orchestrator.submitChat(message, conversationId, context, refs, collab));
     }
 

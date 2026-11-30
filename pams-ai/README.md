@@ -52,6 +52,14 @@ docker compose -f docker-compose.postgresql.yml -f docker-compose.agent-python.y
 
 [批次 2 接口与验收](../docs/Concerto-平台升级-批次2.md)
 
+## Worker gRPC
+
+应用 PostgreSQL V81 后，使用 `PAMS_AI_WORKER_GRPC_ENABLED=true` 开启 Java 内网 TLS 端口 `8446`。为 Agent Worker 和索引 Worker 分别配置至少 32 个字符的 `PAMS_AI_AGENT_GRPC_TOKEN` 和 `PAMS_AI_INDEX_GRPC_TOKEN`。两者各自只能访问对应的 gRPC 服务。Worker 继续使用现有 Java CA，证书 SAN 须包含实际访问主机。
+
+Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选择 `https` 或 `grpc`，默认 `https`。独立运行时在每个 Worker 设置 `PAMS_AI_JAVA_TRANSPORT=grpc`、`PAMS_AI_JAVA_GRPC_URL=https://<Java 主机>:<端口>`、相应的服务令牌及 `PAMS_AI_CA_FILE`。可通过切回 HTTPS 并重建对应 Worker 回退协议。RabbitMQ 投递和任务状态由同一套 Java 服务维护。
+
+[批次 3 接口、兼容配置与验收](../docs/Concerto-平台升级-批次3.md)
+
 ## 知识库计算与重建
 
 - 设置 `PAMS_AGENT_KB_PYTHON_ENABLED=true`，在 `PAMS_AGENT_KB_PYTHON_ORGS` 中填入试点组织 ID。Compose 增加 `--profile knowledge`，并将能验证 `ai-api` 的 CA 文件 `ca.crt` 放入 `PAMS_AI_KNOWLEDGE_CA_DIR`。

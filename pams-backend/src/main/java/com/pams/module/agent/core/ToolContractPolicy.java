@@ -4,6 +4,7 @@ import java.util.*;
 /** Descriptive only. Authorization, transactions and limits remain in native services. */
 public record ToolContractPolicy(String objectAuthorization,String resultScope,String confirmation,
                                  String retryPolicy,int modelResultCharacterBudget,String verification) {
+    private static final String UNREVIEWED_OBJECT_SCOPE = "NATIVE_SERVICE_POLICY_REQUIRES_INDIVIDUAL_REVIEW";
     private static final Set<String> RECEIPT_WRITES=Set.of("preparePlanRevision","prepareTaskProgressUpdate","prepareTaskPlanChange","generateActivityTasks","sendNotification","prepareArticleRevision","prepareArticleSubmission","preparePlanSubmission","prepareSchedulePublication");
     public static ToolContractPolicy of(AgentTool tool){
         String object=switch(tool.name()){
@@ -39,7 +40,7 @@ public record ToolContractPolicy(String objectAuthorization,String resultScope,S
             case "readMaterialDocument"->"Native material/FileService authorization, file type and canonical path containment";
             case "querySeatLayout"->"Explicit organization-scoped layout; native seat permission and baseline";
             case "queryActivitySchedules","prepareSchedulePublication"->"Organization/activity scope; explicit schedule IDs; native publication rules and per-ID baselines";
-            default->"NATIVE_SERVICE_POLICY_REQUIRES_INDIVIDUAL_REVIEW";
+            default->UNREVIEWED_OBJECT_SCOPE;
         };
         String scope=switch(tool.name()){
             case "readArticleDocument"->"COMPLETE_SAVED_BODY_EXCLUDING_ATTACHMENTS_UP_TO_16000_CHARACTERS";
@@ -58,7 +59,10 @@ public record ToolContractPolicy(String objectAuthorization,String resultScope,S
         };
         return new ToolContractPolicy(object,scope,confirmation,
             RECEIPT_WRITES.contains(tool.name())?"RECONCILE_DURABLE_RECEIPT; NEVER_REPLAY_UNKNOWN_WRITE":tool.writeOperation()?"LEGACY_GATE; BUSINESS_IDEMPOTENCY_NOT_INDIVIDUALLY_VERIFIED":"NO_AUTOMATIC_RETRY_FROM_TEXT_ERROR",12000,
-            object.startsWith("NATIVE_SERVICE")?"AUDIT_REMAINING":"SOURCE_POLICY_REVIEWED; SEE_PER_TOOL_REGRESSION_MATRIX; NOT_PRODUCTION_CERTIFICATION");
+            object.equals(UNREVIEWED_OBJECT_SCOPE)?"AUDIT_REMAINING":"SOURCE_POLICY_REVIEWED; SEE_PER_TOOL_REGRESSION_MATRIX; NOT_PRODUCTION_CERTIFICATION");
+    }
+    public static boolean hasReviewedObjectScope(AgentTool tool) {
+        return !UNREVIEWED_OBJECT_SCOPE.equals(of(tool).objectAuthorization());
     }
     public static boolean durableReceipt(String name){return RECEIPT_WRITES.contains(name);}
 }

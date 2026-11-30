@@ -2,10 +2,13 @@ package com.pams.module.agent.python;
 
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
+import com.pams.module.agent.core.ChatRefsResolver;
 import com.pams.module.agent.core.PolicyGuard;
 import com.pams.module.agent.core.AgentTool;
 import com.pams.module.agent.core.Sensitivity;
 import com.pams.module.agent.core.ToolContext;
+import com.pams.module.agent.core.ToolContractPolicy;
+import com.pams.module.agent.core.PersistedInteractionTool;
 import com.pams.module.agent.core.ToolRegistry;
 import com.pams.module.agent.core.ToolResult;
 import com.pams.module.agent.entity.AgentMessage;
@@ -13,6 +16,8 @@ import com.pams.module.agent.entity.AgentRequest;
 import com.pams.module.agent.provider.AgentProviderService;
 import com.pams.module.agent.provider.AgentProviderService.WorkerCredential;
 import com.pams.module.agent.provider.AgentProviderService.WorkerModelConnection;
+import com.pams.module.agent.orchestration.ControlledBindings;
+import com.pams.module.agent.orchestration.CollaborationRouter;
 import com.pams.module.agent.service.AgentRequestService;
 import com.pams.module.agent.service.ConversationStore;
 import com.pams.module.agent.service.TaskGate;
@@ -35,6 +40,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Objects;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -60,8 +66,11 @@ public class PythonAgentJobs {
     private final ToolRegistry registry;
     private final TaskGate taskGate;
     private final TenantAuthorizationService authorization;
+    private final ChatRefsResolver refsResolver;
+    private final CollaborationRouter collaboration;
     private final ObjectMapper json = new ObjectMapper();
     private final boolean exportCredentials;
+    private final boolean grpcEnabled;
     private final int leaseSeconds;
 
     record Job(UUID id, String request, long org, long user, long authzVersion, long conversation,
@@ -73,10 +82,12 @@ public class PythonAgentJobs {
     public PythonAgentJobs(JdbcTemplate db, AgentEventPublisher events, AgentRequestService requests,
                            ConversationStore conversations, PolicyGuard policy, AgentProviderService providers,
                            ToolRegistry registry, TaskGate taskGate, TenantAuthorizationService authorization,
+                           ChatRefsResolver refsResolver, CollaborationRouter collaboration,
                            @Value("${pams.agent.python.org-ids:}") List<Long> organizations,
                            @Value("${pams.agent.python.model-org-ids:}") List<Long> modelOrganizations,
                            @Value("${pams.agent.python.write-org-ids:}") List<Long> writeOrganizations,
                            @Value("${pams.agent.python.export-credentials:false}") boolean exportCredentials,
+                           @Value("${pams.worker.grpc.enabled:false}") boolean grpcEnabled,
                            @Value("${pams.agent.python.lease-seconds:30}") int leaseSeconds) {
         this.db = db;
         this.events = events;
@@ -87,10 +98,13 @@ public class PythonAgentJobs {
         this.registry = registry;
         this.taskGate = taskGate;
         this.authorization = authorization;
+        this.refsResolver = refsResolver;
+        this.collaboration = collaboration;
         this.organizations = List.copyOf(organizations);
         this.modelOrganizations = List.copyOf(modelOrganizations);
         this.writeOrganizations = List.copyOf(writeOrganizations);
         this.exportCredentials = exportCredentials;
+        this.grpcEnabled = grpcEnabled;
         if (!this.modelOrganizations.isEmpty() && !exportCredentials)
             throw new IllegalStateException("Python model routing requires task credential export");
         if (!this.modelOrganizations.containsAll(this.writeOrganizations))
@@ -104,15 +118,17 @@ public class PythonAgentJobs {
             throw new IllegalStateException("Python agent requires PostgreSQL schema V79");
     }
 
-    public boolean routes(ToolContext ctx, List<Map<String, Object>> refs) {
-        if (!refs.isEmpty() || ctx.isKb()) return false;
+    public boolean routes(String message, ToolContext ctx, List<Map<String, Object>> refs, boolean collab) {
+        if (ctx.isKb() || (!refs.isEmpty() && !grpcEnabled)) return false;
         long org = ctx.getLoginUser().getOrgId();
+        if (!refs.isEmpty() && (!modelOrganizations.contains(org) || providers.workerProvider(org) == null)) return false;
         if (ctx.isReadonly()) return organizations.contains(org) || modelOrganizations.contains(org);
-        return writeOrganizations.contains(org) && providers.workerProvider(org) != null;
+        return writeOrganizations.contains(org) && providers.workerProvider(org) != null
+                && !collaboration.route(message, ctx.getMode(), collab).upgrade();
     }
 
     @Transactional
-    public Map<String, Object> submit(String message, ToolContext ctx) {
+    public Map<String, Object> submit(String message, ToolContext ctx, List<Map<String, Object>> refs) {
         long org = ctx.getLoginUser().getOrgId();
         long user = ctx.getUserId();
         var conversation = ctx.getConversationId() == null ? conversations.create(user, policy.mask(message))
@@ -135,10 +151,12 @@ public class PythonAgentJobs {
         String prompt = policy.egressText(Sensitivity.SENSITIVE, message);
         var provider = exportCredentials ? providers.workerProvider(org) : null;
         boolean model = modelOrganizations.contains(org) && provider != null;
-        if (!ctx.isReadonly() && !model) throw new BizException(409, "模型配置已变化，请重新发起");
+        if ((!ctx.isReadonly() || !refs.isEmpty()) && !model)
+            throw new BizException(409, "模型配置已变化，请重新发起");
+        var attached = refsResolver.resolve(refs, bound);
         queue(request, ctx.getMode(), prompt, model, provider, null);
         conversations.save(conversation.getId(), AgentMessage.ROLE_USER, message, Sensitivity.NORMAL, null,
-                null, List.of(), stream, null, null, ctx.getMode(), null);
+                null, attached.references(), stream, null, null, ctx.getMode(), null);
         conversations.touch(conversation.getId());
         return accepted;
     }
@@ -229,51 +247,143 @@ public class PythonAgentJobs {
         return providers.workerCredential(job.org(), job.provider(), job.providerVersion());
     }
 
+    long workerOrganization(UUID id) {
+        return db.query("SELECT org_id FROM agent_python_job WHERE id = ?",
+                (rs, row) -> rs.getLong(1), id).stream().findFirst()
+                .orElseThrow(() -> new BizException(409, "执行租约已失效"));
+    }
+
+    void requireWorkerRpcSchema() {
+        if (!Boolean.TRUE.equals(db.queryForObject(
+                "SELECT to_regclass('pams.agent_worker_rpc_receipt') IS NOT NULL", Boolean.class)))
+            throw new IllegalStateException("Agent Worker gRPC requires PostgreSQL schema V81");
+    }
+
+    @Transactional
+    public WorkerModelConnection modelConnection(UUID id, LeaseProof proof) {
+        Job job = leased(id, proof);
+        if (job == null || !job.model() || !exportCredentials) return null;
+        var identity = authority(job);
+        if (!ready(job, identity) || !leaseLive(id)) return null;
+        try {
+            return providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
+        } catch (BizException unavailable) {
+            terminal(job, "FAILED", identity.username(), false);
+            return null;
+        }
+    }
+
+    @Transactional
+    public List<ToolSpec> workerTools(UUID id, LeaseProof proof) {
+        Job job = leased(id, proof);
+        if (job == null || !job.model()) return null;
+        var identity = authority(job);
+        return ready(job, identity) && leaseLive(id) ? modelTools(job, true) : null;
+    }
+
+    String toolVersion(String name) {
+        return registry.find(name).orElseThrow().descriptor().schemaVersion();
+    }
+
     @Transactional
     public ModelTurn modelTurn(UUID id, ModelInput input) {
+        return modelTurn(id, input, null, null);
+    }
+
+    @Transactional
+    public ModelTurn modelTurn(UUID id, ModelInput input, UUID operation, String hash) {
         if (input.summary() != null && input.summary().length() > 1000)
             throw new BizException(400, "模型摘要过长");
         Job job = leased(id, input.lease());
         if (job == null || !job.model()) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
-        int available = db.update("UPDATE agent_python_job SET model_calls = model_calls + 1 WHERE id = ? AND model_calls < 12", id);
-        if (available == 0 || !exportCredentials) {
+        boolean replay = operation != null && receipt(job, input.lease(), "turn", operation, hash) != null;
+        if (!exportCredentials || (!replay && db.update(
+                "UPDATE agent_python_job SET model_calls = model_calls + 1 WHERE id = ? AND model_calls < 12", id) == 0)) {
             terminal(job, "FAILED", identity.username(), false);
             return null;
         }
-        WorkerModelConnection connection;
-        try {
-            connection = providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
-        } catch (BizException unavailable) {
-            terminal(job, "FAILED", identity.username(), false);
-            return null;
+        WorkerModelConnection connection = null;
+        if (operation == null) {
+            try {
+                connection = providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
+            } catch (BizException unavailable) {
+                terminal(job, "FAILED", identity.username(), false);
+                return null;
+            }
         }
+        if (operation != null && !replay) saveReceipt(id, input.lease(), "turn", operation, hash, null);
+        var history = readHistory(job.history());
+        String summary = policy.egressText(Sensitivity.SENSITIVE, input.summary());
+        String attachment = attachmentContext(job);
+        if (attachment != null) {
+            if (summary == null) {
+                history = new java.util.ArrayList<>(history);
+                history.add(new ContextMessage(AgentMessage.ROLE_USER, attachment));
+            } else {
+                summary += "\n\n" + attachment;
+            }
+        }
+        return new ModelTurn(connection, history, summary, operation == null ? modelTools(job, false) : List.of());
+    }
+
+    private List<ToolSpec> modelTools(Job job, boolean grpc) {
         var ctx = toolContext(job);
-        var tools = MODEL_TOOLS.stream().sorted().map(registry::find).flatMap(java.util.Optional::stream)
-                .filter(tool -> modelTool(tool, ctx))
+        return registry.visibleTools(ctx).stream()
+                .filter(tool -> canOffer(tool, grpc))
                 .map(tool -> new ToolSpec(tool.name(), tool.description(), tool.parametersSchema())).toList();
-        return new ModelTurn(connection, readHistory(job.history()),
-                policy.egressText(Sensitivity.SENSITIVE, input.summary()), tools);
+    }
+
+    @Transactional
+    public RpcToolOutput invokeTool(UUID id, ToolCall call, String schemaVersion, UUID operation, String hash) {
+        var job = lock(id);
+        var replay = receipt(job, call.lease(), "tool", operation, hash);
+        if (replay != null) {
+            var previous = decodeReceipt(replay, RpcToolOutput.class);
+            if (previous.actionId() == null && (!job.leaseLive() || job.attempt() != call.lease().attempt()
+                    || !call.lease().lease_token().equals(job.leaseToken())))
+                throw new BizException(409, "执行租约已失效");
+            return previous;
+        }
+        var descriptor = registry.find(call.name()).map(AgentTool::descriptor).orElse(null);
+        if (descriptor == null || !descriptor.schemaVersion().equals(schemaVersion))
+            throw new BizException(400, "工具契约版本无效");
+        var output = modelTool(id, call, true);
+        if (output == null) return null;
+        Job current = output.waiting() ? lock(id) : null;
+        // action_id and status are written by the same transaction as this receipt.
+        Long action = output.waiting() ? db.queryForObject(
+                "SELECT action_id FROM agent_python_job WHERE id = ?", Long.class, id) : null;
+        var result = new RpcToolOutput(output.content(), current == null ? "RETURNED" : current.status(), action);
+        saveReceipt(id, call.lease(), "tool", operation, hash, result);
+        return result;
     }
 
     @Transactional
     public ToolOutput modelTool(UUID id, ToolCall call) {
-        if (call.name() == null || call.arguments() == null || call.arguments().size() > 10
+        return modelTool(id, call, false);
+    }
+
+    private ToolOutput modelTool(UUID id, ToolCall call, boolean grpc) {
+        if (call.name() == null || call.arguments() == null || (!grpc && (call.arguments().size() > 10
                 || call.arguments().values().stream().anyMatch(value -> !(value instanceof Number)
-                        && !(value instanceof String text && text.length() <= 200)))
+                        && !(value instanceof String text && text.length() <= 200)))))
             throw new BizException(400, "工具参数无效");
         Job job = leased(id, call.lease());
         if (job == null || !job.model()) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
         var ctx = toolContext(job);
-        var tool = registry.find(call.name()).filter(candidate -> modelTool(candidate, ctx)).orElse(null);
+        var tool = registry.find(call.name())
+                .filter(candidate -> canOffer(candidate, grpc) && registry.visibleTo(candidate, ctx)).orElse(null);
         if (tool == null) return new ToolOutput("工具不可用或结果受限。");
         if (db.update("UPDATE agent_python_job SET tool_calls = tool_calls + 1 WHERE id = ? AND tool_calls < 8", id) == 0)
             return new ToolOutput("工具调用达到上限。");
         ToolResult result;
         try {
+            if (grpc) ControlledBindings.validate(
+                    json.valueToTree(tool.parametersSchema()), json.valueToTree(call.arguments()), 0);
             result = registry.dispatch(tool.name(), ctx, call.arguments());
         } catch (BizException | java.time.DateTimeException | IllegalArgumentException
                  | org.springframework.security.access.AccessDeniedException invalid) {
@@ -282,11 +392,15 @@ public class PythonAgentJobs {
         if (tool.writeOperation() && (result.needsInput() || result.plan() != null))
             return pause(job, ctx, tool, result, call.arguments());
         var text = policy.egressText(Sensitivity.max(Sensitivity.SENSITIVE, tool.sensitivity()), tool.toLlmText(ctx, result));
-        return new ToolOutput(text == null ? "工具结果受限。" : bounded(text, 2000));
+        int budget = grpc ? tool.descriptor().contractPolicy().modelResultCharacterBudget() : 2000;
+        return new ToolOutput(text == null ? "工具结果受限。" : bounded(text, budget));
     }
 
-    private boolean modelTool(AgentTool tool, ToolContext ctx) {
-        return MODEL_TOOLS.contains(tool.name()) && tool.sensitivity().canEgress() && registry.visibleTo(tool, ctx);
+    private boolean canOffer(AgentTool tool, boolean grpc) {
+        if (!tool.sensitivity().canEgress()) return false;
+        if (MODEL_TOOLS.contains(tool.name())) return true;
+        return grpc && !(tool instanceof PersistedInteractionTool) && ToolContractPolicy.hasReviewedObjectScope(tool)
+                && (!tool.writeOperation() || ToolContractPolicy.durableReceipt(tool.name()));
     }
 
     private ToolOutput pause(Job job, ToolContext ctx, AgentTool tool, ToolResult result, Map<String, Object> arguments) {
@@ -371,10 +485,11 @@ public class PythonAgentJobs {
         var bound = events.bind(stream, followUp);
         var request = requests.owned(bound.getRequestId(), job.user());
         String confirmed = "已确认执行";
-        String receipt = "。Java 回执已确认创建活动成功，请简要说明结果。";
-        if (result.get("result") instanceof Map<?, ?> taskResult && taskResult.get("detail") instanceof Map<?, ?> detail
+        String receipt = "。Java 回执已确认操作成功，请简要说明结果。";
+        if ("createActivity".equals(result.get("toolName")) && result.get("result") instanceof Map<?, ?> taskResult
+                && taskResult.get("detail") instanceof Map<?, ?> detail
                 && detail.get("activityId") instanceof Number activityId && activityId.longValue() > 0) {
-            receipt += " 活动编号：" + activityId.longValue();
+            receipt = "。Java 回执已确认创建活动成功，请简要说明结果。活动编号：" + activityId.longValue();
         }
         queue(request, followUp.getMode(), confirmed + receipt,
                 true, new AgentProviderService.WorkerProvider(job.provider(), job.providerVersion()), job.id());
@@ -459,6 +574,20 @@ public class PythonAgentJobs {
         }
     }
 
+    private String attachmentContext(Job job) {
+        var stored = db.query("""
+                SELECT refs_json FROM agent_message WHERE org_id = ? AND conversation_id = ?
+                  AND stream_id = ? AND role = 'USER' AND refs_json IS NOT NULL ORDER BY id DESC LIMIT 1
+                """, (rs, row) -> rs.getString(1), job.org(), job.conversation(), job.stream());
+        if (stored.isEmpty()) return null;
+        try {
+            List<Map<String, Object>> refs = json.readValue(stored.getFirst(), new TypeReference<>() {});
+            return policy.egressText(Sensitivity.SENSITIVE, refsResolver.resolve(refs, toolContext(job)).note());
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot load agent attachment references", ex);
+        }
+    }
+
     private static String bounded(String text, int length) {
         return text.length() <= length ? text : text.substring(0, length);
     }
@@ -498,6 +627,47 @@ public class PythonAgentJobs {
             default -> throw new IllegalStateException();
         }
         return true;
+    }
+
+    @Transactional
+    public boolean complete(UUID id, Completion completion, UUID operation, String hash) {
+        if (receipt(lock(id), completion.lease(), "complete", operation, hash) != null) return true;
+        if (!complete(id, completion)) return false;
+        saveReceipt(id, completion.lease(), "complete", operation, hash, null);
+        return true;
+    }
+
+    private String receipt(Job job, LeaseProof proof, String kind, UUID operation, String hash) {
+        if (job == null) return null;
+        var entries = db.query("""
+                SELECT request_hash, COALESCE(response::text, 'null') FROM agent_worker_rpc_receipt
+                WHERE job_id = ? AND attempt = ? AND operation = ? AND operation_id = ?
+                """, (rs, row) -> List.of(rs.getString(1), rs.getString(2)), job.id(), proof.attempt(), kind, operation);
+        if (entries.isEmpty()) return null;
+        var identity = authority(job);
+        if (!identity.authorized() || identity.cancelled()) throw new BizException(409, "执行租约已失效");
+        if (!Objects.equals(hash, entries.getFirst().getFirst())) throw new BizException(409, "操作标识已使用");
+        return entries.getFirst().getLast();
+    }
+
+    private void saveReceipt(UUID id, LeaseProof proof, String kind, UUID operation, String hash, Object response) {
+        try {
+            db.update("""
+                    INSERT INTO agent_worker_rpc_receipt(job_id, attempt, operation, operation_id, request_hash, response)
+                    VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb))
+                    """, id, proof.attempt(), kind, operation, hash,
+                    response == null ? null : json.writeValueAsString(response));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot encode worker receipt", ex);
+        }
+    }
+
+    private <T> T decodeReceipt(String response, Class<T> type) {
+        try {
+            return json.readValue(response, type);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot decode worker receipt", ex);
+        }
     }
 
     public List<UUID> due() {

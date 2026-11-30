@@ -79,6 +79,7 @@ class ToolSpec(StrictModel):
     name: str
     description: str
     parameters: dict
+    schema_version: str = "1"
 
 
 class ModelTurn(StrictModel):

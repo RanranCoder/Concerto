@@ -9,8 +9,19 @@ import aio_pika
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from concerto.contracts.indexing.v1 import indexing_pb2 as index
+from concerto.contracts.indexing.v1.indexing_pb2_grpc import IndexWorkerServiceStub
+from concerto.contracts.knowledge.v1.knowledge_pb2 import ChunkWindow
+
 from .knowledge import chunk
-from .worker import Fenced, WorkerClient
+from .worker_transport import (
+    CallbackUnavailable,
+    Fenced,
+    InvalidCallback,
+    callback_transport,
+    post,
+    rpc,
+)
 
 LOG = logging.getLogger(__name__)
 QUEUE = "concerto.knowledge.python.v1.work"
@@ -20,9 +31,9 @@ class Delivery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     job_id: UUID
     event_id: UUID
-    org_id: int = Field(gt=0)
-    dispatch_version: int = Field(ge=1)
-    schema_version: int = Field(ge=1, le=1)
+    org_id: int = Field(gt=0, le=2**63 - 1, strict=True)
+    dispatch_version: int = Field(ge=1, le=2**31 - 1, strict=True)
+    schema_version: int = Field(ge=1, le=1, strict=True)
 
 
 class Page(BaseModel):
@@ -30,31 +41,107 @@ class Page(BaseModel):
     sections: list[str]
 
 
-async def execute(client: WorkerClient, delivery: Delivery) -> None:
+class IndexHttpClient:
+    def __init__(self, http: httpx.AsyncClient):
+        self.http = http
+
+    async def claim(self, delivery: Delivery):
+        response = await post(self.http, delivery.job_id, "claim", delivery.model_dump(mode="json"))
+        return {"lease_token": str(UUID(response.json()["lease_token"]))}
+
+    async def next(self, job, lease):
+        response = await post(self.http, job, "next", lease)
+        return None if response.status_code == 204 else Page.model_validate_json(response.content)
+
+    async def stage(self, job, lease, page, windows):
+        await post(self.http, job, "stage", lease | {"position": page.position, "windows": windows})
+
+    async def complete(self, job, lease):
+        await post(self.http, job, "complete", lease)
+
+    async def fail(self, job, lease, *, invalid_input):
+        # Older Java releases recover unsuccessful index attempts when the lease expires.
+        raise CallbackUnavailable()
+
+
+class IndexGrpcClient:
+    def __init__(self, channel):
+        self.stub = IndexWorkerServiceStub(channel)
+
+    async def claim(self, delivery: Delivery):
+        response = await rpc(self.stub.ClaimJob, index.ClaimJobRequest(
+            job_id=str(delivery.job_id), event_id=str(delivery.event_id), org_id=delivery.org_id,
+            dispatch_version=delivery.dispatch_version, dispatch_schema_version=delivery.schema_version,
+        ))
+        if not response.HasField("lease"):
+            return None
+        if response.lease.job_id != str(delivery.job_id):
+            raise CallbackUnavailable()
+        UUID(response.lease.lease_token)
+        return response.lease
+
+    async def next(self, job, lease):
+        response = await rpc(self.stub.NextDocument, index.NextDocumentRequest(lease=lease), timeout=180)
+        if not response.HasField("document"):
+            return None
+        return Page(position=response.document.position, sections=list(response.document.sections))
+
+    async def stage(self, job, lease, page, windows):
+        await rpc(self.stub.StageDocument, index.StageDocumentRequest(
+            lease=lease, position=page.position,
+            windows=[ChunkWindow(section=section, start=start, end=end) for section, start, end in windows],
+        ), retry=True)
+
+    async def complete(self, job, lease):
+        await rpc(self.stub.CompleteJob, index.CompleteJobRequest(lease=lease), timeout=180)
+
+    async def fail(self, job, lease, *, invalid_input):
+        await rpc(self.stub.FailJob, index.FailJobRequest(
+            lease=lease, reason=index.INDEX_FAILURE_REASON_INPUT_REJECTED if invalid_input
+            else index.INDEX_FAILURE_REASON_COMPUTATION_FAILED,
+        ))
+
+
+async def execute(client: IndexHttpClient | IndexGrpcClient, delivery: Delivery) -> None:
     job = delivery.job_id
-    lease = await client.post(job, "claim", delivery.model_dump(mode="json"))
-    proof = {"lease_token": str(UUID(lease.json()["lease_token"]))}
+    lease = await client.claim(delivery)
+    if lease is None:
+        return
     while True:
-        response = await client.post(job, "next", proof)
-        if response.status_code == 204:
-            await client.post(job, "complete", proof)
+        page = await client.next(job, lease)
+        if page is None:
+            await client.complete(job, lease)
             return
-        page = Page.model_validate_json(response.content)
-        windows = await asyncio.to_thread(chunk, page.sections)
-        await client.post(job, "stage", proof | {"position": page.position, "windows": windows})
+        try:
+            windows = await asyncio.to_thread(chunk, page.sections)
+        except (ValueError, ArithmeticError):
+            await client.fail(job, lease, invalid_input=False)
+            return
+        try:
+            await client.stage(job, lease, page, windows)
+        except InvalidCallback:
+            await client.fail(job, lease, invalid_input=True)
+            return
 
 
-async def process(message, client: WorkerClient) -> None:
+async def process(message, client: IndexHttpClient | IndexGrpcClient) -> None:
     try:
+        if len(message.body) > 4096:
+            raise ValueError
         delivery = Delivery.model_validate_json(message.body)
-    except ValidationError:
+        if str(delivery.event_id) != message.message_id:
+            raise ValueError
+    except (ValidationError, ValueError):
         await message.reject(requeue=False)
         return
     try:
         await execute(client, delivery)
     except Fenced:
         pass
-    except (httpx.HTTPError, ValidationError, KeyError, ValueError) as exc:
+    except InvalidCallback:
+        await message.reject(requeue=False)
+        return
+    except (httpx.HTTPError, KeyError, ValueError, CallbackUnavailable) as exc:
         # Once claimed, the lease timer drives a new delivery. A pre-claim failure redelivers this one.
         LOG.warning("Knowledge rebuild callback failed type=%s", type(exc).__name__)
         await asyncio.sleep(2)
@@ -64,12 +151,6 @@ async def process(message, client: WorkerClient) -> None:
 
 
 async def worker() -> None:
-    base = os.environ["PAMS_AI_JAVA_URL"].rstrip("/") + "/"
-    target = urlsplit(base)
-    token = os.environ["PAMS_AGENT_PYTHON_TOKEN"]
-    if (target.scheme != "https" or not target.hostname or target.username or target.query or target.fragment
-            or target.path != "/internal/agent-python/" or len(token) < 32):
-        raise ValueError("Knowledge worker callbacks require the dedicated HTTPS service endpoint")
     broker = os.environ["PAMS_AI_AMQP_URL"]
     if urlsplit(broker).scheme != "amqps":
         raise ValueError("Knowledge worker messaging requires AMQPS")
@@ -79,11 +160,8 @@ async def worker() -> None:
     tls = ssl.create_default_context(cafile=os.environ["PAMS_AI_CA_FILE"])
     logging.getLogger("aio_pika").setLevel(logging.CRITICAL)
     logging.getLogger("aiormq").setLevel(logging.CRITICAL)
-    async with httpx.AsyncClient(
-        base_url=base + "knowledge/v1/", verify=tls, trust_env=False,
-        timeout=httpx.Timeout(180, connect=5), headers={"Authorization": "Bearer " + token},
-    ) as http:
-        client = WorkerClient(http)
+    async with callback_transport(tls, index=True) as (transport, connection):
+        client = IndexGrpcClient(connection) if transport == "grpc" else IndexHttpClient(connection)
 
         async def consume(message):
             await process(message, client)

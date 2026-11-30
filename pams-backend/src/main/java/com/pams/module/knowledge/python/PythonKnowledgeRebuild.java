@@ -140,10 +140,12 @@ public class PythonKnowledgeRebuild {
             } catch (IllegalArgumentException ex) {
                 throw new BizException(400, "Invalid chunk windows");
             }
-            db.update("""
+            var windows = encode(result.windows());
+            int staged = db.update("""
                     UPDATE kb_index_document SET windows=CAST(? AS jsonb)
-                    WHERE job_id=? AND position=? AND windows IS NULL
-                    """, encode(result.windows()), id, result.position());
+                    WHERE job_id=? AND position=? AND (windows IS NULL OR windows=CAST(? AS jsonb))
+                    """, windows, id, result.position(), windows);
+            if (staged == 0) throw fenced();
             extend(id);
         });
     }
@@ -182,6 +184,15 @@ public class PythonKnowledgeRebuild {
         }));
     }
 
+    void fail(UUID id, Proof proof, boolean retryable) {
+        inOrg(orgOf(id), () -> tx.execute(status -> {
+            var job = lockLease(id, proof);
+            if (retryable) retry(id, job.attempt());
+            else failPermanently(id);
+            return null;
+        }));
+    }
+
     void recover() {
         tx.executeWithoutResult(status -> {
             var expired = db.query("""
@@ -204,20 +215,25 @@ public class PythonKnowledgeRebuild {
     }
 
     private void retry(UUID id, int attempt) {
-        db.update("DELETE FROM kb_index_document WHERE job_id=?", id);
         if (attempt >= 4) {
-            db.update("""
-                    UPDATE kb_index_job SET status='FAILED', finished_at=clock_timestamp(),
-                    lease_token=NULL, lease_until=NULL WHERE id=?
-                    """, id);
+            failPermanently(id);
             log.warn("Knowledge rebuild reached retry limit job={}", id);
         } else {
+            db.update("DELETE FROM kb_index_document WHERE job_id=?", id);
             db.update("""
                     UPDATE kb_index_job SET status='QUEUED', dispatch_version=dispatch_version+1,
                     event_id=?, published_at=NULL, publish_after=clock_timestamp()+interval '2 seconds',
                     lease_token=NULL, lease_until=NULL, source_revision=NULL WHERE id=?
                     """, UUID.randomUUID(), id);
         }
+    }
+
+    private void failPermanently(UUID id) {
+        db.update("DELETE FROM kb_index_document WHERE job_id=?", id);
+        db.update("""
+                UPDATE kb_index_job SET status='FAILED', finished_at=clock_timestamp(),
+                lease_token=NULL, lease_until=NULL WHERE id=?
+                """, id);
     }
 
     private long orgOf(UUID id) {

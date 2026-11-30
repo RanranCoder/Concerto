@@ -88,7 +88,7 @@ async def _request(client, target, hostname, headers, payload):
 def _function(value: dict) -> FunctionCall:
     name = value["name"]
     source = value["arguments"]
-    if not isinstance(name, str) or not isinstance(source, str) or len(name) > 64 or len(source) > 2048:
+    if not isinstance(name, str) or not isinstance(source, str) or len(name) > 64 or len(source) > 32 * 1024:
         raise ModelFailure()
     args = json.loads(source)
     if not isinstance(args, dict):

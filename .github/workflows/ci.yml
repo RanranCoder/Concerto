@@ -137,13 +137,13 @@ jobs:
         run: python -B -m unittest discover -s scripts/release
 
   python-integration:
-    name: Java and Python integration (${{ matrix.compute }})
+    name: Java and Python integration (${{ matrix.transport }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        compute: [https, grpc]
+        transport: [https, grpc]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -162,7 +162,8 @@ jobs:
       - working-directory: pams-ai
         env:
           PAMS_AI_INTEGRATION: '1'
-          PAMS_AI_TEST_COMPUTE_TRANSPORT: ${{ matrix.compute }}
+          PAMS_AI_TEST_COMPUTE_TRANSPORT: ${{ matrix.transport }}
+          PAMS_AI_TEST_WORKER_TRANSPORT: ${{ matrix.transport }}
         run: |
           uv run --locked --python 3.14 python generate_proto.py
           uv run --locked --python 3.14 pytest -q tests/test_integration.py

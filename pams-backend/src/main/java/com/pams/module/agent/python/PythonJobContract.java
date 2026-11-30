@@ -49,5 +49,6 @@ public final class PythonJobContract {
         public ToolOutput(String content) { this(content, false); }
         @Override public String toString() { return "ToolOutput[redacted]"; }
     }
+    public record RpcToolOutput(String content, String state, Long actionId) {}
     public record Continuation(String requestId, String streamId, long conversationId) {}
 }

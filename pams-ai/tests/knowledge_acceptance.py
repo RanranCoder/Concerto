@@ -36,7 +36,8 @@ def recall(sql, submit, wait):
     return sum(scores) / len(scores)
 
 
-def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start_worker, stop_api, start_api, wait_queue, gate):
+def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start_worker, stop_api, start_api,
+                     wait_queue, gate, report_failure=None):
     sql("""
         INSERT INTO pams.kb_document(id,title,body,required_permission,org_id) VALUES
         (101,'志愿时长','志愿时长可在活动结束后一周内补录。 补录人需保留原始记录。',NULL,1),
@@ -106,7 +107,11 @@ def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start
     })
     assert staged.status_code == 204
     assert sql("SELECT count(*) FROM pams.kb_chunk WHERE org_id=1 AND source_id=101") == "1"
-    sql(f"UPDATE pams.kb_index_job SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{job}'")
+    if report_failure is None:
+        sql(f"UPDATE pams.kb_index_job SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{job}'")
+    else:
+        report_failure(job, proof["lease_token"])
+        assert sql("SELECT active_version FROM pams.kb_index_revision WHERE org_id=1") == baseline_version
     assert internal.post(route + "stage", json=proof | {"position": first["position"], "windows": []}).status_code == 409
 
     retry = asyncio.run(delivery())

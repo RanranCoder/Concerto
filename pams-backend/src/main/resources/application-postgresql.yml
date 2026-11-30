@@ -32,6 +32,12 @@ spring:
         missing-queues-fatal: false
 
 pams:
+  worker:
+    grpc:
+      enabled: ${PAMS_AI_WORKER_GRPC_ENABLED:false}
+      port: ${PAMS_AI_WORKER_GRPC_PORT:8446}
+      agent-token: ${PAMS_AI_AGENT_GRPC_TOKEN:}
+      index-token: ${PAMS_AI_INDEX_GRPC_TOKEN:}
   compute:
     grpc:
       enabled: ${PAMS_AI_COMPUTE_GRPC_ENABLED:false}
@@ -67,4 +73,4 @@ pams:
     rabbit-enabled: ${PAMS_NOTIFICATION_RABBIT_ENABLED:false}
   postgresql:
     min-schema-version: '76'
-    max-schema-version: '80'
+    max-schema-version: '81'
