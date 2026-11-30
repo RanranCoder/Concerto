@@ -21,7 +21,7 @@ from . import knowledge, scheduling
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 
 
-class ComputeIdentity(grpc.ServerInterceptor):
+class ServiceIdentity(grpc.ServerInterceptor):
     def __init__(self, token):
         self.expected = ("Bearer " + token).encode("ascii")
 
@@ -33,7 +33,7 @@ class ComputeIdentity(grpc.ServerInterceptor):
             return handler
 
         def reject(request, context):
-            context.abort(grpc.StatusCode.UNAUTHENTICATED, "Compute service identity required")
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "Service identity required")
 
         if handler.response_streaming:
             return grpc.unary_stream_rpc_method_handler(reject, request_deserializer=handler.request_deserializer)
@@ -129,7 +129,7 @@ def serve(address, cert, key, token, workers=4, *, interceptors=()):
     credentials = grpc.ssl_server_credentials(((Path(key).read_bytes(), Path(cert).read_bytes()),))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         server = grpc.server(
-            pool, interceptors=(ComputeIdentity(token), *interceptors), maximum_concurrent_rpcs=workers,
+            pool, interceptors=(ServiceIdentity(token), *interceptors), maximum_concurrent_rpcs=workers,
             options=(("grpc.max_receive_message_length", MAX_REQUEST_BYTES),),
         )
         sched_grpc.add_SchedulingServiceServicer_to_server(Scheduling(), server)
@@ -148,11 +148,11 @@ def serve(address, cert, key, token, workers=4, *, interceptors=()):
             server.stop(grace=2).wait()
 
 
-def check_health(target, ca_file, token):
+def check_health(target, ca_file, token, service=""):
     credentials = grpc.ssl_channel_credentials(Path(ca_file).read_bytes())
     with grpc.secure_channel(target, credentials) as channel:
         status = health_pb2_grpc.HealthStub(channel).Check(
-            health_pb2.HealthCheckRequest(), timeout=2, metadata=(("authorization", "Bearer " + token),),
+            health_pb2.HealthCheckRequest(service=service), timeout=2, metadata=(("authorization", "Bearer " + token),),
         )
         return status.status == health_pb2.HealthCheckResponse.SERVING
 

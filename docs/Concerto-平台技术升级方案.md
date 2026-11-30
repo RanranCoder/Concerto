@@ -20,6 +20,7 @@ flowchart LR
     Java --> PG[("PostgreSQL")]
     Java --> Redis[("Redis")]
     Java -->|"gRPC · 计算请求"| Calc["Python 计算服务"]
+    Java -->|"gRPC · 协作推理"| Inference["Python 协作推理服务"]
     Java -->|"Outbox · AMQPS"| MQ["RabbitMQ"]
     MQ -->|"通知入箱"| Java
     MQ -->|"Agent 任务"| Agent["Python Agent Worker"]
@@ -27,6 +28,7 @@ flowchart LR
     Agent -->|"gRPC · 任务与工具"| Java
     Index -->|"gRPC · 索引任务"| Java
     Agent -->|"HTTPS"| Model["组织模型服务"]
+    Inference -->|"HTTPS"| Model
 ```
 
 | 组件 | 职责 |
@@ -35,6 +37,7 @@ flowchart LR
 | Java 业务核心 | 使用模块化单体组织活动、组织权限、通知、附件、排班与 Agent 状态。统一执行权限校验、业务工具、事务与审计，保存会话、任务、成果和回执。 |
 | Python 计算服务 | 执行无课表、排班候选、知识库分块及检索计算。接收 Java 筛选后的输入并返回计算结果。 |
 | Python Agent Worker | 调用模型，处理上下文、工具选择和推理编排，按任务版本向 Java 申请工具执行及回写。 |
+| Python 协作推理服务 | 执行 Java 协作调度器授权的专家推理、预览审查及受控规划请求。 |
 | Python 索引 Worker | 异步领取重建任务，分批提交分块结果。Java 校验并原子切换索引版本。 |
 | PostgreSQL、RabbitMQ 和 Redis | PostgreSQL 保存业务事实及状态。RabbitMQ 承载通知、Agent 和索引任务。Redis 支持登录与组织注册限流、组织展示缓存。 |
 
@@ -45,6 +48,7 @@ Java 和 Python 的同步接口使用 gRPC。在仓库根目录建立 `contracts
 | 调用方向 | 完整接口范围 |
 | --- | --- |
 | Java → Python 计算服务 | 无课表周次与空闲计算、活动排班候选、知识库查询词处理、候选排序、引用整理和文档分块。 |
+| Java → Python 协作推理服务 | 专家、预览审查及受控规划的单轮模型推理。 |
 | Python Agent Worker → Java | 领取、续租、进度、授权的模型配置与凭据领取、工具目录、模型轮次、工具调用和结果回写。 |
 | Python 索引 Worker → Java | 领取重建任务、领取文档片段、提交暂存结果、完成或报告失败。 |
 
@@ -89,7 +93,7 @@ Java 和 Python 的同步接口使用 gRPC。在仓库根目录建立 `contracts
 
 ## 7. 实施顺序与交付物
 
-[批次 1 · 契约和基线](Concerto-平台升级-批次1.md) · [批次 2 · 完整计算服务](Concerto-平台升级-批次2.md) · [批次 3 · Worker gRPC 与工具链](Concerto-平台升级-批次3.md) · [批次 4 · 切换准备](Concerto-平台升级-批次4.md) · [批次 5 · 知识库问答推理](Concerto-平台升级-批次5.md)
+[批次 1 · 契约和基线](Concerto-平台升级-批次1.md) · [批次 2 · 完整计算服务](Concerto-平台升级-批次2.md) · [批次 3 · Worker gRPC 与工具链](Concerto-平台升级-批次3.md) · [批次 4 · 切换准备](Concerto-平台升级-批次4.md) · [批次 5 · 知识库问答推理](Concerto-平台升级-批次5.md) · [批次 6 · 协作推理](Concerto-平台升级-批次6.md)
 
 | 工作阶段 | 交付物 |
 | --- | --- |

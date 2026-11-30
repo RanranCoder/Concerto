@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package concerto.contracts.agent.v1;
+
+import "concerto/contracts/agent/v1/agent.proto";
+
+option java_multiple_files = true;
+option java_package = "com.pams.contracts.agent.v1";
+
+service CollaborationInferenceService {
+  rpc Infer(InferRequest) returns (InferResponse);
+}
+
+message InferRequest {
+  ModelConnection connection = 1;
+  // Native Responses or Chat Completions JSON assembled from Java's authorized context.
+  bytes request_json = 2;
+}
+
+message InferResponse {
+  // Native JSON retains tool call IDs, token usage and stateless Responses continuation items.
+  bytes response_json = 1;
+}

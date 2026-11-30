@@ -66,6 +66,11 @@ pams:
       write-org-ids: ${PAMS_AGENT_PYTHON_WRITE_ORG_IDS:}
       kb-org-ids: ${PAMS_AGENT_PYTHON_KB_ORG_IDS:}
       kb-worker-enabled: ${PAMS_AI_KB_ANSWER_WORKER_ENABLED:false}
+      collab-org-ids: ${PAMS_AGENT_PYTHON_COLLAB_ORG_IDS:}
+      collab-grpc-enabled: ${PAMS_AI_COLLAB_GRPC_ENABLED:false}
+      collab-grpc-url: ${PAMS_AI_COLLAB_GRPC_URL:}
+      collab-grpc-token: ${PAMS_AI_COLLAB_GRPC_TOKEN:}
+      collab-grpc-ca: ${PAMS_AI_COLLAB_GRPC_CA:}
       tls-port: ${PAMS_AGENT_PYTHON_TLS_PORT:8444}
       tls-cert: ${PAMS_AGENT_PYTHON_TLS_CERT:}
       tls-key: ${PAMS_AGENT_PYTHON_TLS_KEY:}

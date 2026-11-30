@@ -43,13 +43,7 @@ public class PythonComputeGrpc {
     public PythonComputeGrpc(@Value("${pams.compute.grpc.url}") URI endpoint,
                              @Value("${pams.compute.grpc.token}") String token,
                              @Value("${pams.compute.grpc.ca}") String ca) throws IOException {
-        if (!"https".equals(endpoint.getScheme()) || endpoint.getHost() == null
-                || endpoint.getPort() < 1 || endpoint.getPort() > 65535 || !endpoint.getPath().isEmpty()
-                || endpoint.getUserInfo() != null || endpoint.getQuery() != null || endpoint.getFragment() != null
-                || !token.matches("[A-Za-z0-9_=-]{32,}")) {
-            throw new IllegalArgumentException("Configure the dedicated TLS gRPC computation endpoint and token");
-        }
-        var tls = TlsChannelCredentials.newBuilder().trustManager(Path.of(ca).toFile()).build();
+        var tls = tls(endpoint, token, ca);
         var serviceConfig = Map.<String, Object>of("methodConfig", List.of(Map.of(
                 "name", List.of(Map.of("service", SchedulingServiceGrpc.SERVICE_NAME),
                         Map.of("service", KnowledgeComputeServiceGrpc.SERVICE_NAME)),
@@ -58,7 +52,21 @@ public class PythonComputeGrpc {
         channel = Grpc.newChannelBuilderForAddress(endpoint.getHost(), endpoint.getPort(), tls)
                 .disableServiceConfigLookUp().defaultServiceConfig(serviceConfig).enableRetry()
                 .maxRetryAttempts(2).maxInboundMessageSize(4_000_000).build();
-        identity = new CallCredentials() {
+        identity = bearer(token);
+    }
+
+    static io.grpc.ChannelCredentials tls(URI endpoint, String token, String ca) throws IOException {
+        if (!"https".equals(endpoint.getScheme()) || endpoint.getHost() == null
+                || endpoint.getPort() < 1 || endpoint.getPort() > 65535 || !endpoint.getPath().isEmpty()
+                || endpoint.getUserInfo() != null || endpoint.getQuery() != null || endpoint.getFragment() != null
+                || !token.matches("[A-Za-z0-9_=-]{32,}")) {
+            throw new IllegalArgumentException("Configure a dedicated TLS gRPC endpoint and token");
+        }
+        return TlsChannelCredentials.newBuilder().trustManager(Path.of(ca).toFile()).build();
+    }
+
+    static CallCredentials bearer(String token) {
+        return new CallCredentials() {
             @Override
             public void applyRequestMetadata(RequestInfo request, Executor executor, MetadataApplier applier) {
                 if (request.getSecurityLevel() != SecurityLevel.PRIVACY_AND_INTEGRITY) {

@@ -180,16 +180,29 @@ def deployment_check(manifest, config):
         or agent.get("PAMS_AI_KB_ANSWER_WORKER_ENABLED", "false").lower() != "true"
     ):
         raise ValueError("the knowledge answer consumer requires the gRPC model worker")
+    collab_key = "PAMS_AI_COLLAB_GRPC_ENABLED"
+    collab_grpc = enabled(backend, collab_key) if collab_key in backend else False
+    if backend.get("PAMS_AGENT_PYTHON_COLLAB_ORG_IDS", "").strip() and (
+        not collab_grpc or not enabled(backend, "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS")
+    ):
+        raise ValueError("collaboration routing requires its gRPC service and credential export")
+    token_keys = []
     if worker_grpc:
-        token_keys = ["PAMS_AI_AGENT_GRPC_TOKEN"]
+        token_keys.append("PAMS_AI_AGENT_GRPC_TOKEN")
         if knowledge:
             token_keys.append("PAMS_AI_INDEX_GRPC_TOKEN")
-        identities = {backend["PAMS_AGENT_PYTHON_TOKEN"], backend["PAMS_AI_API_TOKEN"]}
-        for key in token_keys:
-            token = backend[key]
-            if not SERVICE_TOKEN.fullmatch(token) or token in identities:
-                raise ValueError(f"configure an independent service identity in {key}")
-            identities.add(token)
+    if collab_grpc:
+        api = services.get("ai-api", {}).get("environment", {})
+        if (api.get(collab_key, "false").lower() != "true"
+                or api.get("PAMS_AI_COLLAB_GRPC_TOKEN") != backend.get("PAMS_AI_COLLAB_GRPC_TOKEN")):
+            raise ValueError("enable the Python collaboration listener with the same service identity")
+        token_keys.append("PAMS_AI_COLLAB_GRPC_TOKEN")
+    identities = {backend["PAMS_AGENT_PYTHON_TOKEN"], backend["PAMS_AI_API_TOKEN"]}
+    for key in token_keys:
+        token = backend.get(key, "")
+        if not SERVICE_TOKEN.fullmatch(token) or token in identities:
+            raise ValueError(f"configure an independent service identity in {key}")
+        identities.add(token)
 
     postgres = manifest["compatibility"]["postgresql"]
     return [str(postgres["fullStack"]), str(postgres["backendMax"])]

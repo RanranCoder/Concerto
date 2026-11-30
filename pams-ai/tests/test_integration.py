@@ -31,8 +31,13 @@ from scheduling_acceptance import verify_scheduling
 
 from concerto.contracts.agent.v1 import agent_pb2 as agent_rpc
 from concerto.contracts.agent.v1.agent_pb2_grpc import AgentWorkerServiceStub
+from concerto.contracts.agent.v1.collaboration_pb2 import InferRequest
+from concerto.contracts.agent.v1.collaboration_pb2_grpc import (
+    CollaborationInferenceServiceStub,
+)
 from concerto.contracts.indexing.v1 import indexing_pb2 as index_rpc
 from concerto.contracts.indexing.v1.indexing_pb2_grpc import IndexWorkerServiceStub
+from concerto_ai.collaboration_grpc import SERVICE as COLLABORATION_SERVICE
 from concerto_ai.compute_grpc import check_health
 
 AI = Path(__file__).resolve().parents[1]
@@ -172,6 +177,7 @@ def test_java_rabbit_python_sse_contract(tmp_path):
     agent_token = secrets.token_urlsafe(40)
     index_token = secrets.token_urlsafe(40)
     api_token = secrets.token_urlsafe(40)
+    collab_token = secrets.token_urlsafe(40)
     jwt_secret = secrets.token_urlsafe(40)
     passwords = {name: secrets.token_hex(16) for name in ("pg", "rabbit", "migrator", "runtime", "trust")}
     cert = tmp_path / "tls.crt"
@@ -258,6 +264,8 @@ ssl_options.fail_if_no_peer_cert = false
         http_port, tls_port, api_port, grpc_port, worker_port = port(), port(), port(), port(), port()
         grpc_target = f"127.0.0.1:{grpc_port}"
         worker_target = f"127.0.0.1:{worker_port}"
+        collab_port = port()
+        collab_target = f"127.0.0.1:{collab_port}"
         java_url = f"https://127.0.0.1:{tls_port}/internal/agent-python/"
         rabbit_url = f"amqps://acceptance:{passwords['rabbit']}@127.0.0.1:{rabbit_port}/"
         java_env = {
@@ -267,6 +275,12 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_AGENT_PYTHON_MODEL_ORG_IDS": "1", "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS": "true",
             "PAMS_AGENT_PYTHON_WRITE_ORG_IDS": "1",
             "PAMS_AGENT_PYTHON_KB_ORG_IDS": "1" if worker_grpc else "",
+            "PAMS_AGENT_PYTHON_COLLAB_ORG_IDS": "1" if worker_grpc else "",
+            "PAMS_AI_COLLAB_GRPC_ENABLED": str(worker_grpc).lower(),
+            "PAMS_AI_COLLAB_GRPC_URL": "https://" + collab_target,
+            "PAMS_AI_COLLAB_GRPC_CA": str(cert), "PAMS_AI_COLLAB_GRPC_TOKEN": collab_token,
+            "PAMS_AGENT_CONTROLLED_PLANNING_ENABLED": str(worker_grpc).lower(),
+            "PAMS_AGENT_CONTROLLED_PLANNING_ORG_IDS": "1" if worker_grpc else "",
             "PAMS_AI_KB_ANSWER_WORKER_ENABLED": str(worker_grpc).lower(),
             "PAMS_AI_ENCRYPTION_KEY": SYNTHETIC_MASTER_KEY, "PAMS_AI_INTERNAL_HOSTS": "127.0.0.1",
             "PAMS_SCHEDULING_PYTHON_ENABLED": "true", "PAMS_SCHEDULING_PYTHON_ORGS": "1",
@@ -307,6 +321,9 @@ ssl_options.fail_if_no_peer_cert = false
                 "PAMS_AI_API_TOKEN": api_token, "PAMS_AI_API_TLS_CERT": str(cert), "PAMS_AI_API_TLS_KEY": str(key),
                 "PAMS_AI_API_PORT": str(api_port), "PAMS_TEST_KB_CITATION_GATE": str(gate),
                 "PAMS_AI_GRPC_PORT": str(grpc_port),
+                "PAMS_AI_COLLAB_GRPC_ENABLED": str(worker_grpc).lower(),
+                "PAMS_AI_COLLAB_GRPC_PORT": str(collab_port), "PAMS_AI_COLLAB_GRPC_TOKEN": collab_token,
+                "PAMS_AI_COLLAB_MODEL_CA_FILE": str(cert),
                 "PAMS_TEST_SCHEDULING_GATE": str(scheduling_gate), "PYTHONPATH": str(AI),
             }, AI)
 
@@ -390,10 +407,10 @@ ssl_options.fail_if_no_peer_cert = false
                     check_health(grpc_target, cert, service_token)
                 assert rejected.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
-            def submit(message="请测试 13812345678", conversation=None, mode="readonly", refs=None):
+            def submit(message="请测试 13812345678", conversation=None, mode="readonly", refs=None, *, collab=False):
                 response = public.post("agent/chat", json={
                     "requestId": uuid4().hex, "background": True, "message": message, "conversationId": conversation,
-                    "mode": mode, "collab": False, "refs": refs or [],
+                    "mode": mode, "collab": collab, "refs": refs or [],
                 })
                 response.raise_for_status()
                 return response.json()["data"]
@@ -588,6 +605,49 @@ ssl_options.fail_if_no_peer_cert = false
                     assert "event:MESSAGE_DONE" in frames and "137****5678" in frames and "13712345678" not in frames
 
                 if worker_grpc:
+                    assert check_health(collab_target, cert, collab_token, COLLABORATION_SERVICE)
+                    for token, code in ((api_token, grpc.StatusCode.UNAUTHENTICATED),
+                                        (collab_token, grpc.StatusCode.INVALID_ARGUMENT)):
+                        with worker_channel(collab_target, cert, token) as channel:
+                            rejects_rpc(code, CollaborationInferenceServiceStub(channel).Infer, InferRequest())
+                    for protocol, endpoint in (("openai_responses", "/v1/responses"),
+                                               ("openai_chat_completions", "/v1/chat/completions")):
+                        sql(f"UPDATE pams.agent_provider_config SET protocol='{protocol}', version=version+1 WHERE id={provider}")
+                        preview = public.post("agent/team/plan/controlled", json={
+                            "goal": "查询活动，协作规划夹具", "toolMode": "readonly",
+                        }).raise_for_status().json()["data"]
+                        assert preview["status"] == "MODEL_PLAN_VALIDATED" and preview["previewOnly"]
+                        assert model_requests[-1][0] == endpoint and model_requests[-1][2]
+                        count = len(model_requests)
+                        name = "协作确认活动" if protocol == "openai_responses" else "协作确认活动 Chat"
+                        collaboration = submit("查询活动并策划方案，协作夹具 " + name, mode="standard", collab=True)
+                        stream = collaboration["streamId"]
+                        request_id = collaboration["requestId"]
+                        assert not dbjob(request_id)
+                        action = wait(lambda stream=stream: sql(f"""
+                            SELECT action_task_id FROM pams.agent_work_item w JOIN pams.agent_run r ON r.id=w.run_id
+                            WHERE r.stream_id='{stream}' AND w.status='WAITING_CONFIRM'
+                            """), timeout=25)
+                        frames = public.get(f"agent/streams/{stream}/events").text
+                        events = [line.removeprefix("event:") for line in frames.splitlines() if line.startswith("event:")]
+                        assert {"COLLAB_DECISION", "TOOL_END", "PLAN_READY", "MESSAGE_DONE", "stream_closed"} <= set(events), events
+                        assert '"executionState":"WAITING_CONFIRM"' in frames and '"provider":"python"' in frames
+                        captures = model_requests[count:]
+                        assert all(path == endpoint and allowed for path, _, allowed in captures)
+                        history = [item for _, body, _ in captures
+                                   for item in body["input" if protocol == "openai_responses" else "messages"]]
+                        assert any(item.get("type") == "function_call_output" or item.get("role") == "tool"
+                                   for item in history)
+                        assert sql(f"SELECT count(*) FROM pams.activity WHERE name='{name}'") == "0"
+                        plan = public.get(f"agent/tasks/{action}").raise_for_status().json()["data"]["plan"]
+                        for _ in range(2):
+                            confirmation = public.post(f"agent/tasks/{action}/confirm", json={
+                                "mode": "standard", "confirmToken": plan["confirmToken"],
+                            }).raise_for_status().json()["data"]
+                            assert confirmation["status"] == "SUCCESS"
+                        wait(lambda stream=stream: sql(f"SELECT status FROM pams.agent_run WHERE stream_id='{stream}'")
+                             == "SUCCESS")
+                        assert sql(f"SELECT count(*) FROM pams.activity WHERE name='{name}'") == "1"
                     verify_worker_answers(public, sql, submit, wait, dbjob, model_requests, unblock)
                     unblock.clear()
                     count = len(model_requests)
@@ -676,7 +736,7 @@ ssl_options.fail_if_no_peer_cert = false
                 stop(java)
                 java = start_java("java-routing-paused", PAMS_AGENT_PYTHON_ORG_IDS="",
                                   PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="",
-                                  PAMS_AGENT_PYTHON_KB_ORG_IDS="")
+                                  PAMS_AGENT_PYTHON_KB_ORG_IDS="", PAMS_AGENT_PYTHON_COLLAB_ORG_IDS="")
                 wait(lambda: public.get("ready").status_code == 200)
                 assert internal.get("health").status_code == 200
                 routed_to_java = submit("查询活动，测试灰度暂停后的新请求")

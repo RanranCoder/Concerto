@@ -11,10 +11,13 @@ public final class OpenAiChatCompletionsProvider implements LlmProvider {
     private final ModelEndpoint endpoint;
     private final OpenAiTransport transport;
     public OpenAiChatCompletionsProvider(ModelEndpoint endpoint, int timeout) {
-        this.endpoint = endpoint; transport = new OpenAiTransport(endpoint, timeout);
+        this(endpoint, new OpenAiTransport(endpoint, timeout));
     }
     public OpenAiChatCompletionsProvider(ModelEndpoint endpoint, int timeout, org.apache.hc.client5.http.impl.classic.CloseableHttpClient client) {
-        this.endpoint = endpoint; transport = new OpenAiTransport(endpoint, timeout, client);
+        this(endpoint, new OpenAiTransport(endpoint, timeout, client));
+    }
+    public OpenAiChatCompletionsProvider(ModelEndpoint endpoint, OpenAiTransport transport) {
+        this.endpoint = endpoint; this.transport = transport;
     }
     public String name() { return "openai_chat_completions"; }
     @Override public Integer contextWindowTokens() { return endpoint.contextWindowTokens(); }

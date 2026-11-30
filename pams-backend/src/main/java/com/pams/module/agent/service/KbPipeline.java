@@ -103,7 +103,7 @@ public class KbPipeline {
         emitNote(ctx, streamId, prepared.retrieval().usable() ? "正在核验知识库依据…" : "知识库里没有找到相关依据");
         prepared = review(prepared, ctx);
         if (prepared.fragments().isEmpty()) return finish(question, convId, ctx, prepared, "", null, false);
-        var response = llmCaller.callIsolated(modelMessages(question, prepared, ctx), List.of(), streamId);
+        var response = llmCaller.callKnowledge(modelMessages(question, prepared, ctx), streamId);
         return finish(question, convId, ctx, prepared, response.content(), response.provider(), response.degraded());
     }
 

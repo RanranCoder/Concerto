@@ -252,14 +252,38 @@ public class AgentProviderService {
     }
 
     public WorkerCredential workerCredential(long org, long id, long version) {
-        var config = db.query("""
+        var config = workerConfig(org, id, version);
+        return new WorkerCredential(config.protocol, urls.validate(config.url), config.model,
+                secrets.decrypt(config.ciphertext));
+    }
+
+    private Stored workerConfig(long org, long id, long version) {
+        return db.query("""
                 SELECT c.* FROM agent_provider_config c JOIN agent_provider_default d
                   ON d.org_id = c.org_id AND d.config_id = c.id
                 WHERE c.org_id = ? AND c.id = ? AND c.version = ?
                 """, this::row, org, id, version).stream().findFirst()
                 .orElseThrow(() -> new BizException(409, "服务商配置已变化"));
-        return new WorkerCredential(config.protocol, urls.validate(config.url), config.model,
-                secrets.decrypt(config.ciphertext));
+    }
+
+    record TaskBinding(WorkerProvider provider) {}
+
+    TaskBinding taskBinding(String stream, long org) {
+        return db.query("""
+                SELECT config_id, config_version FROM agent_provider_task_usage
+                WHERE stream_id = ? AND org_id = ? ORDER BY id LIMIT 1
+                """, (rs, i) -> {
+            Long id = rs.getObject(1, Long.class);
+            return new TaskBinding(id == null ? null : new WorkerProvider(id, rs.getLong(2)));
+        }, stream, org).stream().findFirst().orElse(null);
+    }
+
+    LlmProvider collaborationProvider(long org, WorkerProvider provider, com.pams.config.PythonCollaborationGrpc inference) {
+        var config = workerConfig(org, provider.id, provider.version);
+        var endpoint = new ModelEndpoint(config.protocol, config.url, null, config.model, config.summary, config.contextWindowTokens);
+        var transport = new OpenAiTransport(body -> inference.infer(workerModelConnection(org, provider.id, provider.version), body));
+        return "openai_responses".equals(config.protocol) ? new OpenAiResponsesProvider(endpoint, transport)
+                : new OpenAiChatCompletionsProvider(endpoint, transport);
     }
 
     public WorkerModelConnection workerModelConnection(long org, long id, long version) {

@@ -1,6 +1,6 @@
 import os
 import secrets
-from contextlib import nullcontext
+from contextlib import ExitStack
 from typing import Annotated
 
 import uvicorn
@@ -45,13 +45,23 @@ def create_app() -> FastAPI:
 def run_api(app="concerto_ai.api:create_app", *, factory=True, host="0.0.0.0", interceptors=()):
     cert = os.environ["PAMS_AI_API_TLS_CERT"]
     key = os.environ["PAMS_AI_API_TLS_KEY"]
-    grpc_server = nullcontext()
-    if grpc_port := os.environ.get("PAMS_AI_GRPC_PORT"):
-        from .compute_grpc import serve
+    with ExitStack() as servers:
+        if grpc_port := os.environ.get("PAMS_AI_GRPC_PORT"):
+            from .compute_grpc import serve
 
-        grpc_server = serve(f"{host}:{int(grpc_port)}", cert, key, api_token(),
-                            int(os.environ.get("PAMS_AI_GRPC_WORKERS", "4")), interceptors=interceptors)
-    with grpc_server:
+            servers.enter_context(serve(f"{host}:{int(grpc_port)}", cert, key, api_token(),
+                                        int(os.environ.get("PAMS_AI_GRPC_WORKERS", "4")), interceptors=interceptors))
+        if os.environ.get("PAMS_AI_COLLAB_GRPC_ENABLED", "false").lower() == "true":
+            from .collaboration_grpc import serve as serve_collaboration
+
+            token = os.environ["PAMS_AI_COLLAB_GRPC_TOKEN"]
+            if secrets.compare_digest(token, api_token()):
+                raise ValueError("Configure a separate collaboration service identity")
+            port = int(os.environ.get("PAMS_AI_COLLAB_GRPC_PORT", "8447"))
+            servers.enter_context(serve_collaboration(
+                f"{host}:{port}", cert, key, token, int(os.environ.get("PAMS_AI_COLLAB_GRPC_WORKERS", "2")),
+                os.environ.get("PAMS_AI_COLLAB_MODEL_CA_FILE") or None,
+            ))
         uvicorn.run(
             app, factory=factory, host=host, port=int(os.environ.get("PAMS_AI_API_PORT", "8443")),
             workers=int(os.environ.get("PAMS_AI_API_WORKERS", "1")),

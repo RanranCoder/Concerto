@@ -82,6 +82,16 @@ class ReleaseBundleTest(unittest.TestCase):
                     deployment_check(manifest, config)
                 with patch.dict(agent, PAMS_AI_KB_ANSWER_WORKER_ENABLED="true"):
                     self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+        collab = {"PAMS_AI_COLLAB_GRPC_ENABLED": "true", "PAMS_AI_COLLAB_GRPC_TOKEN": "e" * 32}
+        services["ai-api"] = {"environment": collab.copy()}
+        with patch.dict(backend, **collab, PAMS_AGENT_PYTHON_COLLAB_ORG_IDS="1", PAMS_AGENT_PYTHON_MODEL_ORG_IDS=""):
+            self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+            with patch.dict(backend, PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS="false"):
+                with self.assertRaisesRegex(ValueError, "collaboration routing requires"):
+                    deployment_check(manifest, config)
+            with patch.dict(services["ai-api"]["environment"], PAMS_AI_COLLAB_GRPC_ENABLED="false"):
+                with self.assertRaisesRegex(ValueError, "Python collaboration listener"):
+                    deployment_check(manifest, config)
         del services["ai-index-worker"]
         with self.assertRaisesRegex(ValueError, "knowledge profile"):
             deployment_check(manifest, config)

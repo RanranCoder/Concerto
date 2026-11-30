@@ -185,7 +185,7 @@ class LongTermMemoryTest {
         var chunk=new com.pams.module.knowledge.retriever.ScoredChunk(1,"material",1L,"material:1",0,"示例资料","/knowledge","有效依据","T1","normal",null,1);
         when(knowledge.retrieve(anyString(),any())).thenReturn(new com.pams.module.knowledge.service.KnowledgeQuery.RetrievalOutcome(List.of(chunk),1,0,1,0,null));
         when(knowledge.stillAccessible(anyList(), any())).thenReturn(true);
-        when(caller.callIsolated(anyList(), anyList(), any())).thenAnswer(i->{
+        when(caller.callKnowledge(anyList(), any())).thenAnswer(i->{
             List<LlmProvider.ChatMessage> input=i.getArgument(0);
             assertThat(input).anyMatch(m->m.content()!=null&&m.content().contains("先给结论"));
             assertThat(input.getLast().content()).contains("有效依据");
@@ -204,6 +204,7 @@ class LongTermMemoryTest {
         // Task lifecycle bookkeeping is expected even when a command bypasses model inference.
         verify(caller,never()).callLlm(anyList(),anyList(),any(),any(),anyInt());
         verify(caller,never()).callIsolated(anyList(),anyList(),any());
+        verify(caller,never()).callKnowledge(anyList(),any());
         verify(caller,never()).callSummary(anyList(),any());
         verify(caller,never()).callPlanning(anyList(),any());
     }

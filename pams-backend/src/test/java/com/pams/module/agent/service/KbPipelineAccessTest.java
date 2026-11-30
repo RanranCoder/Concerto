@@ -43,7 +43,7 @@ class KbPipelineAccessTest {
         var authorization = mock(TenantAuthorizationService.class);
         when(authorization.refresh(ctx)).thenReturn(ctx);
         var caller = mock(AgentLlmCaller.class);
-        when(caller.callIsolated(anyList(), eq(List.of()), eq("test-stream"))).thenAnswer(ignored -> {
+        when(caller.callKnowledge(anyList(), eq("test-stream"))).thenAnswer(ignored -> {
             readable.set(!revoked);
             return LlmProvider.ChatResponse.text("仅凭有效票据报销 [1]", "fixture");
         });

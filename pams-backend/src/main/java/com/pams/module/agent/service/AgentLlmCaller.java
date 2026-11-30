@@ -124,7 +124,20 @@ public class AgentLlmCaller {
     /** Specialist output is task-local and must not enter the shared final-answer delta channel. */
     public LlmProvider.ChatResponse callIsolated(List<LlmProvider.ChatMessage> messages,
                                                List<LlmProvider.ToolSpec> specs, String streamId) {
-        final LlmProvider primaryProvider = selected(streamId);
+        return callIsolated(messages, specs, streamId, collaboration(streamId));
+    }
+
+    public LlmProvider.ChatResponse callKnowledge(List<LlmProvider.ChatMessage> messages, String streamId) {
+        return callIsolated(messages, List.of(), streamId, null);
+    }
+
+    private LlmProvider collaboration(String streamId) {
+        return taskProviders == null ? null : taskProviders.collaboration(streamId);
+    }
+
+    private LlmProvider.ChatResponse callIsolated(List<LlmProvider.ChatMessage> messages,
+                                                 List<LlmProvider.ToolSpec> specs, String streamId, LlmProvider remote) {
+        final LlmProvider primaryProvider = remote == null ? selected(streamId) : remote;
         LlmProvider.ChatRequest req = new LlmProvider.ChatRequest(new ContextBudget(props, contextWindow(primaryProvider)).fit(messages,specs),specs,props.getTemperature(),props.getMaxTokens());
         for (int attempt=0; attempt<2; attempt++) {
             if (streamId != null && publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
@@ -132,10 +145,16 @@ public class AgentLlmCaller {
                 LlmProvider.ChatResponse response = "stub".equals(primaryProvider.name()) ? observed(streamId,req,this::safeStub)
                     : cancellation.call(streamId,()->streamId!=null && publisher.isAborted(streamId),props.getTimeoutMs(),()->observed(streamId,req,primaryProvider::chat));
                 if (streamId != null && publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
+                if (remote != null) return new LlmProvider.ChatResponse(response.content(), response.toolCalls(),
+                        "python", response.degraded(), response.reasoningContent(), response.usage(), response.model(),
+                        response.finishReason(), response.nativeItems());
                 return response;
             } catch (AgentEvaluationMeter.LimitExceeded e) { throw e; }
             catch (java.util.concurrent.CancellationException e) { throw e; }
-            catch (Exception e) { log.warn("专家模型调用失败：attempt={} reason={}",attempt+1,e.getMessage()); }
+            catch (Exception e) {
+                if (remote != null && attempt == 1) throw new IllegalStateException("专家模型推理未完成", e);
+                log.warn("专家模型调用失败：attempt={} reason={}",attempt+1,e.getMessage());
+            }
         }
         return observed(streamId,req,this::safeStub);
     }
@@ -153,7 +172,8 @@ public class AgentLlmCaller {
     }
     /** One bounded, tool-free planning attempt. The caller owns the single optional repair. */
     public LlmProvider.ChatResponse callPlanning(List<LlmProvider.ChatMessage> messages,String streamId) {
-        final LlmProvider provider=selected(streamId);
+        var remote = collaboration(streamId);
+        final LlmProvider provider = remote == null ? selected(streamId) : remote;
         int max=Math.max(1,Math.min(2048,props.getMaxTokens()));
         int input=0;
         for(var message:messages){

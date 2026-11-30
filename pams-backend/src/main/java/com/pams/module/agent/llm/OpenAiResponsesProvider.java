@@ -10,9 +10,12 @@ import static com.pams.module.agent.llm.OpenAiTransport.JSON;
 public final class OpenAiResponsesProvider implements LlmProvider {
     private final ModelEndpoint endpoint;
     private final OpenAiTransport transport;
-    public OpenAiResponsesProvider(ModelEndpoint endpoint, int timeout) { this.endpoint = endpoint; transport = new OpenAiTransport(endpoint, timeout); }
+    public OpenAiResponsesProvider(ModelEndpoint endpoint, int timeout) { this(endpoint, new OpenAiTransport(endpoint, timeout)); }
     public OpenAiResponsesProvider(ModelEndpoint endpoint, int timeout, org.apache.hc.client5.http.impl.classic.CloseableHttpClient client) {
-        this.endpoint = endpoint; transport = new OpenAiTransport(endpoint, timeout, client);
+        this(endpoint, new OpenAiTransport(endpoint, timeout, client));
+    }
+    public OpenAiResponsesProvider(ModelEndpoint endpoint, OpenAiTransport transport) {
+        this.endpoint = endpoint; this.transport = transport;
     }
     public String name() { return "openai_responses"; }
     @Override public Integer contextWindowTokens() { return endpoint.contextWindowTokens(); }

@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.Objects;
 
 /** Shared HTTP transport only. Protocols construct and parse their own native payloads. */
@@ -27,10 +28,20 @@ public final class OpenAiTransport {
     private final ModelEndpoint endpoint;
     private final int timeout;
     private final CloseableHttpClient client;
+    private final Function<ObjectNode, JsonNode> inference;
     public OpenAiTransport(ModelEndpoint endpoint, int timeout) { this(endpoint, timeout, DEFAULT_CLIENT); }
-    public OpenAiTransport(ModelEndpoint endpoint, int timeout, CloseableHttpClient client) { this.endpoint = endpoint; this.timeout = timeout; this.client = client; }
+    public OpenAiTransport(ModelEndpoint endpoint, int timeout, CloseableHttpClient client) {
+        this.endpoint = endpoint; this.timeout = timeout; this.client = client; this.inference = null;
+    }
+    public OpenAiTransport(Function<ObjectNode, JsonNode> inference) {
+        this.endpoint = null; this.timeout = 0; this.client = null; this.inference = inference;
+    }
     public JsonNode send(String path, ObjectNode body, Consumer<JsonNode> event) {
         LlmCancellation.check();
+        if (inference != null) {
+            if (event != null) throw new IllegalStateException("专家推理只支持非流式响应");
+            return inference.apply(body);
+        }
         var request = new HttpPost(URI.create(endpoint.baseUrl().replaceAll("/+$", "") + path));
         request.setHeader("Authorization", "Bearer " + endpoint.apiKey());
         request.setHeader("Accept", event == null ? "application/json" : "text/event-stream");

@@ -64,6 +64,12 @@ Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选
 
 为 gRPC 模型 Worker 设置 `PAMS_AI_KB_ANSWER_WORKER_ENABLED=true`，再用 `PAMS_AGENT_PYTHON_KB_ORG_IDS` 选择已启用 Python 模型的组织。默认关闭。Java 按当前权限检索和回填引用，Python 只运行本轮生成。执行中补充指令会触发重新检索。清空问答组织名单将新问答切回 Java，停用 Worker 前先处理已经受理的任务。 [批次 5 配置与回退](../docs/Concerto-平台升级-批次5.md)
 
+## 协作推理
+
+`PAMS_AI_COLLAB_GRPC_ENABLED=true` 在 `ai-api:8447` 启用协作推理监听。配置独立的 `PAMS_AI_COLLAB_GRPC_TOKEN` 和 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`。`PAMS_AI_COLLAB_GRPC_WORKERS` 默认为 2。组织模型使用私有 CA 时，通过 `PAMS_AI_COLLAB_MODEL_CA_FILE` 指定 `ai-api` 容器可读取的 CA 文件。
+
+`PAMS_AGENT_PYTHON_COLLAB_ORG_IDS` 启用有组织级模型的协作专家、预览审查和受控规划。Python 执行已授权的单轮模型请求，Java 处理节点状态、工具、确认与回执。 [批次 6 启用与回退](../docs/Concerto-平台升级-批次6.md)
+
 ## 知识库计算与重建
 
 - 设置 `PAMS_AGENT_KB_PYTHON_ENABLED=true`，在 `PAMS_AGENT_KB_PYTHON_ORGS` 中填入试点组织 ID。Compose 增加 `--profile knowledge`，并将能验证 `ai-api` 的 CA 文件 `ca.crt` 放入 `PAMS_AI_KNOWLEDGE_CA_DIR`。

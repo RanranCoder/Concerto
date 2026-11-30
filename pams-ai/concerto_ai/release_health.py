@@ -14,6 +14,7 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 from concerto.contracts.agent.v1 import agent_pb2
 from concerto.contracts.indexing.v1 import indexing_pb2
 
+from .collaboration_grpc import SERVICE as COLLABORATION_SERVICE
 from .compute_grpc import check_health
 from .worker_transport import callback_transport
 
@@ -36,11 +37,14 @@ async def worker_available(index):
 
 
 def compute_available():
+    ca = "/run/knowledge-ca/ca.crt"
+    if os.environ.get("PAMS_AI_COLLAB_GRPC_ENABLED", "false").lower() == "true":
+        if not check_health("ai-api:8447", ca, os.environ["PAMS_AI_COLLAB_GRPC_TOKEN"], COLLABORATION_SERVICE):
+            return False
     if not any(os.environ.get(key, "false").lower() == "true" for key in (
         "PAMS_SCHEDULING_PYTHON_ENABLED", "PAMS_AGENT_KB_PYTHON_ENABLED",
     )):
         return True
-    ca = "/run/knowledge-ca/ca.crt"
     token = os.environ["PAMS_AI_API_TOKEN"]
     if os.environ.get("PAMS_AI_COMPUTE_GRPC_ENABLED", "false").lower() == "true":
         return check_health("ai-api:8445", ca, token)

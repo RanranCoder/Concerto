@@ -22,10 +22,36 @@ def model_server(cert, key):
             allowed = self.headers.get("Authorization") == "Bearer " + SYNTHETIC_MODEL_KEY
             records.append((self.path, body, allowed))
             system = messages[0]["content"]
-            prompt = messages[-1]["content"]
+            prompt = messages[-1].get("content", "")
             name = "queryActivityOverview"
             arguments = {}
-            if "协调 Agent" in system:
+            transcript = json.dumps(messages, ensure_ascii=False)
+            if "协作规划夹具" in prompt:
+                goal = json.loads(prompt)["goal"]
+                text = json.dumps({"goal": goal, "constraints": [], "clarifications": [], "steps": [{
+                    "id": 1, "agent": "retrieval", "capability": "queryActivityOverview", "task": "核对活动数据",
+                    "dependsOn": [], "inputBindings": [], "completionCriteria": "工具返回授权的活动事实",
+                }]}, ensure_ascii=False)
+                calls = False
+            elif "协作夹具" in transcript:
+                has_result = any(item.get("type") == "function_call_output" or item.get("role") == "tool"
+                                 for item in messages)
+                if "你是检索专家" in system:
+                    calls = not has_result
+                    text = "已核对活动数据。" if has_result else ""
+                elif "你是策划专家" in system:
+                    calls = True
+                    name = "createActivity"
+                    name_suffix = " Chat" if "协作确认活动 Chat" in transcript else ""
+                    arguments = {"name": "协作确认活动" + name_suffix, "startDate": "2026-12-10"}
+                    text = ""
+                elif "【正文】" in prompt:
+                    calls = False
+                    text = '{"issues":[]}'
+                else:
+                    calls = False
+                    text = "PASS 已审查协作结果。"
+            elif "协调 Agent" in system:
                 if "暂停模型夹具" in prompt:
                     unblock.wait(timeout=20)
                 text = "协调摘要包含合成号码 13912345678"
