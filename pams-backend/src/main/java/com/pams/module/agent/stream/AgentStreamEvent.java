@@ -9,8 +9,7 @@ import java.util.Map;
 /**
  * 过程事件契约（业务设计方案 D7 / 灵思 §3.5.3）。
  *
- * <p>{@code seq} 单调递增，前端据此去重排序（乱序到达不错位）；
- * 断连后用 {@code GET /api/agent/streams/{streamId}?since={lastSeq}} 补齐缺口。
+ * <p>发布时为事件分配流内序号。SSE 客户端以最后应用的序号作为 {@code Last-Event-ID} 恢复订阅。
  *
  * <p><b>⚠️ 与现有通知推送的 payload 策略有意不同</b>：现有 {@code /user/queue/notifications}
  * 的 payload 是<b>刻意做薄的</b>（只推 type + unreadCount，前端回拉 REST）。

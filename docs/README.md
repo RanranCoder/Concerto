@@ -11,10 +11,11 @@
 | HTTP 接口、认证、STOMP、SSE | [API 接口清单](API-inventory.md) |
 | 组织模型服务、协议和密钥保存 | [AI 服务设置](design/ai-services/README.md) |
 | Concerto Agent 隔离环境和专项命令 | [S5 验收](../scripts/agent-s5/README.md) |
-| 通知与 MySQL、Nginx 和 SSE 联调 | [通知验收](../scripts/notification-acceptance/README.md) |
-| 独立演示库与本地演示种子 | [协奏演示库](../scripts/concerto-demo/README.md)、[本地演示数据](../scripts/demo-data/README.md) |
+| PostgreSQL 通知、Nginx 和 SSE 联调 | [通知验收](../scripts/notification-acceptance/README.md) |
+| 独立 PostgreSQL 演示库 | [协奏演示库](../scripts/concerto-demo/README.md) |
 | 设计规范和模块实现背景 | [设计与原型索引](design/README.md) |
-| Python、PostgreSQL、消息队列、Redis 与 CI/CD 演进 | [项目技术框架 PRD](Concerto-项目技术框架PRD.md) |
+| 平台全量升级、内部 gRPC、Java 工具链与切换验收 | [平台技术升级方案](Concerto-平台技术升级方案.md) |
+| PostgreSQL、消息队列和 Python 服务的前期演进 | [项目技术框架 PRD](Concerto-项目技术框架PRD.md) |
 
 ## 设计和历史记录
 

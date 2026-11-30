@@ -119,8 +119,8 @@ public class AgentTeamController {
             try {
                 var outcome = coordinator.executeRun(run, goal, ctx, streamId, mode);
                 for (var result : outcome.blackboard().getResults()) {
-                    if (result.plan()!=null) eventPublisher.publish(username,AgentStreamEvent.planReady(streamId,eventPublisher.nextSeq(streamId),result.plan().toJson()));
-                    if (result.form()!=null) eventPublisher.publish(username,AgentStreamEvent.inputNeeded(streamId,eventPublisher.nextSeq(streamId),result.form()));
+                    if (result.plan()!=null) eventPublisher.publish(username,AgentStreamEvent.planReady(streamId,0,result.plan().toJson()));
+                    if (result.form()!=null) eventPublisher.publish(username,AgentStreamEvent.inputNeeded(streamId,0,result.form()));
                 }
                 publishRunDone(username, streamId, run.getId(), outcome.run().getStatus());
                 eventPublisher.clear(streamId);
@@ -140,7 +140,7 @@ public class AgentTeamController {
     private void publishRunDone(String username, String streamId, Long runId, String status) {
         try {
             eventPublisher.publish(username, AgentStreamEvent.runDone(
-                    streamId, eventPublisher.nextSeq(streamId), runId, status));
+                    streamId, 0, runId, status));
         } catch (Exception e) {
             log.warn("推送 RUN_DONE 失败：runId={}", runId, e);
         }

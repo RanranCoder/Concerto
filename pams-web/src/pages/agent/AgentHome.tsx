@@ -26,8 +26,7 @@ import { getAgentModelStatus, type AgentModelStatus } from '@/api/agentProviders
  * 布局：任务栏（252）+ 对话区（flex，内容 760 居中）+ 实体面板（≤452，可收起）。
  *
  * 关键实现说明：
- * 1. 过程事件走 WebSocket（/user/queue/agent/stream），结果走 chat 接口的同步返回。
- *    两条通道在 store 里汇合：过程区按 streamId 关联到对应轮次，结果区按 messageId 落位。
+ * 1. chat 受理后按 streamId 订阅 SSE。store 通过请求状态接口恢复持久结果，按 messageId 落位。
  * 2. 为了简洁，过程时间轴只在「最新一轮」保留（历史轮次的过程事件不落库，见设计方案 §2.3
  *    agent_message 只存最终内容 + tool_calls 摘要；历史轮次可显示工具摘要行）。
  * 3. 用户提问文案统一由 store 的 userTexts 维护（sendMessage 在同一次 set 里与占位消息一起写入），

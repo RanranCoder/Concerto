@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:concerto:agent-python:dispatch:2",
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "format": "uuid",
+      "title": "Event Id",
+      "type": "string"
+    },
+    "job_id": {
+      "format": "uuid",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "dispatch_version": {
+      "minimum": 1,
+      "title": "Dispatch Version",
+      "type": "integer"
+    },
+    "org_id": {
+      "minimum": 1,
+      "title": "Org Id",
+      "type": "integer"
+    },
+    "type": {
+      "const": "agent.chat.model",
+      "title": "Type",
+      "type": "string"
+    },
+    "schema_version": {
+      "maximum": 2,
+      "minimum": 2,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "trace_id": {
+      "format": "uuid",
+      "title": "Trace Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event_id",
+    "job_id",
+    "dispatch_version",
+    "org_id",
+    "type",
+    "schema_version",
+    "trace_id"
+  ],
+  "title": "ModelDelivery",
+  "type": "object"
+}

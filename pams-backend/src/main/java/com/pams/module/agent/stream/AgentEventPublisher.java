@@ -10,26 +10,13 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * 过程事件推送 + 断连补拉缓冲（业务设计方案 D7）。
- *
- * <p><b>为什么能复用现有 WebSocket</b>（2026-09-13 源码核实）：
- * {@code NotificationEventListener} 是一个普通 {@code @Component}，注入 {@code SimpMessagingTemplate}
- * 并直接调 {@code convertAndSendToUser(...)}，<b>无任何线程特判</b>——
- * 证明 {@code AgentOrchestrator} 在自己的线程池里推事件完全可行。
- *
- * <p><b>⚠️ 单实例是这套推送方案的生效前提</b>：{@code WebSocketConfig} 用的是
- * {@code enableSimpleBroker}（<b>内存 broker</b>），用户订阅关系只存在于当前 JVM。
- * 将来横向扩容后 {@code /user/queue/**} 会<b>静默失效</b>（不报错、只是收不到）。
- * 届时的解法（择一）：① STOMP broker relay；② Redis pub/sub；③ 会话粘滞。
- * 当前单实例前提成立，故不加任何代码，只记录边界。
- */
+/** Single-instance output buffers and STOMP task notifications. */
 @Slf4j
 @Component
 public class AgentEventPublisher {
@@ -44,13 +31,21 @@ public class AgentEventPublisher {
     private final Map<String,com.pams.module.agent.entity.AgentRequest> identities=new ConcurrentHashMap<>();
     private final Map<String,Long> touched=new ConcurrentHashMap<>();
     private final java.util.Set<String> finished=ConcurrentHashMap.newKeySet();
+    private final Set<String> backgroundChats = ConcurrentHashMap.newKeySet();
+    private static final Set<String> TERMINAL = Set.of(
+            AgentStreamEvent.MESSAGE_DONE, AgentStreamEvent.ERROR, AgentStreamEvent.ABORTED, AgentStreamEvent.RUN_DONE);
 
     private boolean authorizedStream(String sid) {
         Long uid = owners.get(sid);
         if (authorization == null || uid == null) return true;
         Long baseline = authorizationVersions.get(sid);
         boolean allowed = authorization.valid(uid) && baseline != null && baseline.equals(((Number)authorization.identity(uid).get("authz_version")).longValue());
-        if (!allowed) { aborted.put(sid,true); buffers.remove(sid); if(cancellation!=null) cancellation.abort(sid); }
+        if (!allowed) {
+            aborted.put(sid,true);
+            var buffer = buffers.remove(sid);
+            if (buffer != null) buffer.finish(true);
+            if(cancellation!=null) cancellation.abort(sid);
+        }
         return allowed;
     }
 
@@ -63,7 +58,7 @@ public class AgentEventPublisher {
     private final AgentProperties props;
 
     /** streamId → 事件缓冲（供 GET /api/agent/streams/{id}?since={seq} 补拉） */
-    private final Map<String, List<AgentStreamEvent>> buffers = new ConcurrentHashMap<>();
+    private final Map<String, AgentStreamBuffer> buffers = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> counters = new ConcurrentHashMap<>();
     /** 已中止的流（abort 后编排器在下一个阶段边界退出） */
     private final Map<String, Boolean> aborted = new ConcurrentHashMap<>();
@@ -97,17 +92,30 @@ public class AgentEventPublisher {
     private final Map<String,Long> creationOrder=new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicLong streamOrder=new java.util.concurrent.atomic.AtomicLong();
     private String oldestStream() {
-        return touched.entrySet().stream().min(java.util.Comparator.<Map.Entry<String,Long>>comparingLong(Map.Entry::getValue).thenComparingLong(e->creationOrder.getOrDefault(e.getKey(),0L))).orElseThrow().getKey();
+        return touched.entrySet().stream()
+                .filter(entry -> !backgroundChats.contains(entry.getKey()) || finished.contains(entry.getKey()))
+                .min(java.util.Comparator.<Map.Entry<String,Long>>comparingLong(Map.Entry::getValue)
+                        .thenComparingLong(e->creationOrder.getOrDefault(e.getKey(),0L)))
+                .map(Map.Entry::getKey).orElse(null);
     }
 
-    public synchronized String newStream(String prefix, Long ownerUserId) {
+    public String newStream(String prefix, Long ownerUserId) {
+        return newStream(prefix, ownerUserId, false);
+    }
+
+    public synchronized String newStream(String prefix, Long ownerUserId, boolean backgroundChat) {
         prune();
-        if(touched.size()>=Math.max(1,props.getStreamCacheMaxEntries())) evict(oldestStream());
+        if (touched.size() >= Math.max(1, props.getStreamCacheMaxEntries())) {
+            String oldest = oldestStream();
+            if (oldest == null) throw new com.pams.common.BizException(503, "当前对话较多，请稍后重试");
+            evict(oldest);
+        }
         String id = (prefix == null ? "s" : prefix) + "_" + java.util.UUID.randomUUID();
         touched.put(id,System.currentTimeMillis());
         creationOrder.put(id,streamOrder.incrementAndGet());
         counters.put(id, new AtomicInteger(0));
-        buffers.put(id, new ArrayList<>());
+        buffers.put(id, new AgentStreamBuffer(props.getStreamBufferSize()));
+        if (backgroundChat) backgroundChats.add(id);
         if (ownerUserId != null) {
             owners.put(id, ownerUserId);
             if (authorization != null) authorizationVersions.put(id,((Number)authorization.identity(ownerUserId).get("authz_version")).longValue());
@@ -115,23 +123,18 @@ public class AgentEventPublisher {
         return id;
     }
 
+    // Sequence for persisted tool audit rows. The buffer assigns delivery sequences on append.
     public synchronized int nextSeq(String streamId) {
         if (streamId == null) return 0;
         if(!touched.containsKey(streamId)) return 0;
         return counters.computeIfAbsent(streamId, k -> new AtomicInteger(0)).incrementAndGet();
     }
 
-    /**
-     * 推送事件：先入缓冲（保证补拉可取），再推 WebSocket。
-     *
-     * @param username 目标用户（用户定向队列）
-     */
-    public synchronized void publish(String username, AgentStreamEvent event) {
-        if (event == null) return;
+    public synchronized int publish(String username, AgentStreamEvent event) {
+        if (event == null) return 0;
         // 1) 缓冲（streamId 为空时不缓冲——例如协作基准等非会话场景，避免 ConcurrentHashMap 空键 NPE）
         String sid = event.streamId();
-        if (sid != null && !authorizedStream(sid)) return;
-        if(sid!=null && !touched.containsKey(sid)) return; // Evicted/unknown streams cannot resurrect cache entries.
+        if (sid != null && (!buffers.containsKey(sid) || !authorizedStream(sid))) return 0;
         if(sid!=null) {
             touched.put(sid,System.currentTimeMillis());
             var identity=identities.get(sid);
@@ -144,13 +147,11 @@ public class AgentEventPublisher {
             }
         }
         if (sid != null) {
-            List<AgentStreamEvent> buf = buffers.computeIfAbsent(sid, k -> new ArrayList<>());
-            synchronized (buf) {
-                buf.add(event);
-                if (buf.size() > props.getStreamBufferSize()) {
-                    buf.remove(0);
-                }
-            }
+            boolean terminal = TERMINAL.contains(event.type());
+            event = buffers.get(sid).append(event, terminal);
+            if (event == null) return 0;
+            if (terminal && !backgroundChats.contains(sid)) finished.add(sid);
+            if (backgroundChats.contains(sid)) return event.seq();
         }
         // 2) 推送（失败不阻断编排——推送是增值能力，不是主链路）
         try {
@@ -158,9 +159,7 @@ public class AgentEventPublisher {
         } catch (Exception e) {
             log.warn("灵思过程事件推送失败：stream={} type={}", event.streamId(), event.type(), e);
         }
-        if(sid!=null && java.util.Set.of("MESSAGE_DONE","ERROR","ABORTED").contains(event.type())) {
-            finished.add(sid);
-        }
+        return event.seq();
     }
 
     /**
@@ -178,17 +177,12 @@ public class AgentEventPublisher {
             // 不额外暴露"这个流存在但不是你的"（存在性泄露，方案 G7 的同一条思路）
             return List.of();
         }
-        List<AgentStreamEvent> buf = buffers.get(streamId);
+        AgentStreamBuffer buf = buffers.get(streamId);
         if (buf == null) {
             // 缓冲已被清理（如服务重启）→ 从 agent_tool_call 表重建工具行（灵思 §7.1 的历史回看）
             return rebuildFromDb(streamId, since);
         }
-        synchronized (buf) {
-            return buf.stream()
-                    .filter(e -> e.seq() > since)
-                    .sorted(Comparator.comparingInt(AgentStreamEvent::seq))
-                    .toList();
-        }
+        return buf.read(since).events();
     }
 
     /**
@@ -269,8 +263,11 @@ public class AgentEventPublisher {
 
     /** Only a stream's owner may interrupt it; unknown IDs never allocate state. */
     public boolean abortOwned(String streamId, Long requesterUserId) {
+        var request = requests == null ? null : requests.byStream(streamId).orElse(null);
+        if (request != null && (!java.util.Objects.equals(requesterUserId, request.getUserId())
+                || !java.util.Objects.equals(com.pams.common.OrgContext.get(), request.getOrgId()))) return false;
         if (!ownedBy(streamId, requesterUserId)) return false;
-        if(requests!=null) requests.byStream(streamId).ifPresent(r->requests.cancel(r.getId(),requesterUserId));
+        if (request != null) requests.cancel(request.getId(), requesterUserId);
         markAborted(streamId);
         return true;
     }
@@ -283,7 +280,12 @@ public class AgentEventPublisher {
     }
 
     public synchronized void clear(String streamId) {
-        if(streamId!=null && touched.containsKey(streamId)) { finished.add(streamId); touched.put(streamId,System.currentTimeMillis()); }
+        if (streamId != null && touched.containsKey(streamId)) {
+            finished.add(streamId);
+            touched.put(streamId,System.currentTimeMillis());
+            var buffer = buffers.get(streamId);
+            if (buffer != null) buffer.finish(false);
+        }
     }
 
     /** 异步任务完成推送（D7 长任务，前端 useWebSocket 加一个订阅即可） */
@@ -309,27 +311,43 @@ public class AgentEventPublisher {
     }
     public Map<String,Object> replay(String stream,int since,Long uid) {
         prune();
-        if(!ownedBy(stream,uid)) throw new com.pams.common.BizException(404,"请求不存在");
-        var events=buffers.containsKey(stream)?since(stream,Math.max(0,since),uid):List.<AgentStreamEvent>of();
-        var result=new java.util.LinkedHashMap<String,Object>(); result.put("streamId",stream); result.put("events",events);
-        var buffer=buffers.get(stream);
-        boolean gap=buffer==null;
-        if(buffer!=null) synchronized(buffer) { gap=!buffer.isEmpty() && since<buffer.getFirst().seq()-1; }
-        result.put("requiresSnapshot",gap); result.put("lastSeq",counters.containsKey(stream)?counters.get(stream).get():0);
-        if(requests!=null) requests.byStream(stream).ifPresent(r->{ result.put("requestId",r.getId());result.put("runId",r.getRunId());result.put("conversationId",r.getConversationId());result.put("status",r.getStatus()); });
+        var request = requests == null ? null : requests.byStream(stream).orElse(null);
+        if (request != null) {
+            if (!uid.equals(request.getUserId()) || !java.util.Objects.equals(com.pams.common.OrgContext.get(), request.getOrgId()))
+                throw new com.pams.common.BizException(404, "请求不存在");
+            if (!requests.live(request)) throw new com.pams.common.BizException(403, "请求权限已变化");
+        } else if (!ownedBy(stream, uid) || !authorizedStream(stream)) {
+            throw new com.pams.common.BizException(404, "请求不存在");
+        }
+        var buffer = buffers.get(stream);
+        var page = buffer == null ? new AgentStreamBuffer.Page(List.of(), 0, true, true) : buffer.read(Math.max(0, since));
+        var result=new java.util.LinkedHashMap<String,Object>(); result.put("streamId",stream); result.put("events",page.events());
+        result.put("requiresSnapshot",page.requiresSnapshot()); result.put("lastSeq",page.lastSeq());
+        if (request != null) {
+            result.put("requestId",request.getId()); result.put("runId",request.getRunId());
+            result.put("conversationId",request.getConversationId()); result.put("status",request.getStatus());
+        }
         return result;
     }
+
+    AgentStreamBuffer streamBuffer(String stream) {
+        return buffers.get(stream);
+    }
+
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=30000)
     public synchronized void prune() {
         long now=System.currentTimeMillis();
-        for(var entry:List.copyOf(touched.entrySet())) if(now-entry.getValue()>(finished.contains(entry.getKey())?props.getStreamCacheTtlMs():props.getStreamActiveTtlMs())) evict(entry.getKey());
-        while(touched.size()>Math.max(1,props.getStreamCacheMaxEntries())) {
-            evict(oldestStream());
+        for (var entry : List.copyOf(touched.entrySet())) {
+            boolean done = finished.contains(entry.getKey());
+            if (!done && backgroundChats.contains(entry.getKey())) continue;
+            if (now - entry.getValue() > (done ? props.getStreamCacheTtlMs() : props.getStreamActiveTtlMs())) evict(entry.getKey());
         }
     }
     private void evict(String stream) {
         if(trace!=null) trace.clear(stream);
-        buffers.remove(stream); counters.remove(stream); owners.remove(stream); authorizationVersions.remove(stream);
+        var buffer = buffers.remove(stream);
+        if (buffer != null) buffer.finish(true);
+        backgroundChats.remove(stream); counters.remove(stream); owners.remove(stream); authorizationVersions.remove(stream);
         aborted.remove(stream); identities.remove(stream); touched.remove(stream); finished.remove(stream); creationOrder.remove(stream);
     }
     public int cachedStreamCount() { return touched.size(); }

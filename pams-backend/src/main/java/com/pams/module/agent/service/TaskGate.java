@@ -547,7 +547,13 @@ public class TaskGate {
         done.put("conversationId", task.getConversationId());
         try {
             if (confirmation == Confirmation.MANUAL && ctx.getLoginUser() != null) {
-                publisher.publishTaskDone(ctx.getLoginUser().getUsername(), done);
+                String username = ctx.getLoginUser().getUsername();
+                if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override public void afterCommit() { publisher.publishTaskDone(username, done); }
+                        });
+                } else publisher.publishTaskDone(username, done);
             }
         } catch (Exception e) {
             log.warn("任务完成事件推送失败", e);

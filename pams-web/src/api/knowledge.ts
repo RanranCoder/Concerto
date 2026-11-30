@@ -32,7 +32,7 @@ export interface KnowledgeSourceVO {
 export interface KnowledgeStatsVO {
   entryCount: number
   retrievalUnanswered: number
-  /** 实际生效的检索实现：fulltext-ngram / like-fallback */
+  /** 实际生效的检索实现：postgresql-trigram / like-fallback */
   retriever: string
   fulltextAvailable: boolean
   /** 降级原因说明 —— 排查时这句话比布尔值有用 */

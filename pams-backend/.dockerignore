@@ -1,7 +1,0 @@
-target/
-uploads/
-*.log
-.git/
-.idea/
-.superpowers/
-data/secrets/

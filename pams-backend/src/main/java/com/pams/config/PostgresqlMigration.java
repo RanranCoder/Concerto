@@ -11,22 +11,20 @@ import org.flywaydb.core.Flyway;
 public final class PostgresqlMigration {
     private static final String HISTORY_SCHEMA = "pams_flyway";
     private static final String EMPTY_SEED = "empty-seed";
-    private static final String HISTORICAL_IMPORT = "historical-import";
 
     private PostgresqlMigration() {}
 
     public static void run(String[] args) throws SQLException, IOException {
-        if (args.length != 1 || !(EMPTY_SEED.equals(args[0]) || HISTORICAL_IMPORT.equals(args[0]))) {
-            throw new IllegalArgumentException("Usage: migrate-postgresql empty-seed|historical-import");
+        if (args.length > 1 || (args.length == 1 && !EMPTY_SEED.equals(args[0]))) {
+            throw new IllegalArgumentException("Usage: migrate-postgresql [empty-seed]");
         }
-        String mode = args[0];
         try (Connection conn = connect()) {
             acquireMigrationLock(conn);
-            migrate(conn, mode);
+            migrate(conn, args.length == 1);
         }
     }
 
-    public static Connection connect() throws SQLException {
+    private static Connection connect() throws SQLException {
         return DriverManager.getConnection(migrationUrl(), requiredEnv("PAMS_PG_MIGRATION_USER"),
                 requiredEnv("PAMS_PG_MIGRATION_PASSWORD"));
     }
@@ -39,9 +37,9 @@ public final class PostgresqlMigration {
         return url;
     }
 
-    private static void migrate(Connection conn, String mode) throws SQLException, IOException {
+    private static void migrate(Connection conn, boolean requireEmptySeed) throws SQLException, IOException {
         String previousMode = recordedMode(conn);
-        if (previousMode != null && !previousMode.equals(mode)) {
+        if (requireEmptySeed && previousMode != null && !EMPTY_SEED.equals(previousMode)) {
             throw new IllegalStateException("Database was initialized in mode " + previousMode);
         }
         Flyway flyway = Flyway.configure()
@@ -54,13 +52,14 @@ public final class PostgresqlMigration {
         flyway.migrate();
         flyway.validate();
         if (previousMode == null) {
-            recordMode(conn, mode);
+            seedNewDatabase(conn);
         }
         System.out.println("PostgreSQL migration complete. Version "
-                + flyway.info().current().getVersion() + ", mode " + mode);
+                + flyway.info().current().getVersion() + ", mode "
+                + (previousMode == null ? EMPTY_SEED : previousMode));
     }
 
-    public static void acquireMigrationLock(Connection conn) throws SQLException {
+    private static void acquireMigrationLock(Connection conn) throws SQLException {
         // Session lock also covers reference data initialization and deployments from other hosts.
         try (var statement = conn.createStatement();
                 var rows = statement.executeQuery("SELECT pg_try_advisory_lock(1129270866, 1)")) {
@@ -83,21 +82,19 @@ public final class PostgresqlMigration {
         }
     }
 
-    private static void recordMode(Connection conn, String mode) throws SQLException, IOException {
+    private static void seedNewDatabase(Connection conn) throws SQLException, IOException {
         conn.setAutoCommit(false);
         try {
-            if (EMPTY_SEED.equals(mode)) {
-                try (var referenceData = PostgresqlMigration.class.getResourceAsStream(
-                        "/db/seed-postgresql/v74_reference_data.sql");
-                        var statement = conn.createStatement()) {
-                    if (referenceData == null) {
-                        throw new IllegalStateException("PostgreSQL reference data resource is missing");
-                    }
-                    statement.execute(new String(referenceData.readAllBytes(), StandardCharsets.UTF_8));
+            try (var referenceData = PostgresqlMigration.class.getResourceAsStream(
+                    "/db/seed-postgresql/v74_reference_data.sql");
+                    var statement = conn.createStatement()) {
+                if (referenceData == null) {
+                    throw new IllegalStateException("PostgreSQL reference data resource is missing");
                 }
+                statement.execute(new String(referenceData.readAllBytes(), StandardCharsets.UTF_8));
             }
             try (var insert = conn.prepareStatement("INSERT INTO pams_flyway.bootstrap_mode (mode) VALUES (?)")) {
-                insert.setString(1, mode);
+                insert.setString(1, EMPTY_SEED);
                 insert.executeUpdate();
             }
             conn.commit();

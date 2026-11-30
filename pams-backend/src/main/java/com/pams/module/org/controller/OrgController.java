@@ -2,6 +2,7 @@ package com.pams.module.org.controller;
 
 import com.pams.common.Result;
 import com.pams.common.BizException;
+import com.pams.module.org.dto.OrgDisplay;
 import com.pams.module.org.dto.OrgRegisterRequest;
 import com.pams.module.org.dto.OrgUnitVO;
 import com.pams.module.org.dto.OrgUpdateRequest;
@@ -15,7 +16,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -64,18 +64,8 @@ public class OrgController {
 
     /** 当前组织信息（品牌 / 术语 / 领域包）。 */
     @GetMapping("/current")
-    public Result<Map<String, Object>> current() {
-        var org = orgService.currentOrg();
-        Map<String, Object> vo = new LinkedHashMap<>();
-        vo.put("id", org.getId());
-        vo.put("name", org.getName());
-        vo.put("type", org.getType());
-        vo.put("shortName", org.getShortName());
-        vo.put("logoUrl", org.getLogoUrl());
-        vo.put("themeJson", org.getThemeJson());
-        vo.put("enabledPacks", orgService.effectivePacks(org.getId()));
-        vo.put("terminologyJson", org.getTerminologyJson());
-        return Result.ok(vo);
+    public Result<OrgDisplay> current() {
+        return Result.ok(orgService.currentDisplay());
     }
 
     /** 修改当前组织信息。限 ADMIN。 */

@@ -57,6 +57,19 @@ public class ProviderSecrets {
             return false;
         }
     }
+    /** 运维恢复：仅在没有任何已保存配置时清除指纹并重新初始化，绝不轮换仍有密文依赖的密钥。 */
+    public synchronized boolean reset() {
+        if (db == null) return false;
+        try {
+            Long configs = db.queryForObject("select count(*) from agent_provider_config", Long.class);
+            if (configs == null || configs > 0) return false;
+            db.update("delete from agent_provider_key_state");
+            master = null; warned = false;
+            return available();
+        } catch (Exception e) {
+            return false;
+        }
+    }
     private String loadOrCreate() throws Exception {
         Path parent = keyFile.getParent(); boolean created = !Files.exists(parent); Files.createDirectories(parent);
         var posix = Files.getFileAttributeView(parent, PosixFileAttributeView.class);

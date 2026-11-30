@@ -151,6 +151,23 @@ public class KnowledgeController {
         return Result.ok(service.reindexAll());
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pams.module.knowledge.python.PythonKnowledgeRebuild pythonRebuild;
+
+    @PostMapping("/reindex/jobs")
+    @PreAuthorize("hasAuthority('kb:index:manage')")
+    public Result<java.util.UUID> queueReindex(@AuthenticationPrincipal LoginUser user) {
+        if (pythonRebuild == null) throw new com.pams.common.BizException(409, "Python 知识库重建未启用");
+        return Result.ok(pythonRebuild.enqueue(user.getOrgId(), user.getId()));
+    }
+
+    @GetMapping("/reindex/jobs/latest")
+    @PreAuthorize("hasAuthority('kb:index:manage')")
+    public Result<java.util.List<com.pams.module.knowledge.python.PythonKnowledgeRebuild.State>> reindexState() {
+        return Result.ok(pythonRebuild == null ? java.util.List.of()
+                : pythonRebuild.state(com.pams.common.OrgContext.getOrDefault()));
+    }
+
     /** 检索记录（第二个 Tab）：可读检索流水；按 skipReason 筛选看"为什么答不上" */
     @GetMapping("/retrievals")
     @PreAuthorize("hasAuthority('kb:read')")

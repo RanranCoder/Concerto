@@ -37,7 +37,7 @@ class ControlledExecutionRealModelTest {
         var output=Path.of(environment.getProperty("PAMS_EXECUTION_OUTPUT","../docs/audits/agent-closure-20261103/execution-comparison-"+UUID.randomUUID()));Files.createDirectories(output);
         if(Files.exists(output.resolve("report.json")))throw new IllegalStateException("Evidence report already exists; choose a fresh PAMS_EXECUTION_OUTPUT");
         try{
-            var installer=new ControlledPlanningRealModelTest();installer.db=db;installer.environment=environment;installer.isolatedSecrets=secrets;var provider=installer.installDeploymentProvider();
+            var installer=new ControlledPlanningRealModelTest();installer.db=db;installer.environment=environment;installer.isolatedSecrets=secrets;var provider=installer.installConfiguredProvider();
             var ctx=new ToolContext(new LoginUser(1L,"teacher","执行对照","TEACHER",5,null,null,1L),authorization.authorities(1L).stream().map(SimpleGrantedAuthority::new).toList(),null,null).withTimezone("Asia/Shanghai").withMode("readonly");
             var a=new Activity();a.setName("执行收益对照");a.setType("OTHER");a.setStatus(ActivityStatus.EXECUTING);a.setDeleted(0);a.setCreatedBy(1L);a=activities.saveAndFlush(a);long id=a.getId();
             db.update("INSERT INTO activity_agenda(activity_id,step_no,title,org_id) VALUES(?,1,'唯一登记议程',1)",id);

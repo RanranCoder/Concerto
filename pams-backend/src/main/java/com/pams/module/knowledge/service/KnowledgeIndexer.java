@@ -1,6 +1,10 @@
 package com.pams.module.knowledge.service;
 
+import com.pams.common.OrgContext;
 import com.pams.module.knowledge.entity.KbChunk;
+import com.pams.module.knowledge.python.KnowledgeChunkWindows;
+import com.pams.module.knowledge.python.KnowledgeIndexRevision;
+import com.pams.module.knowledge.python.PythonKnowledgeClient;
 import com.pams.module.knowledge.repository.KbChunkRepository;
 import com.pams.module.knowledge.source.KnowledgeSource;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +38,11 @@ import java.util.Map;
 @Service
 public class KnowledgeIndexer {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private KnowledgeIndexRevision revision;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PythonKnowledgeClient python;
+
     private final Map<String, KnowledgeSource> sources = new LinkedHashMap<>();
     private final KbChunkRepository chunkRepository;
     private final KnowledgeChunker chunker;
@@ -58,10 +67,12 @@ public class KnowledgeIndexer {
      */
     @Transactional
     public Map<String, Integer> reindexAll() {
+        if (revision != null) revision.markChanged();
         Map<String, Integer> report = new LinkedHashMap<>();
         for (KnowledgeSource src : sources.values()) {
-            report.put(src.sourceType(), reindexSourceType(src.sourceType()));
+            report.put(src.sourceType(), replaceSourceType(src));
         }
+        if (revision != null) revision.activateNative();
         log.info("知识库全量重建完成：{}", report);
         return report;
     }
@@ -74,11 +85,16 @@ public class KnowledgeIndexer {
             log.warn("知识库重建跳过：未注册的源类型 {}", sourceType);
             return 0;
         }
-        chunkRepository.deleteBySourceType(sourceType);
+        if (revision != null) revision.markChanged();
+        return replaceSourceType(src);
+    }
+
+    private int replaceSourceType(KnowledgeSource source) {
+        chunkRepository.deleteBySourceType(source.sourceType());
 
         int written = 0;
-        for (KnowledgeSource.KnowledgeDoc doc : src.extractAll()) {
-            written += writeDoc(doc);
+        for (KnowledgeSource.KnowledgeDoc doc : source.extractAll()) {
+            written += writeDoc(doc, false);
         }
         return written;
     }
@@ -99,11 +115,12 @@ public class KnowledgeIndexer {
             log.warn("知识库增量重建跳过：未注册的源类型 {}", sourceType);
             return 0;
         }
+        if (revision != null) revision.markChanged();
         chunkRepository.deleteBySource(sourceType, sourceId);
 
         int written = 0;
         for (KnowledgeSource.KnowledgeDoc doc : src.extractOne(sourceId)) {
-            written += writeDoc(doc);
+            written += writeDoc(doc, true);
         }
         if (written == 0) {
             log.info("知识库增量重建：源 {}({}) 已无内容，已清理其分块", sourceType, sourceId);
@@ -113,10 +130,39 @@ public class KnowledgeIndexer {
 
     /* ------------------------------------------------------------------ 内部 */
 
-    private int writeDoc(KnowledgeSource.KnowledgeDoc doc) {
+    private int writeDoc(KnowledgeSource.KnowledgeDoc doc, boolean allowPython) {
         if (doc == null || doc.sections() == null || doc.sections().isEmpty()) return 0;
 
-        List<KnowledgeChunker.ChunkDraft> drafts = chunker.chunk(doc);
+        if (allowPython && python != null && python.enabledFor(OrgContext.getOrDefault()) && !restricted(doc)) {
+            var sections = KnowledgeChunkWindows.sections(doc);
+            try {
+                return store(doc, KnowledgeChunkWindows.materialize(doc, sections, python.chunks(sections)));
+            } catch (IllegalArgumentException ex) {
+                log.warn("Python chunk calculation rejected for source type {}", doc.sourceType());
+            }
+        }
+        return store(doc, chunker.chunk(doc));
+    }
+
+    public boolean restricted(KnowledgeSource.KnowledgeDoc doc) {
+        var source = sources.get(doc.sourceType());
+        String sensitivity = doc.sensitivity() == null && source != null ? source.sensitivity() : doc.sensitivity();
+        return com.pams.module.agent.core.Sensitivity.of(sensitivity)
+                == com.pams.module.agent.core.Sensitivity.RESTRICTED;
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void clearForRebuild() {
+        for (String sourceType : sources.keySet()) chunkRepository.deleteBySourceType(sourceType);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void writeRebuilt(KnowledgeSource.KnowledgeDoc doc, List<List<Integer>> windows) {
+        store(doc, restricted(doc) ? chunker.chunk(doc)
+                : KnowledgeChunkWindows.materialize(doc, KnowledgeChunkWindows.sections(doc), windows));
+    }
+
+    private int store(KnowledgeSource.KnowledgeDoc doc, List<KnowledgeChunker.ChunkDraft> drafts) {
         if (drafts.isEmpty()) return 0;
 
         KnowledgeSource src = sources.get(doc.sourceType());

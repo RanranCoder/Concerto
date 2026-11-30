@@ -1,0 +1,57 @@
+# Concerto AI
+
+Java 按组织接收无附加引用的只读聊天。受理时选择引擎和输入版本，提交文本经过 `PolicyGuard` 脱敏后经 TLS 发给成功领取任务的 Worker。Java 保存会话和终态，通过已有 SSE 向工作台发送进度及结果。Python API 和 Worker 复用同一镜像，分别设置 API 进程数和 Worker 的 AMQP 预取并发。
+
+队列只携带派发引用，stub 使用 [v1](contracts/agent-dispatch-v1.schema.json)，模型任务使用 [v2](contracts/agent-dispatch-v2.schema.json) 和独立工作队列。Java 在回调时复核用户和组织、授权版本、取消状态、派发版本、尝试号和租约。HTTP 回写提交后 Worker 才确认消息。Worker 退出后数据库按租约恢复任务，重试使用新派发版本。超出重试上限写入死信派发记录。 [v1 内部接口](contracts/internal-v1.openapi.json) · [v2 模型接口](contracts/internal-model-v2.openapi.json)
+
+## 3C 模型与人工确认
+
+Python 协调 Agent 提炼用户目标，Java 复核模型摘要并再次脱敏，查询专家随后选用活动概览或本人待办工具。Java 用当前权限执行只读查询并裁剪、脱敏结果。Worker 使用租约领取指定服务商版本的凭据，按 Java 审批的 IP 连接 HTTPS，并校验配置域名的证书。支持 Responses 和 Chat Completions，模型请求使用有界历史，受限历史会在构建快照时剔除。模型摘要、工具事实与应答分别经过 Java 的出站或回写处理。
+
+额外配置写操作试点组织后，标准模式可为创建活动生成补全表单或待确认清单。等待时 Java 保存待办并关闭当前 SSE 流，Worker 释放租约。确认时 Java 核验当前授权和确认令牌，在同一事务执行创建、保存业务回执和登记唯一续跑。原请求状态和确认回执都带有续跑请求与新流，工作台从持久会话恢复。知识问答、带附件引用的聊天及试点外的标准模式继续走原 Java 流程。
+
+## 隔离验收
+
+在仓库根目录构建 Java，再进入 `pams-ai`。交叉测试需要 Docker、OpenSSL、JDK 21，用随机端口、临时账号和本地证书启动真实 PostgreSQL、RabbitMQ、Java、Python API 和 Worker。
+
+```bash
+mvn -B -pl pams-backend -DskipTests package
+cd pams-ai
+uv sync --locked
+uv run --locked python generate_proto.py
+uv run --locked ruff check generate_proto.py concerto_ai tests
+uv run --locked pytest -q
+PAMS_AI_INTEGRATION=1 uv run --locked pytest -q tests/test_integration.py
+```
+
+Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目录执行 `docker build -f pams-ai/Dockerfile .`。 [共享契约](../contracts/README.md)
+
+## 预发配置
+
+- 用现有 PostgreSQL 迁移入口更新到 V80。运行使用 `postgresql` profile 与运行角色。V78 的待处理 stub 任务保留 v1 兼容契约。
+- 合并 `docker-compose.postgresql.yml` 和 `docker-compose.agent-python.yml`。通过 `PAMS_RABBIT_HOST` 和 `PAMS_RABBIT_PORT` 指定内部网络可达的 AMQPS Broker。Java 使用可发布与声明拓扑的账号和 PKCS#12 信任库，Worker 使用仅能消费工作队列的账号和 CA 文件。Java Worker 接口与 Python API 分别配置服务令牌，服务证书 SAN 覆盖实际 DNS 名。Python API 容器以 UID 10001 读取自己的证书文件，两个 TLS 端口都只在服务网开放。
+- 用 `PAMS_AGENT_PYTHON_ORG_IDS` 配置 stub 组织，用 `PAMS_AGENT_PYTHON_MODEL_ORG_IDS` 配置模型测试组织。模型路由需要 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`、`PAMS_AI_MODEL_WORKER_ENABLED=true` 及组织已选用的 HTTPS 服务商。Worker 的 RabbitMQ 账号需要能够消费 v2 工作队列，使用私有 CA 时可设置容器内的 `PAMS_AI_MODEL_CA_FILE`。模型测试组织没有默认服务商时，只读请求使用 stub。
+- `PAMS_AGENT_PYTHON_WRITE_ORG_IDS` 必须是模型组织列表的子集，默认留空。开启后，试点标准模式的写能力限于创建活动，并由 Java 确认门禁执行。续跑使用同一服务商版本，只开放读工具。
+- 清空三个 Agent 组织列表可停止新聊天进入 Python。保留 Worker、凭据导出和原服务商版本处理既有任务。退出 Worker 前同时检查 `QUEUED`、`RUNNING`、`WAITING_INPUT` 和 `WAITING_CONFIRM`，确认类任务仍可能登记续跑。
+
+[Compose 配置](../docker-compose.agent-python.yml) · [数据库迁移](../scripts/postgresql/README.md) · [生产放量与在途任务处置](../docs/Concerto-批次4生产放量操作手册.md)
+
+## 知识库计算与重建
+
+- 设置 `PAMS_AGENT_KB_PYTHON_ENABLED=true`，在 `PAMS_AGENT_KB_PYTHON_ORGS` 中填入试点组织 ID。Compose 增加 `--profile knowledge`，并将能验证 `ai-api` 的 CA 文件 `ca.crt` 放入 `PAMS_AI_KNOWLEDGE_CA_DIR`。
+- 独立队列为 `concerto.knowledge.python.v1.work`，索引 Worker 默认并发 1。可通过 `PAMS_AI_INDEX_AMQP_URL` 配置该 Worker 的 AMQPS 消费账号，并用 `PAMS_AI_INDEX_WORKER_CONCURRENCY` 调整单进程预算。消息携带任务和派发标识，Worker 凭租约逐篇领取段落并提交分块位置。
+- 灰度组织的每日全量重建自动入队。有 `kb:index:manage` 的用户也可以调用 `POST /api/kb/reindex/jobs`，通过 `GET /api/kb/reindex/jobs/latest` 查看任务与 `activeVersion`。当前分块在新版本完成校验并提交前保持可检索。租约失效或重建期间发生增量索引写入时，会重新领取并生成快照，最多尝试四次。
+- 临时关闭 `PAMS_AGENT_KB_PYTHON_ENABLED` 可恢复 Java 计算和每日同步重建。需要立即补索引时，可调用 `POST /api/kb/reindex`。已启用索引仍由 Java 使用 PostgreSQL 继续服务。
+- 交叉测试使用固定的合成中文问句和人工标注来源，在 PostgreSQL 上计算 Java 和 Python 的 Recall@5。同一测试覆盖暂存结果、过期租约、并发索引更新、跨租户隔离及引用回传前撤权。内网语料基线请在预发环境另行复测。
+
+[内部 OpenAPI](contracts/internal-knowledge-v1.openapi.yaml) · [重建消息 Schema](contracts/knowledge-dispatch-v1.schema.json)
+
+## 无课表与活动排班
+
+- 设置 `PAMS_SCHEDULING_PYTHON_ENABLED=true`，并在 `PAMS_SCHEDULING_PYTHON_ORGS` 填入试点组织 ID。Compose 复用 `ai-api` 的令牌和 `PAMS_AI_KNOWLEDGE_CA_DIR`。独立运行时设置 `PAMS_SCHEDULING_PYTHON_URL` 为内部 HTTPS 地址，路径以 `/internal/scheduling/v1/` 结尾，并配置 `PAMS_SCHEDULING_PYTHON_CA`。沿用已验证的 PostgreSQL V80，无新增迁移。
+- Java 读取并校验课表文件，向 Python 发送无姓名的周次位图或候选序号。内部调用限时两秒。服务不可用时由 Java 使用同一输入进行计算。
+- 试点排班预览输出 `inputVersion` 和 `unassignedReasons`。计算完成后，Java 再加锁复核当前权限、输入和预览指纹。期间发生变化时，重新预览后才能保存。发布时复核重叠班次与候选账号，自动草稿还会校验当前无课表。
+- 局部导入失败时可以下载本次成功文件的结果，排班仍使用上一次完整导入的无课表。关闭 `PAMS_SCHEDULING_PYTHON_ENABLED` 可恢复原 Java 路径。
+- 跨服务测试覆盖周次、同部门同名账号、重叠班次、局部导入失败、并发保存和撤权。登录、活动列表和排班预览的正式 P95 验收依赖批次 0 的预发基线。
+
+[内部 OpenAPI](contracts/internal-scheduling-v1.openapi.yaml)

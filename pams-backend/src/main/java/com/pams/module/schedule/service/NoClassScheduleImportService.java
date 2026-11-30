@@ -28,7 +28,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import com.pams.module.schedule.python.PythonSchedulingClient;
+import com.pams.module.agent.core.ToolContext;
+import com.pams.module.org.repository.OrganizationRepository;
+import com.pams.module.permission.service.TenantAuthorizationService;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
@@ -66,6 +71,19 @@ public class NoClassScheduleImportService {
     private static final Pattern EXPORT_FILENAME =
             Pattern.compile("无课表_\\d{4}-\\d{4}-\\d_[0-9a-f-]{36}\\.xlsx");
 
+    @Autowired(required = false)
+    private PythonSchedulingClient python;
+    @Autowired
+    private OrganizationRepository organizations;
+    @Autowired
+    private TenantAuthorizationService authorization;
+    private TransactionTemplate writes;
+
+    @Autowired
+    void setTransactions(PlatformTransactionManager manager) {
+        writes = new TransactionTemplate(manager);
+    }
+
     private final DepartmentRepository departmentRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final NoClassScheduleRecordRepository recordRepository;
@@ -82,7 +100,6 @@ public class NoClassScheduleImportService {
         this.uploadDir = uploadDir;
     }
 
-    @Transactional
     public NoClassScheduleImportVO importTimetables(List<MultipartFile> files, Long deptId, String semester, Integer maxWeek) {
         if (files == null || files.isEmpty()) throw new BizException(2702, "请至少上传一个课表文件");
         if (semester == null || semester.isBlank()) throw new BizException(2703, "请选择学期");
@@ -92,10 +109,10 @@ public class NoClassScheduleImportService {
         }
         if (deptId == null) throw new BizException(2703, "请选择部门");
         Long orgId = OrgContext.getOrDefault();
-        String deptName = departmentRepository.findById(deptId)
-                .filter(dept -> Objects.equals(dept.getOrgId(), orgId))
-                .map(Department::getName)
-                .orElseThrow(() -> new BizException(2703, "请选择当前组织的有效部门"));
+        String deptName = departmentName(orgId, deptId);
+        boolean pilot = python != null && python.enabled();
+        var actor = pilot ? ToolContext.current(null, null) : null;
+        String previousVersion = pilot ? importVersion(deptId, selectedSemester) : null;
         int max = maxWeek == null || maxWeek < 1 || maxWeek > 30 ? 18 : maxWeek;
 
         List<PersonTimetable> people = new ArrayList<>();
@@ -138,7 +155,8 @@ public class NoClassScheduleImportService {
             people.add(new PersonTimetable(name, timetable.courses()));
         }
 
-        List<NoClassScheduleRow> rows = people.isEmpty() ? List.of() : NoClassScheduleGenerator.build(people, max);
+        List<NoClassScheduleRow> rows = people.isEmpty() ? List.of() : pilot
+                ? NoClassScheduleGenerator.build(people, max, python) : NoClassScheduleGenerator.build(people, max);
         List<NoClassScheduleRowVO> rowVOs = toRowVOs(rows);
         boolean published = !people.isEmpty() && failed.isEmpty();
         String markdown = "";
@@ -147,19 +165,55 @@ public class NoClassScheduleImportService {
             String title = deptName + " 无课表";
             markdown = NoClassScheduleMarkdownWriter.write(rows, title);
             downloadUrl = writeExcel(orgId, selectedSemester, title, rows);
-            if (published) persistRecord(orgId, deptId, deptName, selectedSemester, rowVOs);
         }
 
-        if (notices != null) {
-            var domain = BusinessNoticeService.Domain.SCHEDULE_IMPORT;
-            notices.add(domain, published ? BusinessNoticeService.Action.IMPORTED : BusinessNoticeService.Action.SKIPPED,
-                    people.size(), null);
-            notices.add(domain, BusinessNoticeService.Action.FAILED, failed.size(), null);
+        try {
+            Runnable save = () -> {
+                if (pilot) {
+                    if (published) organizations.findForUpdate(orgId)
+                            .orElseThrow(() -> new BizException(404, "组织不存在"));
+                    if (actor.getLoginUser() == null || !orgId.equals(actor.getLoginUser().getOrgId())
+                            || !authorization.refresh(actor).hasPermission("course:manage")) {
+                        throw new BizException(403, "当前账号的课表导入权限已变化");
+                    }
+                    if (published && !Objects.equals(previousVersion, importVersion(deptId, selectedSemester))) {
+                        throw new BizException(409, "同部门同学期的无课表已更新，请重新上传");
+                    }
+                }
+                if (published) {
+                    String currentDept = pilot ? departmentName(orgId, deptId) : deptName;
+                    persistRecord(orgId, deptId, currentDept, selectedSemester, rowVOs);
+                }
+                if (notices != null) {
+                    var domain = BusinessNoticeService.Domain.SCHEDULE_IMPORT;
+                    notices.add(domain, published ? BusinessNoticeService.Action.IMPORTED : BusinessNoticeService.Action.SKIPPED,
+                            people.size(), null);
+                    notices.add(domain, BusinessNoticeService.Action.FAILED, failed.size(), null);
+                }
+            };
+            if (writes == null) save.run();
+            else writes.executeWithoutResult(status -> save.run());
+        } catch (RuntimeException ex) {
+            if (downloadUrl != null) deleteExport(exportDirectory(orgId).resolve(Path.of(downloadUrl).getFileName()));
+            throw ex;
         }
         var result = toVO(deptName, selectedSemester, rowVOs, markdown, downloadUrl, files.size(), people.size(), failed, warnings);
         result.setDeptId(deptId);
         result.setPublished(published);
         return result;
+    }
+
+    private String departmentName(Long orgId, Long deptId) {
+        return departmentRepository.findById(deptId)
+                .filter(dept -> Objects.equals(dept.getOrgId(), orgId))
+                .map(Department::getName)
+                .orElseThrow(() -> new BizException(2703, "请选择当前组织的有效部门"));
+    }
+
+    private String importVersion(Long deptId, String semester) {
+        return recordRepository.findByDeptIdAndSemester(deptId, semester).map(record ->
+                PythonSchedulingClient.version(List.of(record.getId(), Objects.toString(record.getCreatedAt(), ""),
+                        record.getGridJson()))).orElse("");
     }
 
     private void persistRecord(Long orgId, Long deptId, String deptName, String semester, List<NoClassScheduleRowVO> rows) {

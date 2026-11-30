@@ -144,4 +144,4 @@ Node 26 原生 Web Storage 与测试环境存在兼容问题，9 项权限守卫
 - browser-tests.log：5 项模拟接口浏览器回归。
 - inventory.py / inventory.json：工具静态清单，使用可用 Python 运行脚本生成。
 - routes.mjs / routes.json / routes.log：`node docs/audits/agent-pipeline-2026-10-24/routes.mjs`。
-- PipelineProbe.java / probe-results.log：独立缺陷探针；inventory.py 从现有 surefire XML 提取本机测试 classpath，再以 Java source-file mode 运行。不纳入业务测试或修改业务源码。
+- PipelineProbe.java / probe-results.log 归档了 2026-10-24 使用的探针和输出。复跑需要该次审查对应的源码和测试 classpath。

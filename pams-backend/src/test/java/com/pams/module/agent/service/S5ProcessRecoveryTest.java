@@ -13,14 +13,8 @@ class S5ProcessRecoveryTest {
         var builder=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-Xmx384m","-Dfile.encoding=UTF-8","-cp",
             System.getProperty("surefire.test.class.path",System.getProperty("java.class.path")),S5RuntimeProcess.class.getName(),phase,checkpoint.toString());
         String url=System.getenv("PAMS_S5_DB_URL");
-        boolean postgres=S5Database.postgresql(url);
-        String jdbcUrl=postgres?url+(url.contains("?")?"&":"?")+"currentSchema=pams&stringtype=unspecified":url;
-        var env=builder.environment();env.put("SPRING_DATASOURCE_URL",jdbcUrl);env.put("SPRING_DATASOURCE_USERNAME",System.getenv("PAMS_S5_DB_USER"));
-        env.put("SPRING_DATASOURCE_PASSWORD",System.getenv("PAMS_S5_DB_PASSWORD"));
-        env.put("SPRING_DATASOURCE_DRIVER_CLASS_NAME",postgres?"org.postgresql.Driver":"com.mysql.cj.jdbc.Driver");
-        if(postgres) {
-            env.put("SPRING_FLYWAY_ENABLED","false");
-        } else env.put("SPRING_FLYWAY_LOCATIONS","classpath:db/migration,classpath:db/migration-mysql");
+        var env = builder.environment();
+        S5Database.configureChild(env, url);
         if(!"serve".equals(phase))env.put("PAMS_TEST_AGENT_PROVIDER","stub");
         return builder.redirectErrorStream(true).redirectOutput(log.toFile());
     }

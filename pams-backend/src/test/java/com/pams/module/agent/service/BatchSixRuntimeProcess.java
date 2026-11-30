@@ -1,4 +1,6 @@
 package com.pams.module.agent.service;
+
+import com.pams.support.S5Database;
 import com.pams.PartyAffairsManagementSystemApplication;
 import com.pams.common.OrgContext;
 import com.pams.module.agent.core.*;
@@ -18,7 +20,10 @@ import java.util.*;
 /** A real child JVM with only disposable-schema credentials. No model calls. */
 public class BatchSixRuntimeProcess {
     public static void main(String[] args)throws Exception{
-        String url=System.getenv("SPRING_DATASOURCE_URL");if(!"true".equals(System.getenv("PAMS_S5_BATCH6"))||url==null||!url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/pams_s5_batch6_[a-f0-9]{12}\\?.*"))throw new IllegalStateException("Refusing non-batch6 sandbox");
+        if (!"true".equals(System.getenv("PAMS_S5_BATCH6"))) {
+            throw new IllegalStateException("Batch 6 must be explicitly enabled");
+        }
+        S5Database.requireBatchSixUrl(System.getenv("SPRING_DATASOURCE_URL"));
         var app=SpringApplication.run(PartyAffairsManagementSystemApplication.class,"--spring.profiles.active=test","--server.port="+("browser".equals(args[0])?"18080":"0"),"--pams.upload-dir="+Path.of(args[1]).toAbsolutePath().getParent().resolve("browser-files"),"--pams.agent.provider=stub","--pams.agent.controlled-planning-enabled=true","--pams.agent.controlled-execution-enabled=true","--pams.agent.controlled-planning-org-ids=1","--logging.level.root=WARN","--spring.main.banner-mode=off");
         if("browser".equals(args[0])){BatchSixBrowserFixture.seed(app,Path.of(args[1]));return;}
         try{

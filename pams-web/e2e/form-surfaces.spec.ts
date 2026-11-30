@@ -144,7 +144,7 @@ async function setup(page: Page) {
     else if (path === '/api/chat/categories') data = categories
     else if (path === '/api/kb/stats')
       data = {
-        retriever: 'fulltext-ngram',
+        retriever: 'postgresql-trigram',
         fulltextAvailable: true,
         documentCount: 0,
         chunkCount: 0,

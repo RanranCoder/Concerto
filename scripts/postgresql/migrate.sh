@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 || ($1 != empty-seed && $1 != historical-import) ]]; then
-  echo 'Usage: bash scripts/postgresql/migrate.sh empty-seed|historical-import' >&2
+if [[ $# -gt 1 || ($# == 1 && $1 != empty-seed) ]]; then
+  echo 'Usage: bash scripts/postgresql/migrate.sh [empty-seed]' >&2
   exit 2
 fi
 
@@ -15,4 +15,4 @@ fi
 flock --exclusive --nonblock "${PAMS_DEPLOY_LOCK_FILE:-/var/lock/concerto-deploy.lock}" \
   docker run --rm --network "$PAMS_PG_NETWORK" \
     --env PAMS_PG_MIGRATION_URL --env PAMS_PG_MIGRATION_USER --env PAMS_PG_MIGRATION_PASSWORD \
-    "$PAMS_BACKEND_IMAGE" migrate-postgresql "$1"
+    "$PAMS_BACKEND_IMAGE" migrate-postgresql "$@"

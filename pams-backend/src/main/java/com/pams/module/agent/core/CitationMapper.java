@@ -13,7 +13,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -49,6 +48,9 @@ public class CitationMapper {
     private static final Pattern REF = Pattern.compile("\\[(\\d{1,3})]");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pams.module.knowledge.python.PythonKnowledgeClient python;
+
     private final Map<String, KnowledgeSource> sources = new LinkedHashMap<>();
 
     public CitationMapper(List<KnowledgeSource> all) {
@@ -69,21 +71,20 @@ public class CitationMapper {
         int fabricated = 0;
         int asOfRejected = 0;
 
-        Set<Integer> seen = new LinkedHashSet<>();   // 去重且保序：同一编号只出一条引用
-        Matcher m = REF.matcher(answer == null ? "" : answer);
-        while (m.find()) {
-            int no;
-            try {
-                no = Integer.parseInt(m.group(1));
-            } catch (NumberFormatException e) {
-                continue;
-            }
-            if (no < 1 || no > allowed.size()) {
-                fabricated++;   // 越界编号：丢弃而非报错 —— 模型幻觉不该让整轮回答失败
-                continue;
-            }
-            if (!seen.add(no)) continue;
-
+        List<Integer> markers = REF.matcher(answer == null ? "" : answer).results()
+                .map(ref -> Integer.parseInt(ref.group(1))).toList();
+        Set<Integer> seen = new LinkedHashSet<>();
+        for (int no : markers) {
+            if (no < 1 || no > allowed.size()) fabricated++;
+            else seen.add(no);
+        }
+        List<Integer> ordered = null;
+        if (python != null && !markers.isEmpty() && python.enabledFor(com.pams.common.OrgContext.getOrDefault())) {
+            var organized = python.citations(markers, allowed.size());
+            if (organized != null && organized.size() == seen.size()
+                    && new LinkedHashSet<>(organized).equals(seen)) ordered = organized;
+        }
+        for (int no : ordered == null ? List.copyOf(seen) : ordered) {
             ScoredChunk c = allowed.get(no - 1);
 
             // R16 硬断言：快照类引用必须带数据截止时间，否则用户会把"某时刻的数字"

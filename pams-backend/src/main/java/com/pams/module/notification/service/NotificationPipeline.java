@@ -17,6 +17,8 @@ import org.springframework.transaction.support.*;
 /** Records immutable notification facts and a frozen audience in the business transaction. */
 @Service
 public class NotificationPipeline {
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private NotificationDispatchStore dispatch;
   private final JdbcTemplate db;
   private final NotificationRepository messages;
   private static final Object TX_KEY = new Object();
@@ -100,6 +102,7 @@ public class NotificationPipeline {
     Long outbox=db.queryForObject("SELECT id FROM notification_outbox WHERE org_id=? AND message_id=?",Long.class,org,n.getId());
     for(Long user:audience) db.update("INSERT INTO notification_outbox_recipient(outbox_id,user_id) VALUES(?,?)"
       +SqlDialect.insertOnce(db,"outbox_id,user_id","user_id"),outbox,user);
+    if(created && dispatch!=null) dispatch.enqueue(org,outbox);
     return n;
   }
   private Notification createMessage(NotificationType type,String title,String content,String entityType,

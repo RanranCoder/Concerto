@@ -1,0 +1,515 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Concerto AI internal contracts",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://backend:8444"
+    }
+  ],
+  "security": [
+    {
+      "serviceToken": []
+    }
+  ],
+  "paths": {
+    "/internal/agent-python/jobs/{id}/claim": {
+      "post": {
+        "operationId": "claim",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Delivery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No claim available"
+          },
+          "400": {
+            "description": "Invalid contract"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or provider configuration changed"
+          },
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/agent-python/jobs/{id}/renew": {
+      "post": {
+        "operationId": "renew",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseProof"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "Invalid contract"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or provider configuration changed"
+          }
+        }
+      }
+    },
+    "/internal/agent-python/jobs/{id}/progress": {
+      "post": {
+        "operationId": "progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseProof"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "Invalid contract"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or provider configuration changed"
+          }
+        }
+      }
+    },
+    "/internal/agent-python/jobs/{id}/credential": {
+      "post": {
+        "operationId": "credential",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseProof"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stub has no credentials"
+          },
+          "400": {
+            "description": "Invalid contract"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or provider configuration changed"
+          },
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Credential"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/agent-python/jobs/{id}/complete": {
+      "post": {
+        "operationId": "complete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Completion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "Invalid contract"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or provider configuration changed"
+          }
+        }
+      }
+    },
+    "/internal/agent-python/health": {
+      "get": {
+        "operationId": "javaHealth",
+        "responses": {
+          "200": {
+            "description": "Ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schema_version"
+                  ],
+                  "properties": {
+                    "schema_version": {
+                      "const": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Worker identity required"
+          }
+        }
+      }
+    },
+    "/internal/health": {
+      "get": {
+        "operationId": "pythonHealth",
+        "servers": [
+          {
+            "url": "https://ai-api:8443"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Python API identity required"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Delivery": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "dispatch_version": {
+            "minimum": 1,
+            "title": "Dispatch Version",
+            "type": "integer"
+          },
+          "org_id": {
+            "minimum": 1,
+            "title": "Org Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "agent.chat.stub",
+            "title": "Type",
+            "type": "string"
+          },
+          "schema_version": {
+            "maximum": 1,
+            "minimum": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "trace_id": {
+            "format": "uuid",
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "job_id",
+          "dispatch_version",
+          "org_id",
+          "type",
+          "schema_version",
+          "trace_id"
+        ],
+        "title": "Delivery",
+        "type": "object"
+      },
+      "Lease": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "minimum": 1,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "lease_token": {
+            "format": "uuid",
+            "title": "Lease Token",
+            "type": "string"
+          },
+          "input_version": {
+            "maximum": 1,
+            "minimum": 1,
+            "title": "Input Version",
+            "type": "integer"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "renew_after_seconds": {
+            "maximum": 40,
+            "minimum": 2,
+            "title": "Renew After Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt",
+          "lease_token",
+          "input_version",
+          "prompt",
+          "renew_after_seconds"
+        ],
+        "title": "Lease",
+        "type": "object"
+      },
+      "LeaseProof": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "dispatch_version": {
+            "title": "Dispatch Version",
+            "type": "integer"
+          },
+          "org_id": {
+            "title": "Org Id",
+            "type": "integer"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "lease_token": {
+            "format": "uuid",
+            "title": "Lease Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "dispatch_version",
+          "org_id",
+          "attempt",
+          "lease_token"
+        ],
+        "title": "LeaseProof",
+        "type": "object"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          }
+        },
+        "title": "Health",
+        "type": "object"
+      },
+      "Completion": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lease": {
+            "$ref": "#/components/schemas/LeaseProof"
+          },
+          "status": {
+            "enum": [
+              "SUCCESS",
+              "RETRY",
+              "FAILED"
+            ]
+          },
+          "reply": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "lease",
+          "status"
+        ],
+        "if": {
+          "properties": {
+            "status": {
+              "const": "SUCCESS"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "reply"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "reply"
+            ]
+          }
+        }
+      },
+      "Credential": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "protocol": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "protocol",
+          "base_url",
+          "model",
+          "api_key"
+        ]
+      }
+    }
+  }
+}

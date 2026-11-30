@@ -14,19 +14,78 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+  rabbitmq:
+    image: rabbitmq:4.2
+    profiles: [notification-rabbit]
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${PAMS_RABBIT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${PAMS_RABBIT_PASSWORD:-guest}
+      RABBITMQ_DEFAULT_VHOST: ${PAMS_RABBIT_VHOST:-/}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7.4
+    profiles: [redis]
+    restart: unless-stopped
+    environment:
+      PAMS_REDIS_USER: ${PAMS_REDIS_USER:-concerto}
+      PAMS_REDIS_PASSWORD: ${PAMS_REDIS_PASSWORD:-}
+      PAMS_REDIS_NAMESPACE: ${PAMS_REDIS_NAMESPACE:-local}
+      PAMS_REDIS_MAXMEMORY: ${PAMS_REDIS_MAXMEMORY:-128mb}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        test -n "$$PAMS_REDIS_PASSWORD"
+        echo "$$PAMS_REDIS_USER" | grep -Eq '^[a-z][a-z0-9_-]{0,31}$$'
+        test "$$PAMS_REDIS_USER" != default
+        echo "$$PAMS_REDIS_NAMESPACE" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,31}$$'
+        password_hash=$$(printf '%s' "$$PAMS_REDIS_PASSWORD" | sha256sum | cut -d ' ' -f 1)
+        printf 'user default off\nuser %s on #%s ~concerto:%s:* -@all +ping +hello +client|setinfo +get +set +pttl +eval +evalsha +time +zremrangebyscore +zcard +zadd +pexpire +zscore +zrem\n' \
+          "$$PAMS_REDIS_USER" "$$password_hash" "$$PAMS_REDIS_NAMESPACE" > /tmp/concerto-users.acl
+        chmod 644 /tmp/concerto-users.acl
+        exec /usr/local/bin/docker-entrypoint.sh redis-server --aclfile /tmp/concerto-users.acl \
+          --maxmemory "$$PAMS_REDIS_MAXMEMORY" --maxmemory-policy noeviction --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$PAMS_REDIS_PASSWORD redis-cli --no-auth-warning --user $$PAMS_REDIS_USER ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
   backend:
     build:
-      context: ./pams-backend
+      context: .
+      dockerfile: pams-backend/Dockerfile
     image: ${PAMS_IMAGE_PREFIX:-pams}-backend:${PAMS_IMAGE_TAG:-local}
     restart: unless-stopped
     depends_on:
       postgresql:
         condition: service_healthy
     environment:
-      SPRING_PROFILES_ACTIVE: ${PAMS_PG_PROFILE:-postgresql-candidate}
+      SPRING_PROFILES_ACTIVE: ${PAMS_PG_PROFILE:-postgresql}
       PAMS_PG_URL: ${PAMS_PG_URL:-jdbc:postgresql://postgresql:5432/${PAMS_PG_DATABASE:-pams_db}}
-      PAMS_PG_USER: ${PAMS_PG_USER:-pams_candidate}
+      PAMS_PG_USER: ${PAMS_PG_USER:-pams_runtime}
       PAMS_PG_PASSWORD: ${PAMS_PG_PASSWORD:-}
+      PAMS_NOTIFICATION_RABBIT_ENABLED: ${PAMS_NOTIFICATION_RABBIT_ENABLED:-false}
+      PAMS_RABBIT_HOST: ${PAMS_RABBIT_HOST:-rabbitmq}
+      PAMS_RABBIT_PORT: ${PAMS_RABBIT_PORT:-5672}
+      PAMS_RABBIT_USER: ${PAMS_RABBIT_USER:-guest}
+      PAMS_RABBIT_PASSWORD: ${PAMS_RABBIT_PASSWORD:-guest}
+      PAMS_RABBIT_VHOST: ${PAMS_RABBIT_VHOST:-/}
+      PAMS_RABBIT_TLS: ${PAMS_RABBIT_TLS:-false}
+      PAMS_REDIS_ENABLED: ${PAMS_REDIS_ENABLED:-false}
+      PAMS_REDIS_NAMESPACE: ${PAMS_REDIS_NAMESPACE:-local}
+      PAMS_REDIS_HOST: ${PAMS_REDIS_HOST:-redis}
+      PAMS_REDIS_PORT: ${PAMS_REDIS_PORT:-6379}
+      PAMS_REDIS_USER: ${PAMS_REDIS_USER:-concerto}
+      PAMS_REDIS_PASSWORD: ${PAMS_REDIS_PASSWORD:-}
+      PAMS_REDIS_TLS: ${PAMS_REDIS_TLS:-false}
       PAMS_JWT_SECRET: ${PAMS_JWT_SECRET:?Generate a unique PAMS_JWT_SECRET before starting Compose}
       PAMS_COOKIE_SECURE: ${PAMS_COOKIE_SECURE:-false}
       PAMS_TRUST_PROXY_HEADERS: ${PAMS_TRUST_PROXY_HEADERS:-false}
@@ -57,5 +116,7 @@ services:
 
 volumes:
   postgresql-data:
+  rabbitmq-data:
+  redis-data:
   uploads:
   ai-secrets:

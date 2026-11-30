@@ -1,0 +1,167 @@
+syntax = "proto3";
+
+package concerto.contracts.agent.v1;
+
+option java_multiple_files = true;
+option java_package = "com.pams.contracts.agent.v1";
+
+service AgentWorkerService {
+  rpc ClaimJob(ClaimJobRequest) returns (ClaimJobResponse);
+  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
+  rpc ReportProgress(ReportProgressRequest) returns (ReportProgressResponse);
+  rpc GetModelConnection(GetModelConnectionRequest) returns (GetModelConnectionResponse);
+  rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
+  rpc PrepareModelTurn(PrepareModelTurnRequest) returns (PrepareModelTurnResponse);
+  rpc InvokeTool(InvokeToolRequest) returns (InvokeToolResponse);
+  rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
+}
+
+enum JobKind {
+  JOB_KIND_UNSPECIFIED = 0;
+  JOB_KIND_RULE = 1;
+  JOB_KIND_MODEL = 2;
+}
+
+message ClaimJobRequest {
+  string job_id = 1;
+  string event_id = 2;
+  int64 org_id = 3;
+  int64 dispatch_version = 4;
+  uint32 dispatch_schema_version = 5;
+  string trace_id = 6;
+  JobKind kind = 7;
+}
+
+message AgentLease {
+  // All ID and token strings in the lease are canonical UUIDs.
+  string job_id = 1;
+  string event_id = 2;
+  int64 dispatch_version = 3;
+  uint32 attempt = 4;
+  string lease_token = 5;
+}
+
+message ClaimJobResponse {
+  // Absent when an already handled delivery can be acknowledged.
+  AgentLease lease = 1;
+  uint32 input_version = 2;
+  string prompt = 3;
+  uint32 renew_after_seconds = 4;
+}
+
+message RenewLeaseRequest {
+  AgentLease lease = 1;
+}
+
+message RenewLeaseResponse {}
+
+message ReportProgressRequest {
+  AgentLease lease = 1;
+}
+
+message ReportProgressResponse {}
+
+enum ModelProtocol {
+  MODEL_PROTOCOL_UNSPECIFIED = 0;
+  MODEL_PROTOCOL_RESPONSES = 1;
+  MODEL_PROTOCOL_CHAT_COMPLETIONS = 2;
+}
+
+message GetModelConnectionRequest {
+  AgentLease lease = 1;
+}
+
+message GetModelConnectionResponse {
+  ModelConnection connection = 1;
+}
+
+message ModelConnection {
+  ModelProtocol protocol = 1;
+  string base_url = 2;
+  string model = 3;
+  // Secret. Never include in telemetry, RabbitMQ messages or persisted task output.
+  string api_key = 4;
+  repeated string addresses = 5;
+}
+
+message ListToolsRequest {
+  AgentLease lease = 1;
+}
+
+message ToolRef {
+  string tool_id = 1;
+  string schema_version = 2;
+}
+
+message ToolSpec {
+  ToolRef tool = 1;
+  string description = 2;
+  // UTF-8 JSON Schema document governed by the tool version.
+  bytes parameters_schema_json = 3;
+}
+
+message ListToolsResponse {
+  repeated ToolSpec tools = 1;
+}
+
+message PrepareModelTurnRequest {
+  AgentLease lease = 1;
+  // Stable operation identifier for the same logical turn across retries.
+  string turn_id = 2;
+  optional string summary = 3;
+}
+
+enum ContextRole {
+  CONTEXT_ROLE_UNSPECIFIED = 0;
+  CONTEXT_ROLE_USER = 1;
+  CONTEXT_ROLE_ASSISTANT = 2;
+}
+
+message ContextMessage {
+  ContextRole role = 1;
+  string content = 2;
+}
+
+message PrepareModelTurnResponse {
+  repeated ContextMessage history = 1;
+  optional string summary = 2;
+}
+
+message InvokeToolRequest {
+  AgentLease lease = 1;
+  ToolRef tool = 2;
+  // Stable operation identifier for the same logical invocation across retries.
+  string call_id = 3;
+  // UTF-8 JSON object, validated against ToolRef by Java.
+  bytes arguments_json = 4;
+}
+
+enum ToolOutcome {
+  TOOL_OUTCOME_UNSPECIFIED = 0;
+  TOOL_OUTCOME_RETURNED = 1;
+  TOOL_OUTCOME_WAITING_FOR_INPUT = 2;
+  TOOL_OUTCOME_WAITING_FOR_CONFIRMATION = 3;
+}
+
+message InvokeToolResponse {
+  ToolOutcome outcome = 1;
+  string content = 2;
+  optional string action_id = 3;
+  optional string receipt_id = 4;
+}
+
+enum CompletionStatus {
+  COMPLETION_STATUS_UNSPECIFIED = 0;
+  COMPLETION_STATUS_SUCCESS = 1;
+  COMPLETION_STATUS_RETRY = 2;
+  COMPLETION_STATUS_FAILED = 3;
+}
+
+message CompleteJobRequest {
+  AgentLease lease = 1;
+  string operation_id = 2;
+  CompletionStatus status = 3;
+  optional string reply = 4;
+}
+
+message CompleteJobResponse {}

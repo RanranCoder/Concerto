@@ -46,6 +46,39 @@ class AgentProviderServiceTest {
         assertThatThrownBy(()->service.activate(saved.id(),1,0)).hasMessageContaining("测试");
         assertThatThrownBy(()->service.save(draft(null,null,"服务2","key"))).hasMessageContaining("同名");
     }
+    @Test void storageResetRequiresRemovingEveryProviderConfiguration() {
+        var saved=service.save(draft(null,null,"服务","key"));
+        assertThatThrownBy(()->service.resetStorage()).isInstanceOf(BizException.class).hasMessageContaining("仍有");
+        service.delete(saved.id(),saved.version());
+        assertThatThrownBy(()->service.resetStorage()).isInstanceOf(BizException.class).hasMessageContaining("重置失败");
+    }
+    @Test void storageResetRebuildsAnUnrecoverableAutomaticKey() throws Exception {
+        var keyFile=directory.resolve("secrets/provider.key");
+        var store=new ProviderSecrets("",keyFile.toString(),db);
+        var managed=new AgentProviderService(db,store,new ProviderUrlPolicy("localhost"),new AgentProperties());
+        var saved=managed.save(draft(null,null,"服务","key"));
+        managed.delete(saved.id(),saved.version());
+        java.nio.file.Files.delete(keyFile);
+        var broken=new ProviderSecrets("",keyFile.toString(),db);
+        var recovering=new AgentProviderService(db,broken,new ProviderUrlPolicy("localhost"),new AgentProperties());
+        assertThat(broken.available()).isFalse();
+        recovering.resetStorage();
+        assertThat(broken.available()).isTrue();assertThat(keyFile).exists();
+    }
+    @Test void workerCredentialIsBoundToOneOrganizationAndTheSelectedProviderRevision() {
+        var saved = service.save(draft(null, null, "Worker test", "synthetic-provider-key"));
+        db.update("update agent_provider_config set test_status='PASSED',tested_at=CURRENT_TIMESTAMP");
+        service.activate(saved.id(), saved.version(), 0);
+        var binding = service.workerProvider(1);
+        assertThat(binding).isEqualTo(new AgentProviderService.WorkerProvider(saved.id(), saved.version()));
+        var credential = service.workerCredential(1, binding.id(), binding.version());
+        assertThat(credential.api_key()).isEqualTo("synthetic-provider-key");
+        assertThat(credential.toString()).doesNotContain("synthetic-provider-key");
+        assertThat(service.workerProvider(2)).isNull();
+        assertThatThrownBy(() -> service.workerCredential(2, binding.id(), binding.version())).isInstanceOf(BizException.class);
+        service.save(draft(saved.id(), saved.version(), "Changed", ""));
+        assertThatThrownBy(() -> service.workerCredential(1, binding.id(), binding.version())).isInstanceOf(BizException.class);
+    }
     @Test void defaultChangesAreVersionedAndActiveDeletionIsBlocked() {
         var saved=service.save(draft(null,null,"服务","key"));
         db.update("update agent_provider_config set test_status='PASSED',tested_at=CURRENT_TIMESTAMP");

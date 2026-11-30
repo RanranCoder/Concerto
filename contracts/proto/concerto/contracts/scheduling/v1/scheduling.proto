@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package concerto.contracts.scheduling.v1;
+
+option java_multiple_files = true;
+option java_package = "com.pams.contracts.scheduling.v1";
+
+service SchedulingService {
+  rpc ComputeAvailability(ComputeAvailabilityRequest) returns (ComputeAvailabilityResponse);
+  rpc PlanActivity(PlanActivityRequest) returns (PlanActivityResponse);
+}
+
+// Six periods, each with five weekdays in Monday-to-Friday order. Bit 0 represents week 1.
+message WeekMasks {
+  repeated uint32 masks = 1;
+}
+
+message ComputeAvailabilityRequest {
+  string input_version = 1;
+  uint32 max_week = 2;
+  repeated WeekMasks busy = 3;
+}
+
+message ComputeAvailabilityResponse {
+  string input_version = 1;
+  repeated WeekMasks free = 2;
+}
+
+message Date {
+  uint32 year = 1;
+  uint32 month = 2;
+  uint32 day = 3;
+}
+
+// Local nanoseconds since midnight, with an exclusive end.
+message TimeWindow {
+  Date day = 1;
+  uint64 start_nanos = 2;
+  uint64 end_nanos = 3;
+}
+
+message Candidate {
+  // Request-local identifier. Zero is a valid identifier.
+  uint32 person = 1;
+  bool bound = 2;
+  // Absent for unrestricted availability. Otherwise bit 0 represents week 1.
+  optional uint32 free_week_mask = 3;
+}
+
+message Slot {
+  TimeWindow window = 1;
+  repeated Candidate candidates = 2;
+}
+
+message ExistingShift {
+  Date day = 1;
+  optional uint64 start_nanos = 2;
+  optional uint64 end_nanos = 3;
+  bool blocks_slot = 4;
+  repeated uint32 busy_people = 5;
+}
+
+message PlanActivityRequest {
+  string input_version = 1;
+  Date semester_start = 2;
+  uint32 people_limit = 3;
+  repeated Slot slots = 4;
+  repeated ExistingShift shifts = 5;
+}
+
+enum UnassignedReason {
+  UNASSIGNED_REASON_UNSPECIFIED = 0;
+  UNASSIGNED_REASON_UNBOUND = 1;
+  UNASSIGNED_REASON_BUSY = 2;
+  UNASSIGNED_REASON_EXISTING_SHIFT = 3;
+  UNASSIGNED_REASON_INSUFFICIENT_CANDIDATES = 4;
+  UNASSIGNED_REASON_NO_TIMETABLE = 5;
+}
+
+message Selection {
+  repeated uint32 picked = 1;
+  repeated uint32 unbound = 2;
+  repeated uint32 conflicting = 3;
+  bool blocked = 4;
+  uint32 missing = 5;
+  repeated UnassignedReason reasons = 6;
+}
+
+message PlanActivityResponse {
+  string input_version = 1;
+  // One result per request slot, in the original order.
+  repeated Selection slots = 2;
+}

@@ -166,6 +166,14 @@ public class AgentProviderService {
                     ? e.getMessage() : "连接测试失败：请核对地址、密钥、模型及所选协议的流式与工具能力", (System.nanoTime() - start) / 1_000_000, false, null);
         } finally { tests.release(); }
     }
+    /** 部署级恢复：已有任何加密配置时拒绝重置，避免既有密钥失效。 */
+    public void resetStorage() {
+        long org = org();
+        if (db.queryForObject("select count(*) from agent_provider_config", Long.class) > 0)
+            throw new BizException(4400, "仍有已保存的 AI 服务配置，无法重置密钥存储；请先删除这些配置，或恢复原密钥文件");
+        audit(org, null, "RESET_STORAGE");
+        if (!secrets.reset()) throw new BizException(4400, "密钥存储重置失败，请检查服务端持久化目录与密钥文件后重试");
+    }
     @Transactional
     public View save(Draft d) {
         long org = org(); lock(org); Stored old = d.id == null ? null : read(d.id, org);
@@ -226,6 +234,46 @@ public class AgentProviderService {
     }
     public LlmProvider resolve(long org, LlmProvider deployment) {
         return resolve(org, deployment, null);
+    }
+
+    public record WorkerProvider(long id, long version) {}
+    public record WorkerCredential(String protocol, String base_url, String model, String api_key) {
+        @Override public String toString() { return "WorkerCredential[redacted]"; }
+    }
+    public record WorkerModelConnection(WorkerCredential credential, List<String> addresses) {
+        @Override public String toString() { return "WorkerModelConnection[redacted]"; }
+    }
+
+    public WorkerProvider workerProvider(long org) {
+        return db.query("""
+                SELECT c.id, c.version FROM agent_provider_config c JOIN agent_provider_default d
+                  ON d.org_id = c.org_id AND d.config_id = c.id WHERE c.org_id = ?
+                """, (rs, i) -> new WorkerProvider(rs.getLong(1), rs.getLong(2)), org).stream().findFirst().orElse(null);
+    }
+
+    public WorkerCredential workerCredential(long org, long id, long version) {
+        var config = db.query("""
+                SELECT c.* FROM agent_provider_config c JOIN agent_provider_default d
+                  ON d.org_id = c.org_id AND d.config_id = c.id
+                WHERE c.org_id = ? AND c.id = ? AND c.version = ?
+                """, this::row, org, id, version).stream().findFirst()
+                .orElseThrow(() -> new BizException(409, "服务商配置已变化"));
+        return new WorkerCredential(config.protocol, urls.validate(config.url), config.model,
+                secrets.decrypt(config.ciphertext));
+    }
+
+    public WorkerModelConnection workerModelConnection(long org, long id, long version) {
+        var credential = workerCredential(org, id, version);
+        var endpoint = java.net.URI.create(credential.base_url());
+        if (!"https".equals(endpoint.getScheme())) throw new BizException(409, "Python 模型服务需要 HTTPS");
+        try {
+            var addresses = java.util.Arrays.stream(urls.resolve(endpoint.getHost()))
+                    .map(java.net.InetAddress::getHostAddress).distinct().toList();
+            if (!addresses.isEmpty()) return new WorkerModelConnection(credential, addresses);
+        } catch (java.net.UnknownHostException ignored) {
+            // The freshly resolved addresses must still pass the Java egress policy.
+        }
+        throw new BizException(409, "Python 模型服务地址无法使用");
     }
     public LlmProvider resolve(long org, LlmProvider deployment, String stream) {
         // One query gives an atomic configuration snapshot, even across concurrent activation or editing.

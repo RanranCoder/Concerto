@@ -1,0 +1,8 @@
+**
+!contracts/
+!contracts/proto/
+!contracts/proto/**
+!pams-backend/
+!pams-backend/pom.xml
+!pams-backend/src/
+!pams-backend/src/**

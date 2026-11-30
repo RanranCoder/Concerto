@@ -41,7 +41,7 @@ class AgentQualityRealModelTest {
         try{
             // Reuse the existing read-only credential transfer; never writes to the deployment DB.
             var installer=new ControlledPlanningRealModelTest();installer.db=db;installer.environment=environment;installer.isolatedSecrets=secrets;
-            var provider=installer.installDeploymentProvider();
+            var provider=installer.installConfiguredProvider();
             var permissions=authorization.authorities(1L).stream().map(SimpleGrantedAuthority::new).toList();
             var ctx=new ToolContext(new LoginUser(1L,"teacher","合成评测","TEACHER",5,null,null,1L),permissions,null,null).withTimezone("Asia/Shanghai");
             var a=new Activity();a.setName("质量评测活动");a.setType("OTHER");a.setStatus(ActivityStatus.EXECUTING);a.setDeleted(0);a.setCreatedBy(1L);a=activities.saveAndFlush(a);

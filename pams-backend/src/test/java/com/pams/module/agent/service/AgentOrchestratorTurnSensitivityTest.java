@@ -127,6 +127,8 @@ class AgentOrchestratorTurnSensitivityTest {
             return new com.pams.module.knowledge.service.KnowledgeQuery.RetrievalOutcome(
                     List.of(fragment), 1, 0, 1, 0, null);
         }).when(knowledgeQuery).retrieve(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(ToolContext.class));
+        org.mockito.Mockito.doReturn(true).when(knowledgeQuery)
+                .stillAccessible(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.any(ToolContext.class));
         llm.script(new LlmProvider.ChatResponse("旧回答 [1]", List.of(), "deepseek", false, null),
                 new LlmProvider.ChatResponse("更新的回答 [1]", List.of(), "deepseek", false, null));
         llm.beforeResponse = (round, request) -> {

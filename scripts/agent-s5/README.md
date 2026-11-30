@@ -5,7 +5,7 @@
 ## 环境
 
 - Java 21、Maven、Node.js、`pams-web` 的 npm 依赖；浏览器验收需要 Playwright 浏览器（Windows 使用 Edge）。
-- 新建独立 MySQL 8.0 或 PostgreSQL 18 库，名称为 `pams_s5_...`。测试账号仅拥有该库的权限。通过本机端口或 SSH 隧道连接。PostgreSQL 先执行 `empty-seed` 迁移，并使用运行账号。 [PostgreSQL 迁移指引](../postgresql/README.md)
+- 新建独立 PostgreSQL 18 库，名称为 `pams_s5_...`。先执行 `empty-seed` 迁移，再用运行账号通过本机端口或 SSH 隧道连接。[PostgreSQL 迁移指引](../postgresql/README.md)
 - 设置 `PAMS_S5_DB_URL`、`PAMS_S5_DB_USER`、`PAMS_S5_DB_PASSWORD`。PostgreSQL 示例为 `jdbc:postgresql://127.0.0.1:5432/pams_s5_example?currentSchema=pams&stringtype=unspecified`。凭据通过进程环境注入。
 - 真实模型至少需要同时配置 `PAMS_AGENT_API_KEY` 与 `PAMS_AGENT_MODEL`，并按服务设置 `PAMS_AGENT_PROTOCOL`、`PAMS_AGENT_BASE_URL`。可使用进程环境或本地 `.env`。模型验收使用合成业务数据。
 
@@ -34,6 +34,18 @@ mvn -q -pl pams-backend -am \
 [GitHub Actions 工作流](../../.github/workflows/agent-s5-acceptance.yml)的 live 分支当前只注入模型密钥。使用该分支验收真实模型前，还需向运行环境提供模型 ID 和对应的服务配置。
 
 输出在 `docs/audits/lingsi-upgrade-implementation/s5-*`，截图在 `docs/ui-v6-lingsi-implementation/s5-acceptance/`。只把这些脱敏的合成数据证据归档；不要归档数据库密码文件、`.env`、生产 SQL 或本地工具工作区。
+
+## 业务并发与恢复
+
+使用新迁移的隔离库，库名为 `pams_s5_batch6_` 加 12 位小写十六进制字符。设置同一组 S5 连接变量，使用运行角色。将验收输出写入本次运行的独立目录。
+
+```bash
+PAMS_S5_BATCH5=true PAMS_S5_BATCH6=true mvn -B -pl pams-backend \
+  -Dtest=AgentEditorialIntegrationTest,ControlledExecutionIntegrationTest,BatchSixPostgresqlAcceptanceTest,BatchSixProcessRecoveryTest,AgentTaskPlanIntegrationTest,AgentNotificationIntegrationTest,ConversationRecallIntegrationTest \
+  -Dsurefire.runOrder=alphabetical "-Dpams.batch6.output=$PWD/.backups/agent-postgresql" test
+```
+
+真实模型专项通过 `PAMS_AGENT_MODEL`、`PAMS_AGENT_API_KEY`、`PAMS_AGENT_PROTOCOL` 和 `PAMS_AGENT_BASE_URL` 配置。浏览器专项可单独运行 `BatchSixBrowserIntegrationTest`，并使用新的验收输出目录。
 
 ## 验收口径
 

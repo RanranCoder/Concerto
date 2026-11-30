@@ -1,9 +1,10 @@
 # ---- 构建阶段：Maven 打包 ----
 FROM maven:3.9-eclipse-temurin-21 AS build
-WORKDIR /app
-COPY pom.xml .
+WORKDIR /app/pams-backend
+COPY pams-backend/pom.xml .
 RUN mvn -q -B dependency:go-offline
-COPY src ./src
+COPY contracts/proto /app/contracts/proto
+COPY pams-backend/src ./src
 RUN mvn -q -B package -DskipTests
 
 # ---- 运行阶段：JRE 21 ----
@@ -17,6 +18,6 @@ ENV TZ=Asia/Shanghai \
 
 FROM word-runtime AS runtime
 WORKDIR /app
-COPY --from=build /app/target/*.jar app.jar
+COPY --from=build /app/pams-backend/target/*.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

@@ -5,7 +5,6 @@ import SockJS from 'sockjs-client'
 import { useAuthStore } from '@/stores/auth'
 import { useOrgStore } from '@/stores/org'
 import { useAgentStore } from '@/stores/agent'
-import type { AgentStreamEvent } from '@/api/agent'
 
 export function useWebSocket() {
   const token = useAuthStore((s) => s.token)
@@ -24,21 +23,6 @@ export function useWebSocket() {
           void refreshAuthorization().catch(() => {})
           void useOrgStore.getState().load()
         })
-        // 灵思过程事件流（D7）——厚载荷：携带工具名/耗时/状态，供前端渲染时间轴。
-        // 与上面通知队列的"薄载荷 + 回拉 REST"策略有意不同。
-        //
-        // 协作内聚后：COLLAB_DECISION / AGENT_START / AGENT_END / REVIEW_RESULT 也走这条流、
-        // 同一个 applyStreamEvent，由 mergeTimeline 并入过程区时间轴 ——
-        // 因此不再需要把它另行转发给一个「协作页专用」的 store。
-        client.subscribe('/user/queue/agent/stream', (msg) => {
-          try {
-            const event = JSON.parse(msg.body) as AgentStreamEvent
-            useAgentStore.getState().applyStreamEvent(event)
-          } catch (e) {
-            console.error('[WS] 解析灵思过程事件失败', e)
-          }
-        })
-
         // 灵思写操作执行完成（确认后落库的结果）
         // 体验约定（用户反馈）：**不弹通知**——结果由 store 写进对话框（原地变结果块 / 追加结果消息），
         // 这里只做状态收敛（关卡片、刷新待确认计数），不再产生任何 corner 弹窗。

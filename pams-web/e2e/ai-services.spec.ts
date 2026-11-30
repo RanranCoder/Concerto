@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 
 test.use({ channel: process.platform === 'win32' ? 'msedge' : undefined })
 
-async function setup(page: Page, mode = 'light', encryptionReady = true) {
+async function setup(page: Page, mode = 'light', encryptionReady = true, hasConfig = true) {
   page.on('pageerror', error => console.error('AI settings browser error:', error.message))
   const user = { id: 1, username: 'teacher', realName: '测试老师', roleCode: 'TEACHER', roleLevel: 5,
     permissions: ['org:manage'], managementCapabilities: [], isOwner: true }
@@ -11,9 +11,9 @@ async function setup(page: Page, mode = 'light', encryptionReady = true) {
     localStorage.setItem('pams_token', JSON.stringify({ state: { token: 'ai-ui-test', user }, version: 1 }))
     localStorage.setItem('pams_theme', JSON.stringify({ state: { mode }, version: 0 }))
   }, { user, mode })
-  const listing = { items: [{ id: 7, version: 0, displayName: '组织助手', protocol: 'openai_responses',
+  const listing = { items: hasConfig ? [{ id: 7, version: 0, displayName: '组织助手', protocol: 'openai_responses',
     baseUrl: 'https://ai.example.com/v1', modelId: 'organization-model', summaryEnabled: true,
-    hasApiKey: true, testStatus: 'PASSED', testedAt: '2026-10-31T08:00:00Z', testSummary: true, contextWindowTokens: null as number | null }],
+    hasApiKey: true, testStatus: 'PASSED', testedAt: '2026-10-31T08:00:00Z', testSummary: true, contextWindowTokens: null as number | null }] : [],
     defaultId: null as number | null, defaultVersion: 0, deploymentProtocol: 'openai_chat_completions', deploymentModel: 'deployment-model',
     deploymentAvailable: true, encryptionReady, deploymentContextWindowTokens: 65536 }
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
@@ -27,6 +27,7 @@ async function setup(page: Page, mode = 'light', encryptionReady = true) {
       if (route.request().method() === 'GET') data = listing
       else data = { id: 9, version: 0, ...route.request().postDataJSON() }
     } else if (path === '/api/agent/providers/test') data = { success: true, message: '普通请求、SSE 及工具往返测试通过', durationMs: 420, summaryAvailable: true, ticket: 'test-receipt' }
+    else if (path === '/api/agent/providers/storage/reset') { listing.encryptionReady = true; data = null }
     else if (path === '/api/agent/providers/7/activate') { listing.defaultId = 7; listing.defaultVersion++; data = null }
     else if (path === '/api/agent/providers/7' && route.request().method() === 'PUT') {
       const item = listing.items[0]
@@ -59,6 +60,15 @@ test('密钥存储未就绪时仍可填写，测试和保存明确提示并保�
     await expect(drawer.getByLabel('显示名称', { exact: true })).toHaveValue('待初始化的服务')
   }
   expect(sensitiveRequests).toEqual([])
+})
+
+test('密钥存储不可恢复且没有配置时，重置后自动重新初始化', async ({ page }) => {
+  await setup(page, 'light', false, false)
+  await page.goto('/admin/settings?section=ai')
+  await expect(page.locator('.ai-services').getByText('密钥存储尚未就绪', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '重置密钥存储' }).click()
+  await page.locator('.ant-modal-confirm').getByRole('button', { name: '重置密钥存储' }).click()
+  await expect(page.locator('.ai-services').getByText('密钥存储尚未就绪', { exact: true })).toBeHidden()
 })
 
 test('配置接口加载失败时仍可打开新增表单', async ({ page }) => {

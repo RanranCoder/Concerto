@@ -1,0 +1,645 @@
+package com.pams.module.agent.python;
+
+import com.pams.common.BizException;
+import com.pams.common.OrgContext;
+import com.pams.module.agent.core.PolicyGuard;
+import com.pams.module.agent.core.AgentTool;
+import com.pams.module.agent.core.Sensitivity;
+import com.pams.module.agent.core.ToolContext;
+import com.pams.module.agent.core.ToolRegistry;
+import com.pams.module.agent.core.ToolResult;
+import com.pams.module.agent.entity.AgentMessage;
+import com.pams.module.agent.entity.AgentRequest;
+import com.pams.module.agent.provider.AgentProviderService;
+import com.pams.module.agent.provider.AgentProviderService.WorkerCredential;
+import com.pams.module.agent.provider.AgentProviderService.WorkerModelConnection;
+import com.pams.module.agent.service.AgentRequestService;
+import com.pams.module.agent.service.ConversationStore;
+import com.pams.module.agent.service.TaskGate;
+import com.pams.module.agent.stream.AgentEventPublisher;
+import com.pams.module.agent.stream.AgentStreamEvent;
+import com.pams.module.permission.service.TenantAuthorizationService;
+import com.pams.security.LoginUser;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pams.module.agent.python.PythonJobContract.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+@Profile("postgresql & !postgresql-candidate")
+@ConditionalOnProperty(name = "pams.agent.python.enabled", havingValue = "true")
+public class PythonAgentJobs {
+    private static final Set<String> ACTIVE = Set.of("QUEUED", "RUNNING");
+    private static final Set<String> WAITING = Set.of("WAITING_INPUT", "WAITING_CONFIRM");
+    private static final Set<String> MODEL_TOOLS = Set.of("queryMyPendingWork", "queryActivityOverview", "createActivity");
+    private static final int[] RETRY_SECONDS = {30, 120, 600};
+    private final JdbcTemplate db;
+    private final AgentEventPublisher events;
+    private final AgentRequestService requests;
+    private final ConversationStore conversations;
+    private final PolicyGuard policy;
+    private final AgentProviderService providers;
+    private final List<Long> organizations;
+    private final List<Long> modelOrganizations;
+    private final List<Long> writeOrganizations;
+    private final ToolRegistry registry;
+    private final TaskGate taskGate;
+    private final TenantAuthorizationService authorization;
+    private final ObjectMapper json = new ObjectMapper();
+    private final boolean exportCredentials;
+    private final int leaseSeconds;
+
+    record Job(UUID id, String request, long org, long user, long authzVersion, long conversation,
+               String stream, String mode, String status, long dispatch, int attempt, UUID leaseToken,
+               boolean leaseLive, boolean deadlineLive, String prompt, Long provider, Long providerVersion,
+               int inputVersion, boolean model, String history) {}
+    record Authority(String username, boolean authorized, boolean cancelled) {}
+
+    public PythonAgentJobs(JdbcTemplate db, AgentEventPublisher events, AgentRequestService requests,
+                           ConversationStore conversations, PolicyGuard policy, AgentProviderService providers,
+                           ToolRegistry registry, TaskGate taskGate, TenantAuthorizationService authorization,
+                           @Value("${pams.agent.python.org-ids:}") List<Long> organizations,
+                           @Value("${pams.agent.python.model-org-ids:}") List<Long> modelOrganizations,
+                           @Value("${pams.agent.python.write-org-ids:}") List<Long> writeOrganizations,
+                           @Value("${pams.agent.python.export-credentials:false}") boolean exportCredentials,
+                           @Value("${pams.agent.python.lease-seconds:30}") int leaseSeconds) {
+        this.db = db;
+        this.events = events;
+        this.requests = requests;
+        this.conversations = conversations;
+        this.policy = policy;
+        this.providers = providers;
+        this.registry = registry;
+        this.taskGate = taskGate;
+        this.authorization = authorization;
+        this.organizations = List.copyOf(organizations);
+        this.modelOrganizations = List.copyOf(modelOrganizations);
+        this.writeOrganizations = List.copyOf(writeOrganizations);
+        this.exportCredentials = exportCredentials;
+        if (!this.modelOrganizations.isEmpty() && !exportCredentials)
+            throw new IllegalStateException("Python model routing requires task credential export");
+        if (!this.modelOrganizations.containsAll(this.writeOrganizations))
+            throw new IllegalStateException("Python write pilot requires the organization's model routing");
+        if (leaseSeconds < 6 || leaseSeconds > 120) throw new IllegalArgumentException("Invalid Python job lease duration");
+        this.leaseSeconds = leaseSeconds;
+        if (!Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'pams'
+                  AND table_name = 'agent_python_job' AND column_name = 'engine')
+                """, Boolean.class)))
+            throw new IllegalStateException("Python agent requires PostgreSQL schema V79");
+    }
+
+    public boolean routes(ToolContext ctx, List<Map<String, Object>> refs) {
+        if (!refs.isEmpty() || ctx.isKb()) return false;
+        long org = ctx.getLoginUser().getOrgId();
+        if (ctx.isReadonly()) return organizations.contains(org) || modelOrganizations.contains(org);
+        return writeOrganizations.contains(org) && providers.workerProvider(org) != null;
+    }
+
+    @Transactional
+    public Map<String, Object> submit(String message, ToolContext ctx) {
+        long org = ctx.getLoginUser().getOrgId();
+        long user = ctx.getUserId();
+        var conversation = ctx.getConversationId() == null ? conversations.create(user, policy.mask(message))
+                : conversations.require(ctx.getConversationId(), user);
+        String stream = newStream(user);
+        var bound = events.bind(stream, ctx.derive(conversation.getId(), stream));
+        var request = requests.owned(bound.getRequestId(), user);
+        var accepted = Map.<String, Object>of("accepted", true, "requestId", request.getId(), "streamId", stream);
+        if (request.isCancelled()) {
+            afterCommit(() -> {
+                try {
+                    events.publish(ctx.getLoginUser().getUsername(), AgentStreamEvent.aborted(stream, 0));
+                } finally {
+                    events.clear(stream);
+                }
+            });
+            return accepted;
+        }
+        // Persist only the approved model input. Retries use the same bounded conversation snapshot.
+        String prompt = policy.egressText(Sensitivity.SENSITIVE, message);
+        var provider = exportCredentials ? providers.workerProvider(org) : null;
+        boolean model = modelOrganizations.contains(org) && provider != null;
+        if (!ctx.isReadonly() && !model) throw new BizException(409, "模型配置已变化，请重新发起");
+        queue(request, ctx.getMode(), prompt, model, provider, null);
+        conversations.save(conversation.getId(), AgentMessage.ROLE_USER, message, Sensitivity.NORMAL, null,
+                null, List.of(), stream, null, null, ctx.getMode(), null);
+        conversations.touch(conversation.getId());
+        return accepted;
+    }
+
+    private String newStream(long user) {
+        String stream = events.newStream("st", user, true);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) events.clear(stream);
+            }
+        });
+        return stream;
+    }
+
+    private void queue(AgentRequest request, String mode, String prompt, boolean model,
+                       AgentProviderService.WorkerProvider provider, UUID parent) {
+        UUID id = UUID.randomUUID();
+        db.update("""
+                INSERT INTO agent_python_job
+                  (id, request_id, org_id, user_id, authz_version, conversation_id, stream_id, mode,
+                   prompt, provider_id, provider_version, engine, input_version, context_history, parent_job_id, status, deadline)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', clock_timestamp() + interval '30 minutes')
+                """, id, request.getId(), request.getOrgId(), request.getUserId(), request.getAuthzVersion(),
+                request.getConversationId(), request.getStreamId(), mode, prompt,
+                provider == null ? null : provider.id(), provider == null ? null : provider.version(),
+                model ? "MODEL" : "STUB", model ? 2 : 1,
+                model ? snapshotHistory(request.getConversationId()) : null, parent);
+        dispatch(id, 1, "work", 0);
+    }
+
+    public boolean exists(String request) {
+        return Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM agent_python_job WHERE request_id = ?)", Boolean.class, request));
+    }
+
+    @Transactional
+    public Lease claim(UUID id, Delivery delivery) {
+        if (delivery == null || !delivery.supported() || !id.equals(delivery.job_id()) || !id.equals(delivery.trace_id()))
+            throw new BizException(400, "任务契约无效");
+        Job job = lock(id);
+        if (job == null || job.org() != delivery.org_id() || job.dispatch() != delivery.dispatch_version()
+                || job.inputVersion() != delivery.schema_version() || !"QUEUED".equals(job.status())
+                || !matchesEvent(job, delivery.event_id())) return null;
+        var authority = authority(job);
+        if (!ready(job, authority)) return null;
+        UUID token = UUID.randomUUID();
+        int claimed = db.update("""
+                UPDATE agent_python_job SET status = 'RUNNING', attempt = attempt + 1, lease_token = ?,
+                  lease_until = LEAST(deadline, clock_timestamp() + make_interval(secs => ?))
+                WHERE id = ? AND deadline > clock_timestamp()
+                """, token, leaseSeconds, id);
+        if (claimed == 0) return null;
+        return new Lease(job.attempt() + 1, token, job.inputVersion(), job.prompt(), leaseSeconds / 3);
+    }
+
+    @Transactional
+    public boolean renew(UUID id, LeaseProof proof) {
+        Job job = leased(id, proof);
+        if (job == null || !ready(job, authority(job)) || !leaseLive(id)) return false;
+        db.update("""
+                UPDATE agent_python_job SET lease_until = LEAST(deadline, clock_timestamp() + make_interval(secs => ?))
+                WHERE id = ?
+                """, leaseSeconds, id);
+        return true;
+    }
+
+    @Transactional
+    public boolean progress(UUID id, LeaseProof proof) {
+        Job job = leased(id, proof);
+        if (job == null) return false;
+        var authority = authority(job);
+        if (!ready(job, authority) || !leaseLive(id)) return false;
+        int first = db.update("UPDATE agent_python_job SET progress_sent = true WHERE id = ? AND NOT progress_sent", id);
+        if (first == 1) afterCommit(() -> events.publish(authority.username(),
+                AgentStreamEvent.thinking(job.stream(), 0, "正在由 Python 执行本轮请求…")));
+        return true;
+    }
+
+    @Transactional
+    public WorkerCredential credential(UUID id, LeaseProof proof) {
+        Job job = leased(id, proof);
+        if (job == null || job.model()) throw new BizException(409, "执行租约已失效");
+        var authority = authority(job);
+        // Credential access has no lifecycle side effects.
+        if (!authority.authorized() || authority.cancelled() || !leaseLive(id))
+            throw new BizException(409, "执行租约已失效");
+        if (!exportCredentials || job.provider() == null) return null;
+        return providers.workerCredential(job.org(), job.provider(), job.providerVersion());
+    }
+
+    @Transactional
+    public ModelTurn modelTurn(UUID id, ModelInput input) {
+        if (input.summary() != null && input.summary().length() > 1000)
+            throw new BizException(400, "模型摘要过长");
+        Job job = leased(id, input.lease());
+        if (job == null || !job.model()) return null;
+        var identity = authority(job);
+        if (!ready(job, identity) || !leaseLive(id)) return null;
+        int available = db.update("UPDATE agent_python_job SET model_calls = model_calls + 1 WHERE id = ? AND model_calls < 12", id);
+        if (available == 0 || !exportCredentials) {
+            terminal(job, "FAILED", identity.username(), false);
+            return null;
+        }
+        WorkerModelConnection connection;
+        try {
+            connection = providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
+        } catch (BizException unavailable) {
+            terminal(job, "FAILED", identity.username(), false);
+            return null;
+        }
+        var ctx = toolContext(job);
+        var tools = MODEL_TOOLS.stream().sorted().map(registry::find).flatMap(java.util.Optional::stream)
+                .filter(tool -> modelTool(tool, ctx))
+                .map(tool -> new ToolSpec(tool.name(), tool.description(), tool.parametersSchema())).toList();
+        return new ModelTurn(connection, readHistory(job.history()),
+                policy.egressText(Sensitivity.SENSITIVE, input.summary()), tools);
+    }
+
+    @Transactional
+    public ToolOutput modelTool(UUID id, ToolCall call) {
+        if (call.name() == null || call.arguments() == null || call.arguments().size() > 10
+                || call.arguments().values().stream().anyMatch(value -> !(value instanceof Number)
+                        && !(value instanceof String text && text.length() <= 200)))
+            throw new BizException(400, "工具参数无效");
+        Job job = leased(id, call.lease());
+        if (job == null || !job.model()) return null;
+        var identity = authority(job);
+        if (!ready(job, identity) || !leaseLive(id)) return null;
+        var ctx = toolContext(job);
+        var tool = registry.find(call.name()).filter(candidate -> modelTool(candidate, ctx)).orElse(null);
+        if (tool == null) return new ToolOutput("工具不可用或结果受限。");
+        if (db.update("UPDATE agent_python_job SET tool_calls = tool_calls + 1 WHERE id = ? AND tool_calls < 8", id) == 0)
+            return new ToolOutput("工具调用达到上限。");
+        ToolResult result;
+        try {
+            result = registry.dispatch(tool.name(), ctx, call.arguments());
+        } catch (BizException | java.time.DateTimeException | IllegalArgumentException
+                 | org.springframework.security.access.AccessDeniedException invalid) {
+            return new ToolOutput("工具参数或权限校验未通过。");
+        }
+        if (tool.writeOperation() && (result.needsInput() || result.plan() != null))
+            return pause(job, ctx, tool, result, call.arguments());
+        var text = policy.egressText(Sensitivity.max(Sensitivity.SENSITIVE, tool.sensitivity()), tool.toLlmText(ctx, result));
+        return new ToolOutput(text == null ? "工具结果受限。" : bounded(text, 2000));
+    }
+
+    private boolean modelTool(AgentTool tool, ToolContext ctx) {
+        return MODEL_TOOLS.contains(tool.name()) && tool.sensitivity().canEgress() && registry.visibleTo(tool, ctx);
+    }
+
+    private ToolOutput pause(Job job, ToolContext ctx, AgentTool tool, ToolResult result, Map<String, Object> arguments) {
+        var raw = result.plan();
+        var plan = raw == null ? null : taskGate.createPlan(ctx, tool, raw.summary(), raw.total(), raw.items(),
+                raw.skipped(), raw.detailLines(), raw.reversible(), raw.preview());
+        var form = plan != null ? null : taskGate.createForm(ctx, tool, result.form(), arguments);
+        String status = form == null ? "WAITING_CONFIRM" : "WAITING_INPUT";
+        long action = plan != null ? plan.planId() : ((Number) form.get("taskId")).longValue();
+        String reply = form == null ? "请核对清单并确认执行。" : "请填写表单中的必要信息。";
+        var message = conversations.save(job.conversation(), AgentMessage.ROLE_ASSISTANT, reply,
+                Sensitivity.NORMAL, null, null, List.of(), job.stream(), "python", null, job.mode(), null);
+        conversations.saveExecutionState(message, status);
+        conversations.touch(job.conversation());
+        db.update("""
+                UPDATE agent_python_job SET status = ?, action_id = ?, prompt = NULL, context_history = NULL,
+                    lease_until = NULL, lease_token = NULL WHERE id = ?
+                """, status, action, job.id());
+        requests.finish(job.stream(), status);
+        afterCommit(() -> {
+            try {
+                events.publish(ctx.getLoginUser().getUsername(), plan == null
+                        ? AgentStreamEvent.inputNeeded(job.stream(), 0, form)
+                        : AgentStreamEvent.planReady(job.stream(), 0, plan.toJson()));
+                events.publish(ctx.getLoginUser().getUsername(), AgentStreamEvent.messageDone(job.stream(), 0, reply,
+                        Map.of("messageId", message.getId(), "executionState", status)));
+            } finally {
+                events.clear(job.stream());
+            }
+        });
+        return new ToolOutput("需要用户处理待办。", true);
+    }
+
+    public boolean ownsAction(long action, ToolContext ctx) {
+        return interactionId(action, ctx) != null;
+    }
+
+    @Transactional
+    public Map<String, Object> input(long action, Map<String, Object> values, ToolContext ctx) {
+        var job = interaction(action, ctx);
+        if (!"WAITING_INPUT".equals(job.status())) throw new BizException(409, "表单状态已变化");
+        var result = taskGate.submitInput(action, values, ctx.derive(job.conversation(), job.stream()).withRequestId(job.request()));
+        if ("PLAN".equals(result.get("status"))) {
+            db.update("UPDATE agent_python_job SET status = 'WAITING_CONFIRM' WHERE id = ?", job.id());
+            requests.finish(job.stream(), "WAITING_CONFIRM");
+            updateInteractionMessage(job, "WAITING_CONFIRM");
+        } else if ("CANCELLED".equals(result.get("status"))) {
+            terminal(job, "CANCELLED", ctx.getLoginUser().getUsername(), false);
+        }
+        return result;
+    }
+
+    @Transactional
+    public Map<String, Object> confirm(long action, String token, ToolContext ctx) {
+        var job = interaction(action, ctx);
+        var storedToken = db.query("""
+                SELECT confirm_token FROM agent_task WHERE id=? AND org_id=? AND user_id=?
+                """, (rs, row) -> java.util.Objects.toString(rs.getString(1), ""), action, job.org(), job.user())
+                .stream().findFirst().orElse("");
+        if (token == null || storedToken.isBlank() || !java.security.MessageDigest.isEqual(
+                storedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                token.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            throw new BizException(403, "确认令牌无效");
+        }
+        Continuation existing = continuation(job.request());
+        if (existing != null) {
+            var result = new java.util.LinkedHashMap<>(taskGate.detail(action, job.user()));
+            result.put("continuation", existing);
+            return result;
+        }
+        if (!"WAITING_CONFIRM".equals(job.status())) throw new BizException(409, "确认状态已变化");
+        var result = new java.util.LinkedHashMap<>(taskGate.confirm(action, token,
+                ctx.derive(job.conversation(), job.stream()).withRequestId(job.request())));
+        if (!"SUCCESS".equals(result.get("status"))) {
+            if (Set.of("FAILED", "CANCELLED", "PARTIAL").contains(String.valueOf(result.get("status"))))
+                terminal(job, "FAILED", ctx.getLoginUser().getUsername(), false);
+            return result;
+        }
+
+        String stream = newStream(job.user());
+        var followUp = ctx.withMode(ToolContext.MODE_READONLY).derive(job.conversation(), stream).withRequestId(null);
+        var bound = events.bind(stream, followUp);
+        var request = requests.owned(bound.getRequestId(), job.user());
+        String confirmed = "已确认执行";
+        String receipt = "。Java 回执已确认创建活动成功，请简要说明结果。";
+        if (result.get("result") instanceof Map<?, ?> taskResult && taskResult.get("detail") instanceof Map<?, ?> detail
+                && detail.get("activityId") instanceof Number activityId && activityId.longValue() > 0) {
+            receipt += " 活动编号：" + activityId.longValue();
+        }
+        queue(request, followUp.getMode(), confirmed + receipt,
+                true, new AgentProviderService.WorkerProvider(job.provider(), job.providerVersion()), job.id());
+        conversations.save(job.conversation(), AgentMessage.ROLE_USER, confirmed, Sensitivity.NORMAL, null,
+                null, List.of(), stream, null, null, followUp.getMode(), null);
+        conversations.touch(job.conversation());
+        terminal(job, "SUCCESS", ctx.getLoginUser().getUsername(), false);
+        result.put("continuation", new Continuation(request.getId(), stream, job.conversation()));
+        return result;
+    }
+
+    @Transactional
+    public void cancel(long action, ToolContext ctx) {
+        var job = interaction(action, ctx);
+        if (!WAITING.contains(job.status())) throw new BizException(409, "业务动作状态已变化");
+        taskGate.cancel(action, job.user());
+        requests.cancel(job.request(), job.user());
+        terminal(job, "CANCELLED", ctx.getLoginUser().getUsername(), false);
+    }
+
+    public Continuation continuation(String originalRequest) {
+        return db.query("""
+                SELECT child.request_id, child.stream_id, child.conversation_id
+                FROM agent_python_job parent JOIN agent_python_job child ON child.parent_job_id = parent.id
+                WHERE parent.request_id = ?
+                """, (rs, row) -> new Continuation(rs.getString(1), rs.getString(2), rs.getLong(3)), originalRequest)
+                .stream().findFirst().orElse(null);
+    }
+
+    private UUID interactionId(long action, ToolContext ctx) {
+        return db.query("""
+                SELECT id FROM agent_python_job WHERE action_id = ? AND org_id = ? AND user_id = ?
+                """, (rs, row) -> rs.getObject(1, UUID.class), action, ctx.getLoginUser().getOrgId(), ctx.getUserId())
+                .stream().findFirst().orElse(null);
+    }
+
+    private Job interaction(long action, ToolContext ctx) {
+        UUID id = interactionId(action, ctx);
+        Job job = id == null ? null : lock(id);
+        if (job == null) throw new BizException(404, "任务不存在");
+        var identity = authority(job);
+        if (!identity.authorized()) throw new BizException(403, "请求权限已变化");
+        if (identity.cancelled()) throw new BizException(409, "请求已取消");
+        conversations.require(job.conversation(), job.user());
+        return job;
+    }
+
+    private void updateInteractionMessage(Job job, String status) {
+        db.update("""
+                UPDATE agent_message SET execution_state = ?
+                WHERE stream_id = ? AND org_id = ? AND role = 'ASSISTANT'
+                """, status, job.stream(), job.org());
+    }
+
+    private ToolContext toolContext(Job job) {
+        var principal = new LoginUser(job.user(), null, null, null, null, null, null, job.org());
+        return authorization.refresh(new ToolContext(principal, List.of(), job.conversation(), job.stream(), job.mode())
+                .withRequestId(job.request()).withAttempt(job.attempt()));
+    }
+
+    private String snapshotHistory(long conversation) {
+        var recent = conversations.context(conversation, 3);
+        var restrictedStreams = recent.stream().filter(message -> !Sensitivity.of(message.getSensitivity()).canEgress())
+                .map(AgentMessage::getStreamId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        var history = recent.stream()
+                .filter(message -> Sensitivity.of(message.getSensitivity()).canEgress() && message.getContent() != null)
+                .filter(message -> !restrictedStreams.contains(message.getStreamId()))
+                .map(message -> new ContextMessage(message.getRole(), bounded(
+                        policy.egressText(Sensitivity.SENSITIVE, message.getContent()), 1000))).toList();
+        try {
+            return json.writeValueAsString(history);
+        } catch (JsonProcessingException failure) {
+            throw new IllegalStateException("Cannot save approved model history", failure);
+        }
+    }
+
+    private List<ContextMessage> readHistory(String history) {
+        try {
+            return history == null ? List.of() : json.readValue(history, new TypeReference<>() {});
+        } catch (JsonProcessingException failure) {
+            throw new IllegalStateException("Cannot load approved model history", failure);
+        }
+    }
+
+    private static String bounded(String text, int length) {
+        return text.length() <= length ? text : text.substring(0, length);
+    }
+
+    @Transactional
+    public boolean complete(UUID id, Completion completion) {
+        if (completion == null || !Set.of("SUCCESS", "RETRY", "FAILED").contains(
+                java.util.Objects.toString(completion.status(), "")) ||
+                ("SUCCESS".equals(completion.status()) ? completion.reply() == null || completion.reply().isBlank()
+                    || completion.reply().length() > 2000 : completion.reply() != null))
+            throw new BizException(400, "任务结果无效");
+        Job job = leased(id, completion.lease());
+        if (job == null) return false;
+        var authority = authority(job);
+        if (!ready(job, authority) || !leaseLive(id)) return false;
+
+        switch (completion.status()) {
+            case "RETRY" -> retry(job, authority.username());
+            case "FAILED" -> terminal(job, "FAILED", authority.username(), true);
+            case "SUCCESS" -> {
+                String reply = policy.egressText(Sensitivity.SENSITIVE, completion.reply());
+                String provider = job.model() ? "python" : "stub";
+                var message = conversations.save(job.conversation(), AgentMessage.ROLE_ASSISTANT, reply,
+                        Sensitivity.NORMAL, null, null, List.of(), job.stream(), provider, null, job.mode(), null);
+                conversations.touch(job.conversation());
+                terminal(job, "SUCCESS", authority.username(), false);
+                afterCommit(() -> {
+                    try {
+                        events.publish(authority.username(), AgentStreamEvent.messageDelta(job.stream(), 0, 0, reply));
+                        events.publish(authority.username(), AgentStreamEvent.messageDone(job.stream(), 0, reply,
+                                Map.of("messageId", message.getId(), "executionState", "SUCCESS", "degraded", !job.model(), "provider", provider)));
+                    } finally {
+                        events.clear(job.stream());
+                    }
+                });
+            }
+            default -> throw new IllegalStateException();
+        }
+        return true;
+    }
+
+    public List<UUID> due() {
+        return db.query("""
+                SELECT j.id FROM agent_python_job j JOIN agent_request r ON r.id = j.request_id
+                LEFT JOIN sys_user u ON u.id = j.user_id LEFT JOIN organization o ON o.id = j.org_id
+                WHERE j.status IN ('QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRM') AND
+                  ((j.status IN ('QUEUED', 'RUNNING') AND
+                     (j.deadline <= clock_timestamp() OR j.lease_until <= clock_timestamp())) OR r.cancelled
+                   OR u.id IS NULL OR u.org_id <> j.org_id OR u.status IS DISTINCT FROM 1
+                   OR u.deleted <> 0 OR u.role_id IS NULL OR o.id IS NULL OR o.status IS DISTINCT FROM 1
+                   OR o.deleted <> 0 OR o.authz_version <> j.authz_version)
+                ORDER BY j.deadline LIMIT 50
+                """, (rs, row) -> rs.getObject(1, UUID.class));
+    }
+
+    @Transactional
+    public void recover(UUID id) {
+        Job job = lock(id);
+        if (job == null || !(ACTIVE.contains(job.status()) || WAITING.contains(job.status()))) return;
+        var authority = authority(job);
+        if (WAITING.contains(job.status())) {
+            if (!authority.authorized() || authority.cancelled()) {
+                db.update("""
+                        UPDATE agent_task SET status='CANCELLED', finished_at=clock_timestamp(), row_version=row_version+1
+                        WHERE id=(SELECT action_id FROM agent_python_job WHERE id=?)
+                          AND org_id=? AND user_id=? AND status IN ('WAITING_INPUT','PENDING_CONFIRM','REVIEW_REQUIRED')
+                        """, id, job.org(), job.user());
+                terminal(job, authority.cancelled() ? "CANCELLED" : "REVOKED", authority.username(), false);
+            }
+            return;
+        }
+        if (ready(job, authority) && "RUNNING".equals(job.status()) && !job.leaseLive())
+            retry(job, authority.username());
+    }
+
+    private boolean ready(Job job, Authority authority) {
+        if (!authority.authorized()) terminal(job, "REVOKED", authority.username(), false);
+        else if (authority.cancelled()) terminal(job, "CANCELLED", authority.username(), false);
+        else if (!job.deadlineLive()) terminal(job, "FAILED", authority.username(), true);
+        else return true;
+        return false;
+    }
+
+    private void retry(Job job, String username) {
+        if (job.attempt() > RETRY_SECONDS.length) {
+            terminal(job, "FAILED", username, true);
+            return;
+        }
+        long version = job.dispatch() + 1;
+        db.update("""
+                UPDATE agent_python_job SET status = 'QUEUED', lease_token = NULL, lease_until = NULL,
+                    dispatch_version = ? WHERE id = ?
+                """, version, job.id());
+        dispatch(job.id(), version, "work", RETRY_SECONDS[job.attempt() - 1]);
+    }
+
+    private void terminal(Job job, String status, String username, boolean dead) {
+        db.update("""
+                UPDATE agent_python_job SET status = ?, finished_at = clock_timestamp(), prompt = NULL, context_history = NULL,
+                    lease_token = NULL, lease_until = NULL WHERE id = ?
+                """, status, job.id());
+        requests.finish(job.stream(), "REVOKED".equals(status) ? "FAILED" : status);
+        if (WAITING.contains(job.status())) updateInteractionMessage(job, "REVOKED".equals(status) ? "FAILED" : status);
+        if (dead) dispatch(job.id(), job.dispatch(), "dead", 0);
+        if (!"SUCCESS".equals(status)) afterCommit(() -> {
+            try {
+                if ("CANCELLED".equals(status)) events.publish(username, AgentStreamEvent.aborted(job.stream(), 0));
+                if ("FAILED".equals(status)) events.publish(username,
+                        AgentStreamEvent.error(job.stream(), 0, "本次执行未完成，请稍后重试。"));
+            } finally {
+                events.clear(job.stream());
+            }
+        });
+    }
+
+    private Job leased(UUID id, LeaseProof proof) {
+        if (proof == null || proof.lease_token() == null) return null;
+        Job job = lock(id);
+        if (job == null || !"RUNNING".equals(job.status()) || !job.leaseLive()
+                || job.org() != proof.org_id() || job.dispatch() != proof.dispatch_version()
+                || job.attempt() != proof.attempt() || !proof.lease_token().equals(job.leaseToken())
+                || !matchesEvent(job, proof.event_id())) return null;
+        return job;
+    }
+
+    private boolean leaseLive(UUID id) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT lease_until > clock_timestamp() AND deadline > clock_timestamp()
+                FROM agent_python_job WHERE id = ?
+                """, Boolean.class, id));
+    }
+
+    private boolean matchesEvent(Job job, UUID event) {
+        return event != null && Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM agent_python_dispatch WHERE event_id = ? AND job_id = ?
+                               AND dispatch_version = ? AND route = 'work')
+                """, Boolean.class, event, job.id(), job.dispatch()));
+    }
+
+    private Authority authority(Job job) {
+        return db.query("""
+                SELECT u.username, r.cancelled,
+                  u.org_id = ? AND u.status = 1 AND u.deleted = 0 AND u.role_id IS NOT NULL
+                    AND o.status = 1 AND o.deleted = 0 AND o.authz_version = ?
+                    AND r.org_id = ? AND r.user_id = u.id AND r.authz_version = ?
+                    AND r.stream_id = ? AND r.conversation_id = ? AS allowed
+                FROM agent_request r JOIN sys_user u ON u.id = ? JOIN organization o ON o.id = ?
+                WHERE r.id = ? FOR UPDATE OF r FOR SHARE OF u, o
+                """, (rs, row) -> new Authority(rs.getString(1), rs.getBoolean(3), rs.getBoolean(2)),
+                job.org(), job.authzVersion(), job.org(), job.authzVersion(), job.stream(), job.conversation(),
+                job.user(), job.org(), job.request())
+                .stream().findFirst().orElse(new Authority("", false, false));
+    }
+
+    private Job lock(UUID id) {
+        return db.query("""
+                SELECT *, lease_until > clock_timestamp() AS lease_live, deadline > clock_timestamp() AS deadline_live
+                FROM agent_python_job WHERE id = ? FOR UPDATE
+                """, this::job, id).stream().findFirst().orElse(null);
+    }
+
+    private Job job(ResultSet rs, int row) throws SQLException {
+        return new Job(rs.getObject("id", UUID.class), rs.getString("request_id"), rs.getLong("org_id"),
+                rs.getLong("user_id"), rs.getLong("authz_version"), rs.getLong("conversation_id"),
+                rs.getString("stream_id"), rs.getString("mode"), rs.getString("status"),
+                rs.getLong("dispatch_version"), rs.getInt("attempt"), rs.getObject("lease_token", UUID.class),
+                rs.getBoolean("lease_live"), rs.getBoolean("deadline_live"), rs.getString("prompt"),
+                rs.getObject("provider_id", Long.class), rs.getObject("provider_version", Long.class),
+                rs.getInt("input_version"), "MODEL".equals(rs.getString("engine")), rs.getString("context_history"));
+    }
+
+    private void dispatch(UUID job, long version, String route, int delay) {
+        db.update("""
+                INSERT INTO agent_python_dispatch (event_id, job_id, dispatch_version, route, available_at)
+                VALUES (?, ?, ?, ?, clock_timestamp() + make_interval(secs => ?))
+                """, UUID.randomUUID(), job, version, route, delay);
+    }
+
+    private static void afterCommit(Runnable action) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() { action.run(); }
+        });
+    }
+}

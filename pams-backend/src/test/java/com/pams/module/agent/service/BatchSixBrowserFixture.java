@@ -31,7 +31,7 @@ final class BatchSixBrowserFixture {
                         db, app.getEnvironment(), app.getBean(com.pams.module.agent.provider.ProviderSecrets.class), true);
                 rows.add(Map.of("kind", "LIVE_WORD", "activityId", activity.getId(), "model", provider.get("model")));
                 AgentPreparedOperations.mapper().writerWithDefaultPrettyPrinter().writeValue(ready.toFile(),
-                        Map.of("pid", ProcessHandle.current().pid(), "database", db.queryForObject("select database()", String.class), "cases", rows));
+                        Map.of("pid", ProcessHandle.current().pid(), "database", db.queryForObject("select current_database()", String.class), "cases", rows));
                 return;
             }
             for(String kind:List.of("REVISION","ARTICLE_SUBMIT","STALE")){
@@ -54,7 +54,7 @@ final class BatchSixBrowserFixture {
             rows.add(Map.of("kind","SCHEDULE","scheduleId",id,"excludedScheduleId",ids.get(1),"taskId",sp.planId(),"conversationId",sc.getConversationId()));
             seedReplan(app,base,rows);
             seedDocx(app,base,rows);
-            var data=Map.of("pid",ProcessHandle.current().pid(),"database",app.getBean(org.springframework.jdbc.core.JdbcTemplate.class).queryForObject("select database()",String.class),"cases",rows);
+            var data=Map.of("pid",ProcessHandle.current().pid(),"database",app.getBean(org.springframework.jdbc.core.JdbcTemplate.class).queryForObject("select current_database()",String.class),"cases",rows);
             AgentPreparedOperations.mapper().writerWithDefaultPrettyPrinter().writeValue(ready.toFile(),data);
         }finally{OrgContext.clear();}
     }

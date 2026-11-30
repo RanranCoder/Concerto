@@ -38,15 +38,7 @@ class S5AcceptanceTest {
         "createActivity","createMember","createSeatLayout","draftArticleFromActivity","draftPlanSections","generateActivitySchedule","generateActivityTasks","previewCreditBatch","publishAnnouncement","sendNotification");
     @DynamicPropertySource static void database(DynamicPropertyRegistry registry) {
         String url=System.getenv("PAMS_S5_DB_URL");
-        boolean postgres=S5Database.postgresql(url);
-        registry.add("spring.datasource.url",()->url);registry.add("spring.datasource.username",()->System.getenv("PAMS_S5_DB_USER"));
-        registry.add("spring.datasource.password",()->System.getenv("PAMS_S5_DB_PASSWORD"));
-        registry.add("spring.datasource.driver-class-name",()->postgres?"org.postgresql.Driver":"com.mysql.cj.jdbc.Driver");
-        if(postgres) {
-            registry.add("spring.flyway.enabled",()->false);
-            registry.add("spring.datasource.hikari.connection-init-sql",()->"SET search_path TO pams");
-            registry.add("spring.datasource.hikari.data-source-properties.stringtype",()->"unspecified");
-        } else registry.add("spring.flyway.locations",()->"classpath:db/migration,classpath:db/migration-mysql");
+        S5Database.register(registry, url);
     }
     @Autowired JdbcTemplate db;
     @Autowired ToolRegistry tools;
@@ -127,9 +119,8 @@ class S5AcceptanceTest {
         db.update("insert into activity(name,type,status,start_date,created_by,org_id) values(?,'OTHER','ASSIGNED','2026-11-20',99001,99001)",prefix+"-空数据活动");
         emptyActivity=db.queryForObject("select id from activity where org_id=99001 and name=?",Long.class,prefix+"-空数据活动");
         for(int i=0;i<2;i++)db.update("insert into activity(name,type,status,start_date,created_by,org_id) values(?,'OTHER','ASSIGNED','2026-11-20',1,1)",prefix+"-歧义活动");
-        boolean postgres=SqlDialect.postgresql(db);
-        save("environment.json",Map.of("database",db.queryForObject(postgres?"select current_database()":"select database()",String.class),
-                postgres?"postgresql":"mysql",db.queryForObject("select version()",String.class),"prefix",prefix,"activityId",activity,"fixture","synthetic-only-v1"));
+        save("environment.json",Map.of("database",db.queryForObject("select current_database()",String.class),
+                "postgresql",db.queryForObject("select version()",String.class),"prefix",prefix,"activityId",activity,"fixture","synthetic-only-v1"));
     }
     private SpecialistAgent.Result preview(String name,Map<String,Object> args) {
         return specialist.execute("generalist","S5 确定性工具验收",ctx,List.of(new com.pams.module.agent.llm.LlmProvider.ToolCallRequest("s5-call",name,args)),ctx.getStreamId(),ctx.getLoginUser().getUsername());

@@ -13,7 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 public class GlobalExceptionHandler {
     @ExceptionHandler(BizException.class)
     public ResponseEntity<Result<Void>> handleBiz(BizException e) {
-        int status = java.util.Set.of(401,403,404,409).contains(e.getCode()) ? e.getCode() : 400;
+        int status = java.util.Set.of(401,403,404,409,503).contains(e.getCode()) ? e.getCode() : 400;
         return ResponseEntity.status(status).body(Result.fail(e.getCode(), e.getMessage()));
     }
     @ExceptionHandler(MethodArgumentNotValidException.class)

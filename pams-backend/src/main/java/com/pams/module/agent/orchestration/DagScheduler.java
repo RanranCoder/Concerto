@@ -163,7 +163,7 @@ public class DagScheduler {
                 fresh.setAuthentication(new UsernamePasswordAuthenticationToken(ctx.getLoginUser(),null,
                         ctx.getAuthorities().stream().map(SimpleGrantedAuthority::new).toList()));
                 SecurityContextHolder.setContext(fresh);
-                emit(ctx,AgentStreamEvent.agentStart(ctx.getStreamId(),publisher.nextSeq(ctx.getStreamId()),node.getAgentName(),null,null,ctx.getConversationId()));
+                emit(ctx,AgentStreamEvent.agentStart(ctx.getStreamId(),0,node.getAgentName(),null,null,ctx.getConversationId()));
                 if(node.getContractJson()!=null){var controlled=controlledExecutor.execute(node,ctx);result=controlled.result();receipt=controlled.receipt();}
                 else result=specialist.execute(node.getAgentName(),node.getInstruction()+upstream(node,state.nodes(node.getRunId())),
                         ctx.withWorkItem(node.getId(),node.getRevision()).withAttempt(node.getAttempt()),null,ctx.getStreamId(),ctx.getLoginUser().getUsername(),boundary);
@@ -173,7 +173,7 @@ public class DagScheduler {
             }
             if(node.getContractJson()!=null)state.complete(node,result,System.currentTimeMillis()-t,token,receipt);
             else state.complete(node,result,System.currentTimeMillis()-t,token);
-            emit(ctx,AgentStreamEvent.agentEnd(ctx.getStreamId(),publisher.nextSeq(ctx.getStreamId()),node.getAgentName(),null,result.state(),System.currentTimeMillis()-t,ctx.getConversationId()));
+            emit(ctx,AgentStreamEvent.agentEnd(ctx.getStreamId(),0,node.getAgentName(),null,result.state(),System.currentTimeMillis()-t,ctx.getConversationId()));
             notifyUpdate(ctx); return result;
         } finally {
             SecurityContextHolder.setContext(previous);
@@ -213,7 +213,7 @@ public class DagScheduler {
     }
     private void note(ToolContext ctx, String text) {
         thinkingTrace.note(ctx.getStreamId(), text);
-        emit(ctx, AgentStreamEvent.thinking(ctx.getStreamId(), publisher.nextSeq(ctx.getStreamId()), text));
+        emit(ctx, AgentStreamEvent.thinking(ctx.getStreamId(), 0, text));
     }
     private void notifyUpdate(ToolContext ctx) {
         var event=new LinkedHashMap<String,Object>(); event.put("type","AGENT_RUN_UPDATED"); event.put("runId",ctx.getRunId());

@@ -14,11 +14,11 @@ public class NotificationMetricsService {
     for(String kind:List.of("outbox","delivery","reminder")) {
       String table="notification_"+kind;var metric=new LinkedHashMap<String,Object>();
       String due=kind.equals("reminder")?" AND due_at<=CURRENT_TIMESTAMP":"";
-      metric.put("pending",db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE org_id=? AND status IN ('PENDING','PROCESSING')"+due,Long.class,org));
-      var oldest=db.queryForObject("SELECT MIN("+(kind.equals("reminder")?"due_at":"created_at")+") FROM "+table+" WHERE org_id=? AND status IN ('PENDING','PROCESSING')"+due,java.sql.Timestamp.class,org);
+      metric.put("pending",db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE org_id=? AND status IN ('PENDING','PROCESSING','QUEUED','LEASED')"+due,Long.class,org));
+      var oldest=db.queryForObject("SELECT MIN("+(kind.equals("reminder")?"due_at":"created_at")+") FROM "+table+" WHERE org_id=? AND status IN ('PENDING','PROCESSING','QUEUED','LEASED')"+due,java.sql.Timestamp.class,org);
       metric.put("oldestPendingSeconds",oldest==null?null:Math.max(0,Duration.between(oldest.toLocalDateTime(),now).getSeconds()));
-      metric.put("failed",db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE org_id=? AND status='FAILED'",Long.class,org));
-      metric.put("expiredLeases",kind.equals("reminder")?0:db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE org_id=? AND status='PROCESSING' AND lease_until<?",Long.class,org,now));
+      metric.put("failed",db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE org_id=? AND status IN ('FAILED','DEAD')",Long.class,org));
+      metric.put("expiredLeases",kind.equals("reminder")?0:db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE org_id=? AND status IN ('PROCESSING','LEASED') AND lease_until<?",Long.class,org,now));
       String attemptsExpression=kind.equals("reminder")?"attempts":"CASE WHEN attempts>1 THEN attempts-1 ELSE 0 END";
       String previousExpression=kind.equals("reminder")?"previous_attempts":"CASE WHEN previous_attempts>1 THEN previous_attempts-1 ELSE 0 END";
       long attempts=db.queryForObject("SELECT COALESCE(SUM("+attemptsExpression+"),0) FROM "+table+" WHERE org_id=?",Long.class,org);

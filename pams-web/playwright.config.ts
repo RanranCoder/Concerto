@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test'
 /**
  * PRD-v5 Q2：E2E 冒烟链路。
  * 前置条件（需自行启动，本配置只托管前端 dev server）：
- *   1. MySQL 已运行且 pams_db 就绪（后端 Flyway 自动建表，dev profile 注入演示账号）
+ *   1. 隔离 PostgreSQL 已迁移完毕，首次用 dev profile 启动时初始化演示账号
  *   2. 后端已启动：cd pams-backend && mvn spring-boot:run -Dspring-boot.run.profiles=dev
  *      （或根目录 start.bat 一键拉起；后端需 PAMS_JWT_SECRET 环境变量）
  * 运行：npm run test:e2e（独立启动 13000 端口的 Vite 服务）

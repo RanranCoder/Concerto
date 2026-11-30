@@ -44,6 +44,8 @@ public class CourseScheduleService {
     @SuppressWarnings("unchecked")
     public void saveConfigs(List<Map<String, Object>> configs) {
         if (configs == null) return;
+        jdbc.queryForObject("SELECT id FROM organization WHERE id=? FOR UPDATE", Long.class,
+                com.pams.common.OrgContext.getOrDefault());
         configRepo.deleteAll();
         for (Map<String, Object> c : configs) {
             ScheduleConfig sc = new ScheduleConfig();

@@ -166,8 +166,14 @@ public class AgentOrchestrator {
     public Map<String, Object> submitChat(String message, Long conversationId, ToolContext ctx,
                                           List<Map<String, Object>> refs, boolean collab) {
         if (conversationId != null) conversations.require(conversationId, ctx.getUserId());
-        String streamId = publisher.newStream("st", ctx.getUserId());
-        ToolContext bound = publisher.bind(streamId, ctx);
+        String streamId = publisher.newStream("st", ctx.getUserId(), true);
+        ToolContext bound;
+        try {
+            bound = publisher.bind(streamId, ctx);
+        } catch (RuntimeException failure) {
+            publisher.clear(streamId);
+            throw failure;
+        }
         try {
             agentExecutor.execute(() -> {
                 try {
@@ -214,11 +220,11 @@ public class AgentOrchestrator {
                     conversations.touch(actualConversation);
                 } else messageId=existing.getLast().getId();
             }
-            emit(bound,AgentStreamEvent.aborted(streamId,publisher.nextSeq(streamId)));
+            emit(bound,AgentStreamEvent.aborted(streamId,0));
             var out=new LinkedHashMap<String,Object>(); out.put("requestId",bound.getRequestId());out.put("streamId",streamId);
             out.put("conversationId",actualConversation);out.put("messageId",messageId);out.put("executionState","CANCELLED");out.put("reply",reply);return out;
         } catch(RuntimeException failure) {
-            emit(bound,AgentStreamEvent.error(streamId,publisher.nextSeq(streamId),"请求未完成，请恢复请求状态后重试。"));throw failure;
+            emit(bound,AgentStreamEvent.error(streamId,0,"请求未完成，请恢复请求状态后重试。"));throw failure;
         } finally {
             thinkingTrace.clear(streamId);
             publisher.clear(streamId);
@@ -268,7 +274,6 @@ public class AgentOrchestrator {
         String reply = "";
         String providerName = primaryProvider.name();
         boolean degraded = false;
-        int firstToolSeq = -1;
         // 本轮留存档位：取所有**已执行**工具里最严的一档（见 Sensitivity.max 的说明）。
         // 只算已执行的，不算"未可见/被拒"的：那些没有任何数据进入上下文，不该抬高留存档位。
         Sensitivity turnSensitivity = Sensitivity.NORMAL;
@@ -413,9 +418,7 @@ public class AgentOrchestrator {
                         continue;
                     }
 
-                    int seq = publisher.nextSeq(streamId);
-                    if (firstToolSeq < 0) firstToolSeq = seq;
-                    emit(ctx, AgentStreamEvent.toolStart(streamId, seq, tool.name(), tool.runningLabel()));
+                    int seq = emit(ctx, AgentStreamEvent.toolStart(streamId, 0, tool.name(), tool.runningLabel()));
 
                     long t0 = System.currentTimeMillis();
                     ToolResult result = ToolOutcomeHandler.execute(registry, ctx, call);
@@ -451,7 +454,7 @@ public class AgentOrchestrator {
                         throw failure;
                     } finally {
                         ToolCallDisplay.attach(toolEntry, tool, result, action, policyGuard);
-                        emit(ctx, AgentStreamEvent.toolEnd(streamId, publisher.nextSeq(streamId), seq, toolEntry));
+                        emit(ctx, AgentStreamEvent.toolEnd(streamId, 0, seq, toolEntry));
                     }
                     if (action == null) {
                         messages.add(LlmProvider.ChatMessage.toolResult(call.id(), "收到用户的新指令，旧方案未提交。"));
@@ -556,8 +559,8 @@ public class AgentOrchestrator {
                 thinkingJson, thinkingNotesJson);
         saved.setRunId(collaborationRunId);
         conversations.saveExecutionState(saved, collaborationState);
-        if (collabMode && pendingPlan != null) emit(ctx,AgentStreamEvent.planReady(streamId,publisher.nextSeq(streamId),pendingPlan.toJson()));
-        if (collabMode && pendingForm != null) emit(ctx,AgentStreamEvent.inputNeeded(streamId,publisher.nextSeq(streamId),pendingForm));
+        if (collabMode && pendingPlan != null) emit(ctx,AgentStreamEvent.planReady(streamId,0,pendingPlan.toJson()));
+        if (collabMode && pendingForm != null) emit(ctx,AgentStreamEvent.inputNeeded(streamId,0,pendingForm));
         thinkingTrace.clear(streamId);
         conversations.touch(convId);
 
@@ -565,11 +568,12 @@ public class AgentOrchestrator {
         extra.put("messageId", saved.getId());
         extra.put("degraded", degraded);
         extra.put("provider", providerName);
-        extra.put("executionState", collaborationState);
+        extra.put("executionState", collaborationState != null ? collaborationState
+                : pendingForm != null ? "WAITING_INPUT" : pendingPlan != null ? "WAITING_CONFIRM" : "SUCCESS");
         extra.put("durationMs", duration);
         // V27：依据随收官事件一起下发，前端无需再拉一次接口
         if (!citationsOut.isEmpty()) extra.put("citations", citationsOut);
-        emit(ctx, AgentStreamEvent.messageDone(streamId, publisher.nextSeq(streamId), reply, extra));
+        emit(ctx, AgentStreamEvent.messageDone(streamId, 0, reply, extra));
 
         // 组装 Controller 的返回值（契约见 业务设计方案 §3.4）
         Map<String, Object> out = new LinkedHashMap<>();
@@ -609,7 +613,6 @@ public class AgentOrchestrator {
     private KbPipeline.KbOutcome runKb(String question, Long conversationId, ToolContext ctx, String stream) {
         if (requests == null) return kbPipeline.run(question, conversationId, ctx, stream);
         int cursor = 0;
-        int round = 0;
         while (true) {
             var corrections = pendingInstructions(stream, cursor, false);
             if (!corrections.isEmpty()) {
@@ -617,7 +620,7 @@ public class AgentOrchestrator {
                 cursor += corrections.size();
                 emitNote(ctx, stream, "已按补充指令重新检索知识库");
             }
-            var outcome = kbPipeline.run(question, conversationId, ctx, stream, round++);
+            var outcome = kbPipeline.run(question, conversationId, ctx, stream);
             if (!corrections.isEmpty()) requests.markSteeringConsumed(stream, cursor);
             if (pendingInstructions(stream, cursor, true).isEmpty()) return outcome;
         }
@@ -752,9 +755,9 @@ public class AgentOrchestrator {
     }
 
     /** 推事件（用户定向队列）。推送失败不阻断主链路。包级可见：KbPipeline 复用 */
-    void emit(ToolContext ctx, AgentStreamEvent event) {
-        if (ctx.getLoginUser() == null) return;
-        publisher.publish(ctx.getLoginUser().getUsername(), event);
+    int emit(ToolContext ctx, AgentStreamEvent event) {
+        if (ctx.getLoginUser() == null) return 0;
+        return publisher.publish(ctx.getLoginUser().getUsername(), event);
     }
 
     /**
@@ -766,7 +769,7 @@ public class AgentOrchestrator {
      */
     void emitNote(ToolContext ctx, String streamId, String note) {
         thinkingTrace.note(streamId, note);
-        emit(ctx, AgentStreamEvent.thinking(streamId, publisher.nextSeq(streamId), note));
+        emit(ctx, AgentStreamEvent.thinking(streamId, 0, note));
     }
 
     /**
@@ -785,7 +788,7 @@ public class AgentOrchestrator {
                                     ToolContext ctx, String streamId, String context) {
         // 先声明判定结果：否则用户会看到专家行突然出现却不知道原因
         emit(ctx, AgentStreamEvent.collabDecision(
-                streamId, publisher.nextSeq(streamId), convId, decision.mode(), decision.reason()));
+                streamId, 0, convId, decision.mode(), decision.reason()));
 
         AgentRun run = null;
         try {

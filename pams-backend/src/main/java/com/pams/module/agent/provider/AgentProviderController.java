@@ -21,6 +21,7 @@ public class AgentProviderController {
         return Result.ok(service.save(d));
     }
     @PostMapping("/test") public Result<AgentProviderService.TestResult> test(@RequestBody AgentProviderService.Draft d) { return Result.ok(service.test(d)); }
+    @PostMapping("/storage/reset") public Result<Void> resetStorage() { service.resetStorage(); return Result.ok(); }
     @PostMapping("/{id}/activate") public Result<Void> activate(@PathVariable long id, @RequestBody Activation d) {
         service.activate(id, d.version, d.defaultVersion); return Result.ok();
     }

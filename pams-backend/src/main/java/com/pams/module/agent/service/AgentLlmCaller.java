@@ -189,7 +189,7 @@ public class AgentLlmCaller {
                                        String streamId, int round) {
         String text = resp.content();
         if (text != null && !text.isEmpty()) {
-            emit(ctx, AgentStreamEvent.messageDelta(streamId, publisher.nextSeq(streamId), round, text));
+            emit(ctx, AgentStreamEvent.messageDelta(streamId, 0, round, text));
         }
         return resp;
     }
@@ -225,7 +225,7 @@ public class AgentLlmCaller {
 
         void flush() {
             if (discarded || buf.length() == 0) return;
-            emit(ctx, AgentStreamEvent.messageDelta(streamId, publisher.nextSeq(streamId), round, buf.toString()));
+            emit(ctx, AgentStreamEvent.messageDelta(streamId, 0, round, buf.toString()));
             buf.setLength(0);
             lastFlush = System.currentTimeMillis();
         }
@@ -273,7 +273,7 @@ public class AgentLlmCaller {
 
         void flush() {
             if (discarded || buf.length() == 0) return;
-            emit(ctx, AgentStreamEvent.thinkingDelta(streamId, publisher.nextSeq(streamId), round, buf.toString()));
+            emit(ctx, AgentStreamEvent.thinkingDelta(streamId, 0, round, buf.toString()));
             buf.setLength(0);
             lastFlush = System.currentTimeMillis();
         }

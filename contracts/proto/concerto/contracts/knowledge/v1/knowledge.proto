@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package concerto.contracts.knowledge.v1;
+
+option java_multiple_files = true;
+option java_package = "com.pams.contracts.knowledge.v1";
+
+service KnowledgeComputeService {
+  rpc ExtractTerms(ExtractTermsRequest) returns (ExtractTermsResponse);
+  rpc RankCandidates(RankCandidatesRequest) returns (RankCandidatesResponse);
+  rpc SelectCitations(SelectCitationsRequest) returns (SelectCitationsResponse);
+  rpc ChunkSections(ChunkSectionsRequest) returns (ChunkSectionsResponse);
+}
+
+message ExtractTermsRequest {
+  string query = 1;
+}
+
+message ExtractTermsResponse {
+  repeated string tokens = 1;
+  repeated string phrases = 2;
+}
+
+message RankingCandidate {
+  int32 group = 1;
+  double score = 2;
+  double weight = 3;
+  bool title_only = 4;
+}
+
+message RankCandidatesRequest {
+  repeated RankingCandidate candidates = 1;
+  uint32 limit = 2;
+}
+
+message RankCandidatesResponse {
+  // Zero-based positions in the request candidate list, in rank order.
+  repeated uint32 positions = 1;
+}
+
+message SelectCitationsRequest {
+  // Model marker numbers are untrusted and may be out of range.
+  repeated int32 markers = 1;
+  uint32 count = 2;
+}
+
+message SelectCitationsResponse {
+  // One-based, valid marker numbers in first occurrence order.
+  repeated uint32 markers = 1;
+}
+
+message ChunkSectionsRequest {
+  repeated string sections = 1;
+}
+
+message ChunkWindow {
+  uint32 section = 1;
+  // Zero-based Unicode code point offsets. End is exclusive.
+  uint32 start = 2;
+  uint32 end = 3;
+}
+
+message ChunkSectionsResponse {
+  repeated ChunkWindow windows = 1;
+}

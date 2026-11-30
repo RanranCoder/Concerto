@@ -12,7 +12,7 @@
 
 ## 快速开始
 
-使用 Docker 和 Compose 插件可在容器中运行 MySQL、后端和 Web。Windows 可在 Git Bash 中执行以下命令。
+使用 Docker 和 Compose v2.20.3 或以上版本运行 PostgreSQL、后端和 Web。Windows 可在 Git Bash 中执行以下命令。 [Compose include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/)
 
 ```bash
 git clone https://github.com/RanranCoder/Concerto.git
@@ -20,15 +20,27 @@ cd Concerto
 test -f .env || cp .env.example .env
 ```
 
-在根目录的 `.env` 中配置 `MYSQL_ROOT_PASSWORD`、`MYSQL_USER`、`MYSQL_PASSWORD` 和 `PAMS_JWT_SECRET`。MySQL 应用账号可沿用 `pams`，请将示例密码和签名密钥换成自己的值。Concerto Agent 可以用内置规则模式启动，接入真实模型的配置见下文。
+在根目录的 `.env` 中填写 `PAMS_PG_ADMIN_PASSWORD`、`PAMS_PG_PASSWORD` 和 `PAMS_JWT_SECRET`。以下命令以默认数据库 `pams_db` 为例。首次启动时创建数据库角色，分别设置迁移密码和运行密码。运行密码与 `.env` 中的 `PAMS_PG_PASSWORD` 对应。
 
 ```bash
-docker compose up -d --build
-docker compose ps
-docker compose logs -f backend
+docker compose up -d --wait postgresql
+docker compose exec -T postgresql psql -X -U postgres -d pams_db < scripts/postgresql/provision.sql
+docker compose exec postgresql psql -X -U postgres -d pams_db \
+  -c '\password pams_migrator' -c '\password pams_runtime'
+docker compose build backend web
+
+read -rs -p 'PostgreSQL 迁移密码：' PAMS_PG_MIGRATION_PASSWORD
+export PAMS_PG_MIGRATION_PASSWORD
+docker compose run --rm --no-deps \
+  -e PAMS_PG_MIGRATION_URL=jdbc:postgresql://postgresql:5432/pams_db \
+  -e PAMS_PG_MIGRATION_USER=pams_migrator -e PAMS_PG_MIGRATION_PASSWORD \
+  backend migrate-postgresql empty-seed
+unset PAMS_PG_MIGRATION_PASSWORD
+
+docker compose up -d --no-build backend web
 ```
 
-等待后端完成 Flyway 迁移并启动，然后访问 <http://127.0.0.1:3000>。后端在容器网络内监听 `8080`，由前端容器代理访问。首次使用时，从登录页进入「创建组织」，填写组织信息、添加部门或小组、设置管理员账号并选择所需扩展。创建完成后，用管理员账号登录即可继续设置组织架构和权限。 [环境变量示例](.env.example) · [Compose 配置](docker-compose.yml)
+访问 <http://127.0.0.1:3000/api/ready> 确认后端返回 `ready`，再从首页进入「创建组织」。后端通过运行角色访问已迁移的数据库。模型、知识库计算和排班计算可以通过 Python 服务配置接入。 [环境变量示例](.env.example) · [PostgreSQL 迁移](scripts/postgresql/README.md) · [Python 服务配置](pams-ai/README.md)
 
 ## 主要功能
 
@@ -63,22 +75,20 @@ docker compose logs -f backend
 
 ## 本地开发
 
-准备 **JDK 21、Maven 3.9+、Node.js 22.20+（22.x）和 MySQL 8**。在仓库根目录运行以下命令安装前端依赖。
+准备 **JDK 21、Maven 3.9+、Node.js 22.20+（22.x）和 PostgreSQL 18**。在仓库根目录运行以下命令安装前端依赖。
 
 ```bash
 test -f .env || cp .env.example .env
 npm --prefix pams-web ci
 ```
 
-在根目录 `.env` 中添加 `DB_PASSWORD`，填写本机 MySQL 的 root 密码，并配置自己的 `PAMS_JWT_SECRET`。后端会从启动目录及其上一级读取 `.env`。基础配置连接 `pams_concerto_demo`，下面的命令通过 `SPRING_DATASOURCE_URL` 显式指定开发库 `pams_db`。 [后端配置](pams-backend/src/main/resources/application.yml)
+按 PostgreSQL 指引创建角色和迁移开发库。在根目录 `.env` 中配置本机可访问的 `PAMS_PG_URL`、运行密码 `PAMS_PG_PASSWORD` 和签名密钥 `PAMS_JWT_SECRET`。使用自定义运行角色时填写 `PAMS_PG_USER`。 [PostgreSQL 迁移](scripts/postgresql/README.md)
 
 ### 手动启动
 
-启动 MySQL，在仓库根目录建库并启动后端。表结构由 Flyway 维护。
+启动已迁移的 PostgreSQL 开发库，在仓库根目录运行后端。
 
 ```bash
-mysql -u root -p < database/init_db.sql
-export SPRING_DATASOURCE_URL='jdbc:mysql://localhost:3306/pams_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false'
 mvn -f pams-backend/pom.xml spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
@@ -92,10 +102,9 @@ npm --prefix pams-web run dev
 
 ### Windows 启动脚本
 
-安装前端依赖并启动 MySQL，确保 `mysql` 和 `mysqladmin` 已加入 `PATH`。在仓库根目录打开 PowerShell 执行以下命令，脚本会创建 `pams_db` 并分别启动前后端。
+安装前端依赖并配置已迁移的 PostgreSQL 开发库。在仓库根目录打开 PowerShell 启动前后端。
 
 ```powershell
-$env:SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3306/pams_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false'
 .\start.bat
 ```
 
@@ -115,7 +124,7 @@ npm --prefix pams-web run build
 
 `feature` 分支推送以及以 `feature` 或 `main` 为目标的 PR 会自动运行 `Backend tests` 和 `Web tests and build`。后者先使用 `npm ci` 按锁文件安装依赖。在 GitHub 仓库的分支规则中将这两个检查设为必需状态检查，可要求它们通过后才能合并。 [CI 工作流](.github/workflows/ci.yml)
 
-运行完整 Playwright 测试前，先启动本地 MySQL 和 `dev` 后端。默认配置会在 `127.0.0.1:13000` 单独启动 Vite。部分 Windows 用例使用本机 Microsoft Edge。
+运行完整 Playwright 测试前，先启动 PostgreSQL 开发库和 `dev` 后端。默认配置会在 `127.0.0.1:13000` 单独启动 Vite。部分 Windows 用例使用本机 Microsoft Edge。
 
 ```bash
 cd pams-web
@@ -125,22 +134,16 @@ npm run test:e2e
 
 ## 部署
 
-PostgreSQL 预发使用独立的 Compose 项目、迁移任务和数据库角色。 [PostgreSQL 迁移与候选验收](scripts/postgresql/README.md)
-
-直接运行 `docker compose up` 时，前端默认发布到 `127.0.0.1:3000`。通过 `deploy.sh` 更新服务器时，前端默认发布到 `127.0.0.1:8080`。两种方式均可通过调用命令的环境变量或 `.env` 设置 `PAMS_WEB_PORT`，命令环境变量优先。宿主机 Nginx 示例的上游端口是 `8080`。使用其他端口时，请同步更新常规请求、WebSocket 和通知 SSE 的上游端口。 [容器内 Nginx 配置](pams-web/nginx.conf) · [宿主机 Nginx 配置](scripts/notification-acceptance/concerto-domain.conf)
-
-从使用 `8081` 的旧版首次升级时，请先在服务器的 `.env` 中设置 `PAMS_WEB_PORT=8081`，再执行 `./deploy.sh`。这样旧版脚本拉取新版 Compose 后，已安装的 Nginx 仍能转发。若要迁移到 `8080`，请在维护窗口内同时更新 `.env` 和宿主机 Nginx 的上游配置，运行部署脚本并重新加载 Nginx，然后通过域名验证 `/api/ping`。
-
-`main` 分支更新后，GitHub Actions 复用 CI 的后端测试、Web 单测和生产构建，通过后以完整提交 SHA 为标签推送两套镜像。使用 GHCR 预构建镜像时，在服务器的 `.env` 中设置 `PAMS_IMAGE_PREFIX=ghcr.io/ranrancoder/pams`，并配置独立生成的 `PAMS_JWT_SECRET`。`deploy.sh` 默认部署当前提交，也可通过 `PAMS_IMAGE_TAG` 固定到已发布的提交 SHA。旧配置中的 `PAMS_IMAGE_TAG=latest` 需移除。直接用 Compose 拉取预构建镜像时，请显式设置 `PAMS_IMAGE_TAG`。
+镜像工作流通过累计 CI 后发布后端、Web 和 Python 的 digest 清单。从已有 PostgreSQL Compose 项目的配置目录运行部署脚本，传入项目名、已通过预发的发布包和站点地址。
 
 ```bash
-./deploy.sh
+bash /opt/concerto/deploy.sh concerto /opt/releases/concerto-approved https://concerto.example.org
 ```
 
-配置上述 GHCR 前缀后，脚本会快进更新代码、拉取并启动镜像。 [部署脚本](deploy.sh) · [镜像发布工作流](.github/workflows/build-push-images.yml)
+更新应用前，按批准的迁移批次完成数据库迁移和恢复演练。部署脚本核验发布包、更新应用镜像并检查 `/api/ready`。端口通过目标环境的 `.env` 设置，`PAMS_WEB_PORT` 需匹配宿主机 Nginx 的上游端口。 [发布包与部署](scripts/release/README.md) · [宿主机 Nginx 配置](scripts/notification-acceptance/concerto-domain.conf)
 
-- 仓库中的 Flyway 迁移目前到 V74。升级存量实例前，备份数据库并在目标 MySQL 环境中验证迁移。 [V74 迁移](pams-backend/src/main/resources/db/migration/V74__no_class_schedule_publication.sql)
-- Compose 将 MySQL 数据、上传附件和自动生成的 AI 密钥分别保存在 `pams-mysql-data`、`pams-uploads`、`pams-ai-secrets` 卷中。备份组织 AI 配置时同时保留对应的加密主密钥。 [Compose 配置](docker-compose.yml)
+- PostgreSQL 结构由一次性 Flyway 任务更新，目前为 V80。已有数据库升级时沿用现有初始化记录。 [备份和恢复](scripts/postgresql/recovery.md)
+- PostgreSQL 数据、附件和自动生成的 AI 密钥保存在各自的 Compose 卷中。恢复时关联数据库恢复点、附件快照和加密密钥版本。 [Compose 配置](docker-compose.postgresql.yml)
 - SuperDoc 许可证通过 `VITE_SUPERDOC_LICENSE_KEY` 在前端构建时注入。Compose 本地构建读取根 `.env`，Vite 开发服务可在 `pams-web/.env.local` 中配置。更新部署许可证后需要重新构建前端。 [前端 Dockerfile](pams-web/Dockerfile)
 
 ## 技术栈与目录
@@ -150,12 +153,12 @@ PostgreSQL 预发使用独立的 Compose 项目、迁移任务和数据库角色
 | 路径 | 内容 |
 | --- | --- |
 | `pams-web/` | React 18、TypeScript 5.7、Vite 7、Ant Design 5、Zustand。使用 Vitest 和 Playwright 验证页面与交互 |
-| `pams-backend/` | Java 21、Spring Boot 4.0.2、Spring Data JPA 和 Spring Security。通过 MySQL 8 持久化业务数据，Flyway 管理迁移 |
-| `database/` | 本地建库和数据导入工具 |
-| `scripts/` | 演示数据、Concerto Agent 和通知专项验收 |
+| `pams-backend/` | Java 21、Spring Boot 4、PostgreSQL 18 和 Flyway，负责业务规则、权限和事务 |
+| `pams-ai/` | Python API 和 Worker，负责 Agent 任务、知识库与排班计算 |
+| `scripts/` | PostgreSQL 迁移与发布、演示数据、Concerto Agent 和通知专项验收 |
 | `docs/` | 业务操作、接口清单、设计和验收记录 |
 
-通知中心使用 SSE，Concerto Agent 事件与权限刷新使用 WebSocket（STOMP / SockJS）。生产 Web 镜像由 Nginx 提供前端并转发后端请求。 [API 接口清单](docs/API-inventory.md)
+通知中心和 Agent 流式输出使用 SSE，任务状态和权限刷新使用 WebSocket（STOMP / SockJS）。生产 Web 镜像由 Nginx 提供前端并转发后端请求。 [API 接口清单](docs/API-inventory.md)
 
 ## 文档
 

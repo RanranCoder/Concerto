@@ -29,15 +29,15 @@ import java.util.Map;
  *
  * <h3>时间选择</h3>
  * 凌晨 3:40：避开 08:30 的稿件截止提醒任务（{@code ArticleDeadlineTask}），
- * 也避开工作时间。全量重建会清空并重写全部分块，
- * 期间检索到的是"重建中"的中间态（部分源已重建、部分未），
- * 由于每篇文档都是先删后插，最坏情况是短暂少给几条 —— 方向安全，可接受。
+ * 也避开工作时间。Python 队列完成分块后，Java 在一个事务中切换索引。
  */
 @Slf4j
 @Component
 public class KnowledgeRebuildTask {
 
     private final KnowledgeIndexer indexer;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pams.module.knowledge.python.PythonKnowledgeRebuild python;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.jdbc.core.JdbcTemplate db;
     @org.springframework.beans.factory.annotation.Autowired
@@ -61,6 +61,10 @@ public class KnowledgeRebuildTask {
         Long previous=com.pams.common.OrgContext.get();com.pams.common.OrgContext.set(org);
         long t0 = System.currentTimeMillis();
         try {
+            if (python != null && python.enabledFor(org)) {
+                log.info("知识库每日重建已入队 org={} job={}", org, python.enqueue(org, null));
+                continue;
+            }
             Map<String, Integer> report = indexer.reindexAll();
             log.info("知识库每日兜底重建完成：{}（耗时 {}ms）", report, System.currentTimeMillis() - t0);
         } catch (Exception e) {

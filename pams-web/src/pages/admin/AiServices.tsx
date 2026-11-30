@@ -4,7 +4,7 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import FormSurface, { FormSection } from '@/components/form/FormSurface'
 import { errorText, InfoList, LoadError, Panel, StatusTag } from '@/components/admin/AdminSurface'
-import { activateProvider, deleteProvider, listProviders, resetProvider, saveProvider, testProvider,
+import { activateProvider, deleteProvider, listProviders, resetProvider, resetProviderStorage, saveProvider, testProvider,
   type ProviderDraft, type ProviderListing, type ProviderTest, type ProviderView } from '@/api/agentProviders'
 import './ai-services.css'
 
@@ -18,6 +18,7 @@ export default function AiServices({ onDirty }: { onDirty: (dirty: boolean) => v
   const [data, setData] = useState<ProviderListing>(), [loading, setLoading] = useState(true), [error, setError] = useState('')
   const [editing, setEditing] = useState<ProviderView | null>(), [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false), [testing, setTesting] = useState(false), [result, setResult] = useState<ProviderTest>()
+  const [resetting, setResetting] = useState(false)
   const [formError, setFormError] = useState(''), [form] = Form.useForm<ProviderDraft>()
   const revision = useRef(0), alive = useRef(true)
   const summaryEnabled = Form.useWatch('summaryEnabled', form)
@@ -94,6 +95,17 @@ export default function AiServices({ onDirty }: { onDirty: (dirty: boolean) => v
     catch (e) { message.error(reportError(e)); await reload() }
     finally { setBusy(false) }
   }
+  const resetStorage = () => modal.confirm({
+    title: '重置密钥存储？',
+    content: '仅在没有任何已保存的服务配置时可用。重置会清除数据库中的密钥指纹，并重新采用本机密钥文件或生成新密钥；请确认原密钥已无法找回。',
+    okText: '重置密钥存储', cancelText: '取消',
+    onOk: async () => {
+      setResetting(true)
+      try { await resetProviderStorage(); message.success('密钥存储已重置'); await reload() }
+      catch (e) { message.error(reportError(e)) }
+      finally { setResetting(false) }
+    },
+  })
   const active = data?.items.find(item => item.id === data.defaultId)
   return <div className="ai-services">
     <Panel title="当前 AI 服务" description="当前组织的 Concerto、知识库问答与协作任务共用此服务。">
@@ -111,7 +123,11 @@ export default function AiServices({ onDirty }: { onDirty: (dirty: boolean) => v
       </>}
     </Panel>
     {error && <LoadError message={error} retry={() => void reload()} />}
-    {data && !data.encryptionReady && <Alert showIcon type="warning" message="密钥存储尚未就绪" description="系统自动初始化未完成，请检查服务端存储状态。可以先新增并填写信息，存储恢复后重试。" />}
+    {data && !data.encryptionReady && <Alert showIcon type="warning" message="密钥存储尚未就绪"
+      description={data.items.length
+        ? '系统自动初始化未完成，请检查服务端存储状态。若原密钥已无法找回，请先删除已保存的服务配置，再重置密钥存储。'
+        : '系统自动初始化未完成，请检查服务端存储状态。可以先新增并填写信息，存储恢复后重试；若原密钥已无法找回，可重置密钥存储。'}
+      action={data.items.length ? undefined : <Button size="small" disabled={busy || testing || resetting} loading={resetting} onClick={resetStorage}>重置密钥存储</Button>} />}
     <Panel title="服务配置" description="填写支持 Responses 的服务地址和请求模型。" extra={<Space wrap><Button aria-label="刷新服务配置" icon={<ReloadOutlined />} disabled={busy || testing} loading={loading} onClick={() => void reload()} /><Button type="primary" icon={<PlusOutlined />} disabled={busy || testing} onClick={() => startEdit(null)}>新增服务</Button></Space>}>
       {loading && !data ? <Skeleton active /> : data?.items.length ? <div className="ai-service-list">{data.items.map(item => <article className="ai-service-record" key={item.id}>
         <div className="ai-service-record-heading"><strong>{item.displayName}</strong><Space wrap>{item.id === data.defaultId && <StatusTag tone="brand">默认服务</StatusTag>}<StatusTag tone={item.testStatus === 'PASSED' ? 'success' : item.testStatus === 'FAILED' ? 'danger' : 'neutral'}>{item.testStatus === 'PASSED' ? '测试通过' : item.testStatus === 'FAILED' ? '测试失败' : '未验证'}</StatusTag></Space></div>
@@ -124,7 +140,7 @@ export default function AiServices({ onDirty }: { onDirty: (dirty: boolean) => v
       </article>)}</div> : !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未添加 AI 服务，当前沿用部署配置。" />}
     </Panel>
     <FormSurface mode="drawer" width={640} title={editing ? '编辑 AI 服务' : '新增 AI 服务'} description="配置当前组织使用的 AI 服务，保存后可设为默认。" open={opened} forceRender onCancel={busy || testing ? undefined : close} closable={!busy && !testing} keyboard={!busy && !testing} footer={<div className="ai-service-editor-footer"><span>{dirty ? '有未保存的修改' : '修改后需保存'}</span><Space wrap><Button disabled={busy || testing} onClick={close}>取消</Button><Button loading={testing} disabled={busy} onClick={() => void test()}>测试连接</Button><Button type="primary" loading={busy} disabled={testing} onClick={() => void save()}>保存配置</Button></Space></div>}>
-      {data && !data.encryptionReady && !formError && <Alert showIcon type="warning" message="密钥存储尚未就绪" description="系统自动初始化未完成。可先填写信息，服务端存储恢复后重试。" />}
+      {data && !data.encryptionReady && !formError && <Alert showIcon type="warning" message="密钥存储尚未就绪" description="系统自动初始化未完成。可先填写信息，服务端存储恢复后重试；若原密钥已无法找回，请关闭表单并按页面提示重置密钥存储。" />}
       <Form form={form} layout="vertical" disabled={busy || testing} initialValues={blank} onValuesChange={changed} autoComplete="off">
         <FormSection title="服务信息" description="显示名称用于系统标识，请求模型 ID 原样发送给服务。">
           <Form.Item name="displayName" label="显示名称" rules={[{ required: true, whitespace: true, message: '请填写显示名称' }, { max: 50 }]}><Input maxLength={50} placeholder="例如：组织智能助手" /></Form.Item>

@@ -1,0 +1,10 @@
+**
+!contracts/
+!contracts/proto/
+!contracts/proto/**
+!pams-ai/
+!pams-ai/pyproject.toml
+!pams-ai/uv.lock
+!pams-ai/generate_proto.py
+!pams-ai/concerto_ai/
+!pams-ai/concerto_ai/*.py

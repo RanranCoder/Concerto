@@ -17,22 +17,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
-      mysql:
-        image: mysql:8.0
+      postgres:
+        image: postgres:18
         env:
-          MYSQL_ROOT_PASSWORD: s5-ci-ephemeral-only
-          MYSQL_DATABASE: pams_s5_ci
-          MYSQL_USER: s5_ci
-          MYSQL_PASSWORD: s5-ci-ephemeral-only
-        ports: ['3306:3306']
+          POSTGRES_DB: pams_s5_ci
+          POSTGRES_PASSWORD: s5-ci-admin-only
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+        ports:
+          - 5432
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -uroot -ps5-ci-ephemeral-only"
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d pams_s5_ci"
           --health-interval=5s --health-timeout=5s --health-retries=30
     env:
       PAMS_S5_ACCEPTANCE: 'true'
-      PAMS_S5_DB_URL: jdbc:mysql://127.0.0.1:3306/pams_s5_ci?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
-      PAMS_S5_DB_USER: s5_ci
-      PAMS_S5_DB_PASSWORD: s5-ci-ephemeral-only
+      PAMS_S5_DB_USER: pams_runtime
+      PAMS_S5_DB_PASSWORD: s5-ci-runtime-only
       PAMS_S5_LIVE: ${{ inputs.live && 'true' || 'false' }}
       PAMS_S5_BROWSER: ${{ inputs.browser && 'true' || 'false' }}
       PAMS_TEST_AGENT_PROVIDER: ${{ inputs.live && 'deepseek' || 'stub' }}
@@ -53,12 +52,27 @@ jobs:
         run: |
           if [ "$PAMS_S5_BROWSER" = true ] && [ "$PAMS_S5_LIVE" != true ]; then exit 1; fi
           if [ "$PAMS_S5_LIVE" = true ] && [ -z "$PAMS_AGENT_API_KEY" ]; then echo 'DEEPSEEK_API_KEY is required'; exit 1; fi
+      - name: Prepare isolated PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PAMS_PG_MIGRATION_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pams_s5_ci
+          PAMS_PG_MIGRATION_USER: pams_migrator
+          PAMS_PG_MIGRATION_PASSWORD: s5-ci-migrator-only
+        run: |
+          mvn -B -pl pams-backend -DskipTests package
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d pams_s5_ci < scripts/postgresql/provision.sql
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d pams_s5_ci \
+            -c "ALTER ROLE pams_migrator PASSWORD 's5-ci-migrator-only'" \
+            -c "ALTER ROLE pams_runtime PASSWORD 's5-ci-runtime-only'"
+          java -jar pams-backend/target/pams-backend-1.0.0.jar migrate-postgresql empty-seed
       - run: npm ci --no-audit --no-fund
         working-directory: pams-web
       - if: inputs.browser
         run: npx playwright install --with-deps chromium
         working-directory: pams-web
       - name: Run isolated acceptance
+        env:
+          PAMS_S5_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pams_s5_ci?currentSchema=pams&stringtype=unspecified
         run: mvn -B -pl pams-backend -am -Dtest=S5AcceptanceTest,S5ProcessRecoveryTest,S5BrowserIntegrationTest -Dsurefire.runOrder=alphabetical -Dsurefire.failIfNoSpecifiedTests=false test
       - uses: actions/upload-artifact@v4
         if: always()

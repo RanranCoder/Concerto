@@ -1,0 +1,205 @@
+openapi: 3.1.0
+info:
+  title: Concerto knowledge computation and rebuild
+  version: 1.0.0
+security:
+  - ComputeToken: []
+paths:
+  /internal/knowledge/v1/terms:
+    post:
+      operationId: computeTerms
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string, maxLength: 8192}
+      responses:
+        '200':
+          description: Ordered terms and phrases for parameterized SQL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens, phrases]
+                properties:
+                  tokens: {$ref: '#/components/schemas/Terms'}
+                  phrases: {$ref: '#/components/schemas/Terms'}
+  /internal/knowledge/v1/rank:
+    post:
+      operationId: computeRank
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidates, limit]
+              properties:
+                limit: {type: integer, minimum: 1, maximum: 512}
+                candidates:
+                  type: array
+                  maxItems: 1024
+                  items:
+                    type: object
+                    required: [group, score, weight, title_only]
+                    properties:
+                      group: {type: integer}
+                      score: {type: number, minimum: 0}
+                      weight: {type: number, minimum: 0}
+                      title_only: {type: boolean}
+      responses:
+        '200':
+          description: Ranked zero-based positions in the original list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Positions'}
+  /internal/knowledge/v1/citations:
+    post:
+      operationId: organizeCitations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [markers, count]
+              properties:
+                markers: {type: array, maxItems: 8192, items: {type: integer}}
+                count: {type: integer, minimum: 0, maximum: 512}
+      responses:
+        '200':
+          description: Distinct valid one-based citation numbers in first-use order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Positions'}
+  /internal/knowledge/v1/chunks:
+    post:
+      operationId: computeChunks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Sections'}
+      responses:
+        '200':
+          description: Ordered ranges in the normalized document sections.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Windows'}
+  /internal/agent-python/knowledge/v1/jobs/{id}/claim:
+    parameters: [{$ref: '#/components/parameters/JobId'}]
+    post:
+      operationId: claimRebuild
+      security: [{WorkerToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: './knowledge-dispatch-v1.schema.json'}
+      responses:
+        '200':
+          description: A lease scoped to this job and attempt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Lease'}
+        '409': {description: Invalid or already claimed delivery.}
+  /internal/agent-python/knowledge/v1/jobs/{id}/next:
+    parameters: [{$ref: '#/components/parameters/JobId'}]
+    post:
+      operationId: nextRebuildDocument
+      security: [{WorkerToken: []}]
+      requestBody: {$ref: '#/components/requestBodies/Lease'}
+      responses:
+        '200':
+          description: Next document position and normalized sections.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Sections'}
+                  - type: object
+                    required: [position]
+                    properties:
+                      position: {type: integer, minimum: 0}
+        '204': {description: All document results have been staged.}
+        '409': {description: Expired or unauthorized lease.}
+  /internal/agent-python/knowledge/v1/jobs/{id}/stage:
+    parameters: [{$ref: '#/components/parameters/JobId'}]
+    post:
+      operationId: stageRebuildDocument
+      security: [{WorkerToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Lease'}
+                - type: object
+                  required: [position, windows]
+                  properties:
+                    position: {type: integer, minimum: 0}
+                    windows: {$ref: '#/components/schemas/Windows'}
+      responses:
+        '204': {description: Validated result staged.}
+        '400': {description: Invalid chunk offsets.}
+        '409': {description: Expired or unauthorized lease or unknown document.}
+  /internal/agent-python/knowledge/v1/jobs/{id}/complete:
+    parameters: [{$ref: '#/components/parameters/JobId'}]
+    post:
+      operationId: completeRebuild
+      security: [{WorkerToken: []}]
+      requestBody: {$ref: '#/components/requestBodies/Lease'}
+      responses:
+        '200':
+          description: Indicates whether the index revision was activated. A stale source revision triggers recovery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [activated]
+                properties:
+                  activated: {type: boolean}
+        '409': {description: Expired or unauthorized lease or unfinished snapshot.}
+components:
+  securitySchemes:
+    ComputeToken: {type: http, scheme: bearer}
+    WorkerToken: {type: http, scheme: bearer}
+  parameters:
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  requestBodies:
+    Lease:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Lease'}
+  schemas:
+    Terms: {type: array, maxItems: 12, items: {type: string}}
+    Positions: {type: array, maxItems: 512, items: {type: integer}}
+    Sections:
+      type: object
+      required: [sections]
+      properties:
+        sections: {type: array, items: {type: string}}
+    Lease:
+      type: object
+      required: [lease_token]
+      properties:
+        lease_token: {type: string, format: uuid}
+    Windows:
+      type: array
+      maxItems: 500
+      items:
+        description: Zero-based section, start and exclusive end in Unicode code points.
+        type: array
+        minItems: 3
+        maxItems: 3
+        items: {type: integer, minimum: 0}

@@ -33,6 +33,7 @@ const stoppedStreams = new Set<string>()
 let requestTimer: ReturnType<typeof setTimeout> | undefined
 const receivedSeqs = new Set<number>()
 let streamCursor = 0
+let cursorStreamId: string | null = null
 let reconcilingVersion: number | undefined
 let uncertainSubmission: { version: number; deadline: number } | undefined
 
@@ -369,8 +370,10 @@ interface AgentState {
   sendMessage: (text: string) => Promise<void>
   stop: () => Promise<void>
 
-  /** WebSocket 收到过程事件时调用（useWebSocket 订阅 /user/queue/agent/stream） */
+  streamCursorFor: (streamId: string) => number
   applyStreamEvent: (e: AgentStreamEvent) => void
+  recoverStream: (streamId: string) => Promise<boolean>
+  endStreamAuthorization: (streamId: string) => void
   /** 任务完成事件（/user/queue/agent，AGENT_TASK_DONE） */
   applyTaskDone: (payload: Record<string, unknown>) => void
   applyArtifactEdit: (oldTaskId:number,result:{task:api.AgentTaskVO;run?:api.AgentRunView}) => void
@@ -828,6 +831,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       if (active) {
         receivedSeqs.clear()
         streamCursor = 0
+        cursorStreamId = active.streamId
         stoppedStreams.delete(active.streamId)
         outcomes.push({ ...emptyOutcome(), ...active, streaming: true })
       }
@@ -866,7 +870,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     const version = ++requestVersion
     const session = sessionVersion
     const requestId = createRequestId()
-    receivedSeqs.clear(); streamCursor = 0
+    receivedSeqs.clear(); streamCursor = 0; cursorStreamId = null
     if (requestTimer) clearTimeout(requestTimer)
 
     // 附加上下文必须在 set 之前取走：set 里会清空 pendingRefs，之后再读就是空数组
@@ -1017,11 +1021,11 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       ? {...o, executionState:'STOPPING', notice:{level:'info',text:'正在停止，等待执行状态确认。'}}:o) }))
     const version = requestVersion
     try {
+      const aborted = streamId ? (await api.agentAbort(streamId))?.aborted : false
       if (requestId) {
-        await api.abortAgentRequest(requestId)
+        if (!aborted) await api.abortAgentRequest(requestId)
         if (version === requestVersion) await get().reconcileConnection()
       } else {
-        await api.agentAbort(streamId!)
         if (version === requestVersion) set(s => ({ stopping:false, thinking:false, activeStreamId:null,
           outcomes:s.outcomes.map((o,i)=>i===s.outcomes.length-1?{...o,streaming:false,status:'stopped'}:o) }))
       }
@@ -1030,6 +1034,8 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
         ? {...o,notice:{level:'failed',text:'停止请求尚未确认，请重试停止或查看执行结果。'}}:o) }))
     }
   },
+
+  streamCursorFor: id => cursorStreamId === id ? streamCursor : 0,
 
   applyStreamEvent: (e) => {
     const current = get()
@@ -1040,12 +1046,17 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     }
     if (stoppedStreams.has(e.streamId)) return
     if (e.payload?.protocolVersion === 2 && !eventRequest) return
-    if (e.seq <= streamCursor || receivedSeqs.has(e.seq)) return
     if (!current.outcomes.at(-1)?.streaming) return
     if (current.outcomes.some(o => o.streamId === e.streamId && !o.streaming)) return
     if (current.activeStreamId && current.activeStreamId !== e.streamId) return
+    if (cursorStreamId !== e.streamId) {
+      cursorStreamId = e.streamId
+      receivedSeqs.clear()
+      streamCursor = 0
+    }
+    if (e.seq <= streamCursor || receivedSeqs.has(e.seq)) return
     receivedSeqs.add(e.seq)
-    while (receivedSeqs.has(streamCursor + 1)) streamCursor++
+    while (receivedSeqs.delete(streamCursor + 1)) streamCursor++
     // Keep only a bounded replay window. Reconnect can fall back to the saved message.
     if (receivedSeqs.size > 4096) {
       streamCursor=Math.max(streamCursor,Math.max(...receivedSeqs)-2048)
@@ -1143,10 +1154,47 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       // （见文件上方的 deltaBuffer / flushStreamDeltas）
       return next as AgentState
     })
-    if (e.type === 'MESSAGE_DONE' && typeof e.payload?.messageId === 'number' && reconcilingVersion !== requestVersion) {
+    if (['MESSAGE_DONE', 'ERROR', 'ABORTED'].includes(e.type) && reconcilingVersion !== requestVersion) {
       if (requestTimer) clearTimeout(requestTimer)
       requestTimer = setTimeout(() => { void get().reconcileConnection() }, 0)
     }
+  },
+
+  recoverStream: async streamId => {
+    const version = requestVersion
+    const cursor = get().streamCursorFor(streamId)
+    const replay = await api.agentStreamSince(streamId, cursor)
+    const stillCurrent = () => version === requestVersion && get().activeStreamId === streamId
+    if (!stillCurrent()) return false
+    await get().reconcileConnection()
+    if (!stillCurrent()) return false
+    if (!replay.requiresSnapshot) return true
+    if (!replay.lastSeq) return false
+    flushStreamDeltas()
+    deltaParts.clear()
+    deltaStream = null
+    cursorStreamId = streamId
+    streamCursor = replay.lastSeq
+    receivedSeqs.clear()
+    set(s => ({
+      deltaRound: null, timeline: [], pendingPlan: null,
+      outcomes: s.outcomes.map(o => o.streamId === streamId && o.streaming ? { ...o, reply: '' } : o),
+    }))
+    return true
+  },
+
+  endStreamAuthorization: streamId => {
+    const { activeStreamId, activeRequestId } = get()
+    if (activeStreamId !== streamId || !activeRequestId) return
+    requestVersion++
+    if (requestTimer) clearTimeout(requestTimer)
+    flushStreamDeltas()
+    deltaParts.clear()
+    deltaStream = null
+    set(s => ({
+      ...failedSubmission(s, activeRequestId, '请求权限已变化，请重新发起。'),
+      timeline: [], pendingPlan: null, deltaRound: null,
+    }))
   },
 
   /**
@@ -1218,15 +1266,6 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       const state = recoveredRun?.status ?? snapshot.status
       const generating = ['CREATED', 'RUNNING', 'STOPPING'].includes(snapshot.status)
       const message = generating ? null : snapshot.message
-      if (snapshot.streamId && !snapshot.cancelled && (generating || message)) {
-        try {
-          const replay = await api.agentStreamSince(snapshot.streamId, streamCursor)
-          if (!stillCurrent()) return
-          for (const event of replay.events) {
-            if (!replay.requiresSnapshot || event.type === 'MESSAGE_DONE') get().applyStreamEvent(event)
-          }
-        } catch { /* The stored snapshot still resolves a completed request. */ }
-      }
       if (!stillCurrent()) return
       const failed = ['FAILED', 'INTERRUPTED'].includes(snapshot.status)
       set(s => {
@@ -1277,7 +1316,9 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     } catch (error) {
       if (!stillCurrent() || !requestId) return
       const code = isAxiosError(error) ? error.response?.status : undefined
-      if (code === 403 || (code === 404 && uncertainSubmission?.version === version && Date.now() >= uncertainSubmission.deadline)) {
+      if (code === 403 && get().activeStreamId) {
+        get().endStreamAuthorization(get().activeStreamId!)
+      } else if (code === 403 || (code === 404 && uncertainSubmission?.version === version && Date.now() >= uncertainSubmission.deadline)) {
         set(state => failedSubmission(state, requestId, code === 403 ? '请求权限已变化，请重新发起。' : '未确认任务是否受理，请查看会话后重试。'))
       } else {
         requestTimer = setTimeout(() => { void get().reconcileConnection() }, 3000)
@@ -1356,7 +1397,10 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
   confirmPlan: async (planId, confirmToken) => {
     // V26：令牌随卡传入而非读全局 pendingPlan——历史恢复的确认卡（msg.plan）也要能确认
     // mode 一并带上：只读档位下后端会在可见性断言处拦下（前端也已禁用按钮，这里是第二道）
+    const version = requestVersion
+    const session = sessionVersion
     const task = await api.confirmAgentTask(planId, confirmToken, get().mode)
+    if (session !== sessionVersion) return
     if (task.runId) {
       await get().refreshRun(task.runId)
       void get().fetchConversations()
@@ -1385,6 +1429,13 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       pendingTaskCount: Math.max(0, s.pendingTaskCount - (s.outcomes.some(o => o.plan?.planId === planId) ? 1 : 0)),
     }))
     void get().fetchConversations()
+    const continuation = task.continuation
+    const current = get()
+    if (continuation && version === requestVersion && current.currentConversationId === continuation.conversationId
+        && !current.thinking && !current.messagesLoading
+        && !current.outcomes.some(outcome => outcome.streamId === continuation.streamId)) {
+      await current.selectConversation(continuation.conversationId)
+    }
   },
 
   cancelPlan: async (planId) => {
@@ -1439,7 +1490,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     sessionVersion++
     conversationListVersion++
     if (requestTimer) clearTimeout(requestTimer)
-    requestTimer=undefined; receivedSeqs.clear(); streamCursor=0; reconcilingVersion=undefined
+    requestTimer=undefined; receivedSeqs.clear(); streamCursor=0; cursorStreamId=null; reconcilingVersion=undefined
     deltaParts.clear();deltaStream=null;deltaStartSeq=0
     for (const timer of runTimers.values()) clearTimeout(timer)
     runTimers.clear()

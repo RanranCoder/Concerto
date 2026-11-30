@@ -1,4 +1,6 @@
 package com.pams.module.agent.service;
+
+import com.pams.support.S5Database;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.nio.file.*;
@@ -9,7 +11,9 @@ import static org.assertj.core.api.Assertions.*;
 class BatchSixProcessRecoveryTest {
     Process child(String phase,Path checkpoint,Path log)throws Exception{
         var p=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-Xmx384m","-Dfile.encoding=UTF-8","-cp",System.getProperty("surefire.test.class.path",System.getProperty("java.class.path")),BatchSixRuntimeProcess.class.getName(),phase,checkpoint.toString());
-        var env=p.environment();env.put("SPRING_DATASOURCE_URL",System.getenv("PAMS_S5_DB_URL"));env.put("SPRING_DATASOURCE_USERNAME",System.getenv("PAMS_S5_DB_USER"));env.put("SPRING_DATASOURCE_PASSWORD",System.getenv("PAMS_S5_DB_PASSWORD"));env.put("SPRING_DATASOURCE_DRIVER_CLASS_NAME","com.mysql.cj.jdbc.Driver");env.put("SPRING_FLYWAY_LOCATIONS","classpath:db/migration,classpath:db/migration-mysql");env.put("PAMS_TEST_AGENT_PROVIDER","stub");
+        String url = S5Database.requireBatchSixUrl(System.getenv("PAMS_S5_DB_URL"));
+        S5Database.configureChild(p.environment(), url);
+        p.environment().put("PAMS_TEST_AGENT_PROVIDER", "stub");
         return p.redirectErrorStream(true).redirectOutput(log.toFile()).start();
     }
     @Test void killedJvmRecoversPendingCommittedInFlightAndControlledNodes()throws Exception{

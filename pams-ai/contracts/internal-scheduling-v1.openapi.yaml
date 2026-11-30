@@ -1,0 +1,134 @@
+openapi: 3.1.0
+info:
+  title: Concerto internal scheduling computation
+  version: 1.0.0
+security: [{ServiceToken: []}]
+paths:
+  /internal/scheduling/v1/availability:
+    post:
+      operationId: computeAvailability
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Version'}
+                - type: object
+                  required: [max_week, busy]
+                  properties:
+                    max_week: {type: integer, minimum: 1, maximum: 30}
+                    busy: {$ref: '#/components/schemas/Calendar'}
+      responses:
+        '200':
+          description: Free week masks in the original participant and cell order.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Version'}
+                  - type: object
+                    required: [free]
+                    properties:
+                      free: {$ref: '#/components/schemas/Calendar'}
+        '401': {description: Invalid service identity.}
+        '422': {description: Unsupported or invalid input.}
+  /internal/scheduling/v1/activity:
+    post:
+      operationId: computeActivitySchedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Version'}
+                - type: object
+                  required: [semester_start, people_limit, slots, shifts]
+                  properties:
+                    semester_start: {type: [string, 'null'], format: date}
+                    people_limit: {type: integer, minimum: 0, description: Zero means unlimited.}
+                    slots:
+                      type: array
+                      maxItems: 4096
+                      items: {$ref: '#/components/schemas/Slot'}
+                    shifts:
+                      type: array
+                      maxItems: 20000
+                      items: {$ref: '#/components/schemas/Shift'}
+      responses:
+        '200':
+          description: One selection for each slot in request order.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Version'}
+                  - type: object
+                    required: [slots]
+                    properties:
+                      slots:
+                        type: array
+                        items: {$ref: '#/components/schemas/Selection'}
+        '401': {description: Invalid service identity.}
+        '422': {description: Unsupported input or missing first teaching week.}
+components:
+  securitySchemes:
+    ServiceToken: {type: http, scheme: bearer}
+  schemas:
+    Version:
+      type: object
+      required: [schema_version, input_version]
+      properties:
+        schema_version: {type: integer, const: 1}
+        input_version: {type: string, pattern: '^[a-f0-9]{64}$'}
+    Calendar:
+      type: array
+      maxItems: 10000
+      description: Per-person sequence of thirty cells in period then weekday order. Bit zero is teaching week 1.
+      items:
+        type: array
+        minItems: 30
+        maxItems: 30
+        items: {type: integer, minimum: 0, maximum: 1073741823}
+    Slot:
+      type: object
+      required: [day, start, end, candidates]
+      properties:
+        day: {type: string, format: date}
+        start: {type: integer, minimum: 0, description: Inclusive local nanoseconds since midnight.}
+        end: {type: integer, minimum: 1, description: Exclusive local nanoseconds since midnight.}
+        candidates:
+          type: array
+          maxItems: 20000
+          items:
+            type: object
+            required: [person, bound, weeks]
+            properties:
+              person: {type: integer, minimum: 0, description: Request-local ordinal.}
+              bound: {type: boolean}
+              weeks: {type: [string, 'null'], maxLength: 512}
+    Shift:
+      type: object
+      required: [day, start, end, blocks_slot, busy]
+      properties:
+        day: {type: string, format: date}
+        start: {type: [integer, 'null']}
+        end: {type: [integer, 'null']}
+        blocks_slot: {type: boolean}
+        busy: {$ref: '#/components/schemas/Ordinals'}
+    Ordinals: {type: array, items: {type: integer, minimum: 0}}
+    Selection:
+      type: object
+      required: [picked, unbound, conflicting, blocked, missing, reasons]
+      properties:
+        picked: {$ref: '#/components/schemas/Ordinals'}
+        unbound: {$ref: '#/components/schemas/Ordinals'}
+        conflicting: {$ref: '#/components/schemas/Ordinals'}
+        blocked: {type: boolean}
+        missing: {type: integer, minimum: 0}
+        reasons:
+          type: array
+          items:
+            type: string
+            enum: [UNBOUND, BUSY, EXISTING_SHIFT, INSUFFICIENT_CANDIDATES, NO_TIMETABLE]

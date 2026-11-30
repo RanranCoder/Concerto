@@ -22,7 +22,7 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
             from Schedule s, SchedulePerson p
             where p.scheduleId = s.id and p.orgId = s.orgId and p.userId in :personIds
               and s.id <> :id and s.status = 'PUBLISHED' and s.scheduleDate = :date
-              and s.startTime < :endTime and s.endTime > :startTime
+              and (s.startTime is null or s.endTime is null or s.startTime < :endTime and s.endTime > :startTime)
             """)
     long countRosterConflicts(
             @org.springframework.data.repository.query.Param("id") Long id,
@@ -30,6 +30,18 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
             @org.springframework.data.repository.query.Param("startTime") java.time.LocalTime startTime,
             @org.springframework.data.repository.query.Param("endTime") java.time.LocalTime endTime,
             @org.springframework.data.repository.query.Param("personIds") List<Long> personIds);
+    @org.springframework.data.jpa.repository.Query("""
+            select count(s.id) from Schedule s where s.id <> :id and s.activityId = :activityId
+              and s.scheduleType = 'ACTIVITY' and s.status = 'PUBLISHED' and s.scheduleDate = :date
+              and (s.startTime is null or s.endTime is null or s.startTime < :endTime and s.endTime > :startTime)
+            """)
+    long countActivityOverlaps(
+            @org.springframework.data.repository.query.Param("id") Long id,
+            @org.springframework.data.repository.query.Param("activityId") Long activityId,
+            @org.springframework.data.repository.query.Param("date") LocalDate date,
+            @org.springframework.data.repository.query.Param("startTime") java.time.LocalTime startTime,
+            @org.springframework.data.repository.query.Param("endTime") java.time.LocalTime endTime);
+
     List<Schedule> findByScheduleTypeAndStatus(String scheduleType, String status);
     List<Schedule> findByWeekNo(Integer weekNo);
     List<Schedule> findByActivityId(Long activityId);

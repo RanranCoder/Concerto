@@ -1,7 +1,6 @@
 package com.pams;
 
 import com.pams.config.PostgresqlMigration;
-import com.pams.migration.HistoricalImport;
 import java.util.Arrays;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -15,13 +14,8 @@ public class PartyAffairsManagementSystemApplication {
             PostgresqlMigration.run(Arrays.copyOfRange(args, 1, args.length));
             return;
         }
-        if (args.length > 0 && "import-mysql-history".equals(args[0])) {
-            HistoricalImport.run(Arrays.copyOfRange(args, 1, args.length));
-            return;
-        }
-        if (args.length > 0 && "open-postgresql-writes".equals(args[0])) {
-            HistoricalImport.openWrites(Arrays.copyOfRange(args, 1, args.length));
-            return;
+        if (args.length > 0 && !args[0].startsWith("--")) {
+            throw new IllegalArgumentException("Unknown command: " + args[0]);
         }
         SpringApplication.run(PartyAffairsManagementSystemApplication.class, args);
     }

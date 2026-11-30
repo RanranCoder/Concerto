@@ -67,6 +67,20 @@ class ProviderSecretsTest {
         var store=automatic();assertThat(store.available()).isFalse();
         Files.delete(directory.resolve("secrets"));assertThat(store.available()).isTrue();
     }
+    @Test void explicitResetRebuildsKeyOnlyWithoutCiphertext() throws Exception {
+        var first=automatic();assertThat(first.available()).isTrue();
+        String original=Files.readString(file);Files.delete(file);
+        var restarted=automatic();assertThat(restarted.available()).isFalse();
+        assertThat(restarted.reset()).isTrue();
+        assertThat(file).exists();assertThat(Files.readString(file)).isNotEqualTo(original);
+        assertThat(restarted.decrypt(restarted.encrypt("value"))).isEqualTo("value");
+    }
+    @Test void resetRefusesToRotateAKeyThatStillProtectsCiphertext() {
+        var store=automatic();assertThat(store.available()).isTrue();
+        db.update("insert into agent_provider_config(org_id,display_name,protocol,base_url,model_id,api_key_ciphertext) values(1,'keep','openai_responses','https://ai.example.com/v1','model',?)",store.encrypt("secret"));
+        assertThat(store.reset()).isFalse();
+        assertThat(store.decrypt(db.queryForObject("select api_key_ciphertext from agent_provider_config",String.class))).isEqualTo("secret");
+    }
     @Test void existingCiphertextRequiresItsOriginalKeyBeforeRegisteringFingerprint() {
         String key=Base64.getEncoder().encodeToString(new byte[32]);
         String encrypted=new ProviderSecrets(key).encrypt("legacy-api-key");

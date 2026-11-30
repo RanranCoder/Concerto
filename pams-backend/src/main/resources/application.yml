@@ -3,29 +3,15 @@ server:
 
 spring:
   profiles:
+    default: postgresql
     group:
+      dev: postgresql
       postgresql-candidate: postgresql
   application:
     name: pams-backend
   config:
-    # 让应用**自己**读仓库根的 .env（KEY=VALUE 与 properties 同形，故用 [.properties] 指定解析器）。
-    #
-    # 为什么需要：IDEA 的 Run Configuration 不读 .env，`mvn spring-boot:run` 也不读（pom 里没有 dotenv 依赖），
-    # 只有 start.bat 会载入 —— 三条启动路径的行为不一致，IDE 里就永远降级成 stub，
-    # 前端表现为「永远是规则模式」，与密钥/网络无关（start.bat 第 4-8 行注释记的同一个坑）。
-    #
-    # 为什么两个相对路径都写：CWD 可能是模块根（IDE 默认；mvn 在 pams-backend 下跑 → ../.env），
-    # 也可能是仓库根（mvn -f pams-backend/pom.xml 从根跑 → ./.env）。
-    #
-    # optional: 缺文件时跳过而不是启动失败 —— docker/CI 是直接注入环境变量，根本没有这个文件。
-    # 优先级不变：环境变量仍优先（AgentProperties.resolveApiKey 先读 System.getenv，
-    # 再回落到这里导入的 pams.agent.api-key 占位值）。
+    # IDE、Maven 和 JAR 可从仓库根或模块目录启动。环境变量优先于本地 .env。
     import: optional:file:../.env[.properties],optional:file:./.env[.properties]
-  datasource:
-    url: jdbc:mysql://localhost:3306/pams_concerto_demo?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
-    username: root
-    password: ${DB_PASSWORD:root}
-    driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     hibernate:
       ddl-auto: none
@@ -35,22 +21,27 @@ spring:
         format_sql: true
         # 多租户判别器（A3）：标了 @TenantId 的实体按 OrgContext 自动过滤/回填
         tenant_identifier_resolver: com.pams.config.OrgTenantIdentifierResolver
-  flyway:
-    enabled: true
-    # db/migration = 双库通用迁移；db/migration-mysql = MySQL 专有迁移（如 V25 动态 DDL）。
-    # 测试 profile 用 db/migration-h2 对应实现（见下方 test 段）。
-    locations: classpath:db/migration,classpath:db/migration-mysql
-    # pams_db 已由 Task 2 建表（非空但无 history 表）。baseline-on-migrate + baseline-version=0
-    # 让 Flyway 在空历史上建 baseline(0) 后真实执行 V1（DDL 全部 IF NOT EXISTS，幂等安全），
-    # 从而在运行时校验 DDL 兼容性。
-    baseline-on-migrate: true
-    baseline-version: 0
   servlet:
     multipart:
       max-file-size: 100MB
       max-request-size: 200MB
+  data:
+    redis:
+      host: ${PAMS_REDIS_HOST:localhost}
+      port: ${PAMS_REDIS_PORT:6379}
+      username: ${PAMS_REDIS_USER:}
+      password: ${PAMS_REDIS_PASSWORD:}
+      connect-timeout: 200ms
+      timeout: 300ms
+      repositories:
+        enabled: false
+      ssl:
+        enabled: ${PAMS_REDIS_TLS:false}
 
 pams:
+  redis:
+    enabled: ${PAMS_REDIS_ENABLED:false}
+    namespace: ${PAMS_REDIS_NAMESPACE:local}
   jwt:
     # 签名密钥：生产链路（docker-compose/deploy.sh）强制经 PAMS_JWT_SECRET 注入；
     # 本地 IDEA/mvn 直跑未设置时，回退为每次启动随机生成的密钥（重启后需重新登录，本地可接受），
@@ -99,7 +90,10 @@ spring:
     password: ""
   flyway:
     # H2 走 db/migration-h2（V25 的 H2 分支），避免 MySQL 专有动态 DDL 在 H2 上失败。
+    enabled: true
     locations: classpath:db/migration,classpath:db/migration-h2
+    baseline-on-migrate: true
+    baseline-version: 0
 pams:
   jwt:
     secret: test-only-jwt-secret-0123456789abcdef0123456789abcdef

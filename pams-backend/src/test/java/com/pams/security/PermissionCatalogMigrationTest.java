@@ -14,27 +14,12 @@ import org.junit.jupiter.api.Test;
 class PermissionCatalogMigrationTest {
   @Test
   void upgradesExistingRolesWithoutRewritingTheirPublishedHistory() throws Exception {
-    String external = System.getenv("PAMS_PERMISSION_TEST_URL");
-    String url =
-        external == null
-            ? "jdbc:h2:mem:permission_catalog_migration;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
-            : external;
-    if (external != null
-        && !external.matches(
-            "jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/pams_permission_validation_[a-zA-Z0-9_]+\\?.*"))
-      throw new IllegalArgumentException("迁移测试只允许独立 pams_permission_validation_ 数据库");
-    String user =
-        external == null
-            ? "sa"
-            : Objects.requireNonNull(System.getenv("PAMS_PERMISSION_TEST_USER"));
-    String password =
-        external == null
-            ? ""
-            : Objects.requireNonNull(System.getenv("PAMS_PERMISSION_TEST_PASSWORD"));
-    String vendor = external == null ? "classpath:db/migration-h2" : "classpath:db/migration-mysql";
+    String url = "jdbc:h2:mem:permission_catalog_migration;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+    String user = "sa";
+    String password = "";
     Flyway.configure()
         .dataSource(url, user, password)
-        .locations("classpath:db/migration", vendor)
+        .locations("classpath:db/migration", "classpath:db/migration-h2")
         .target("46")
         .load()
         .migrate();
@@ -179,7 +164,7 @@ class PermissionCatalogMigrationTest {
       db.update("UPDATE sys_role SET config_version=config_version-1 WHERE id=?", role);
       Flyway.configure()
           .dataSource(url, user, password)
-          .locations("classpath:db/migration", vendor)
+          .locations("classpath:db/migration", "classpath:db/migration-h2")
           .target("71") // V72 adds permissions and deliberately invalidates the V47 rollback fingerprint.
           .load()
           .migrate();

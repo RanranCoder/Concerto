@@ -18,18 +18,26 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class NotificationOutboxWorker {
   @org.springframework.beans.factory.annotation.Autowired
   private NotificationPolicyService policies;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private NotificationDispatchStore dispatch;
   private static final Logger log=LoggerFactory.getLogger(NotificationOutboxWorker.class);
   private final JdbcTemplate db;private final NotificationRepository messages;
   private final NotificationVisibility visibility;private final NotificationStreamRegistry streams;
-  private final TransactionTemplate tx;private final Environment environment;
+  private final TransactionTemplate tx;private final TransactionTemplate dispatchTx;
+  private final Environment environment;
   public NotificationOutboxWorker(JdbcTemplate db,NotificationRepository messages,NotificationVisibility visibility,
       NotificationStreamRegistry streams,PlatformTransactionManager manager,Environment environment) {
     this.db=db;this.messages=messages;this.visibility=visibility;this.streams=streams;this.environment=environment;
     tx=new TransactionTemplate(manager);tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    dispatchTx=new TransactionTemplate(manager);
+    dispatchTx.setTimeout(30);
   }
   @Scheduled(fixedDelayString="${pams.notification.poll-ms:1000}",initialDelay=3000)
   public void scheduled(){if(!environment.matchesProfiles("test"))tick();}
-  public synchronized void tick(){process("notification_outbox",false);process("notification_delivery",true);}
+  public synchronized void tick(){
+    if(dispatch==null)process("notification_outbox",false);
+    process("notification_delivery",true);
+  }
   private void process(String table,boolean delivery) {
     // Deliberate cross-tenant metadata scan. Business reads start in a new tenant transaction below.
     var rows=db.queryForList("SELECT id,org_id,attempts FROM "+table+" WHERE (status='PENDING' OR status='PROCESSING') "
@@ -47,7 +55,7 @@ public class NotificationOutboxWorker {
       Long previous=OrgContext.get();OrgContext.set(org);
       try {
         if(delivery)deliver(id,org,lease);
-        else tx.executeWithoutResult(s->materialize(id,org,lease));
+        else tx.executeWithoutResult(s->materialize(id,org,lease,null,null));
       } catch(Exception e) {
         log.warn("通知处理失败，保留重试 table={} id={} error={}",table,id,e.getClass().getSimpleName());
         int attempt=((Number)row.get("attempts")).intValue()+1;
@@ -57,8 +65,22 @@ public class NotificationOutboxWorker {
       } finally {if(previous==null)OrgContext.clear();else OrgContext.set(previous);}
     }
   }
-  private void materialize(long id,long org,String lease) {
-    var rows=db.queryForList("SELECT message_id FROM notification_outbox WHERE id=? AND org_id=? AND lease_token=? FOR UPDATE",id,org,lease);
+  void materializeDispatched(NotificationDispatchEvent event, NotificationDispatchStore.Lease lease) {
+    Long previous=OrgContext.get();
+    OrgContext.set(event.orgId());
+    try {
+      dispatchTx.executeWithoutResult(status -> materialize(event.jobId(),event.orgId(),lease.token(),event.version(),lease.attempt()));
+    } finally {
+      if(previous==null)OrgContext.clear();else OrgContext.set(previous);
+    }
+  }
+
+  private void materialize(long id,long org,String lease,Long version,Integer attempt) {
+    String activeDispatch = version==null ? "" :
+        " AND status='LEASED' AND dispatch_version=? AND attempts=? AND lease_until>clock_timestamp()";
+    Object[] claim = version==null ? new Object[]{id,org,lease} : new Object[]{id,org,lease,version,attempt};
+    var rows=db.queryForList("SELECT message_id FROM notification_outbox WHERE id=? AND org_id=? AND lease_token=?"
+        +activeDispatch+" FOR UPDATE",claim);
     if(rows.isEmpty())return;
     long message=((Number)rows.getFirst().get("message_id")).longValue();
     var n=messages.findById(message).orElseThrow();
@@ -76,7 +98,13 @@ public class NotificationOutboxWorker {
         +SqlDialect.insertOnce(db,"org_id,message_id,user_id","user_id"),org,message,uid);
     }
     if(duplicate>0)db.update("INSERT INTO notification_metric(org_id,metric_key,total_value) VALUES(?,'inbox_duplicate_hits',?)" + SqlDialect.upsert(db,"org_id,metric_key","total_value=notification_metric.total_value+?"),org,duplicate,duplicate);
-    db.update("UPDATE notification_outbox SET status='COMPLETED',lease_token=NULL,lease_until=NULL,last_error=NULL,completed_at=CURRENT_TIMESTAMP,recipient_count=?,skipped_count=? WHERE id=? AND org_id=? AND lease_token=?",recipients.size(),skipped,id,org,lease);
+    var completion = new ArrayList<Object>();
+    completion.add(recipients.size());
+    completion.add(skipped);
+    completion.addAll(Arrays.asList(claim));
+    int complete=db.update("UPDATE notification_outbox SET status='COMPLETED',lease_token=NULL,lease_until=NULL,last_error=NULL,completed_at=CURRENT_TIMESTAMP,recipient_count=?,skipped_count=? WHERE id=? AND org_id=? AND lease_token=?"
+        +activeDispatch,completion.toArray());
+    if(complete!=1)throw new IllegalStateException("Notification execution lease is no longer valid");
   }
   private void deliver(long id,long org,String lease) {
     var rows=db.queryForList("SELECT user_id FROM notification_delivery WHERE id=? AND org_id=? AND lease_token=?",id,org,lease);

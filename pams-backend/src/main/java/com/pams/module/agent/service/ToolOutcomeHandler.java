@@ -76,8 +76,8 @@ public class ToolOutcomeHandler {
         if (ctx.getRunId() == null && ctx.getStreamId() != null && ctx.getLoginUser() != null) {
             String stream = ctx.getStreamId();
             publisher.publish(ctx.getLoginUser().getUsername(), pending.plan() != null
-                ? AgentStreamEvent.planReady(stream,publisher.nextSeq(stream),pending.plan().toJson())
-                : AgentStreamEvent.inputNeeded(stream,publisher.nextSeq(stream),pending.form()));
+                ? AgentStreamEvent.planReady(stream,0,pending.plan().toJson())
+                : AgentStreamEvent.inputNeeded(stream,0,pending.form()));
         }
         return pending;
     }

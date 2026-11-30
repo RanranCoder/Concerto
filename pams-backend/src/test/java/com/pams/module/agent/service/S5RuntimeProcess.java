@@ -24,14 +24,14 @@ import java.util.*;
 public class S5RuntimeProcess {
     public static void main(String[] args) throws Exception {
         String url=System.getenv("SPRING_DATASOURCE_URL");
-        boolean postgres=S5Database.postgresql(url);
+        S5Database.requireUrl(url);
         String phase=args[0];
         var app=SpringApplication.run(PartyAffairsManagementSystemApplication.class,
             "--spring.profiles.active=test","--server.port="+("serve".equals(phase)?"18080":"0"),
             "--pams.agent.thinking=false","--pams.agent.max-tokens=2048","--pams.agent.timeout-ms=60000",
             "--pams.agent.max-tool-iterations=4","--logging.level.root=WARN","--spring.main.banner-mode=off");
         if("serve".equals(phase)) {
-            String database=app.getBean(JdbcTemplate.class).queryForObject(postgres?"select current_database()":"select database()",String.class);
+            String database=app.getBean(JdbcTemplate.class).queryForObject("select current_database()",String.class);
             Files.writeString(Path.of(args[1]),new ObjectMapper().writeValueAsString(Map.of("database",database,"pid",ProcessHandle.current().pid(),"port",18080)));
             return;
         }

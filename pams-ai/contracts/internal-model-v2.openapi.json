@@ -1,0 +1,524 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Concerto AI model contracts",
+    "version": "2.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://backend:8444"
+    }
+  ],
+  "security": [
+    {
+      "serviceToken": []
+    }
+  ],
+  "paths": {
+    "/internal/agent-python/jobs/{id}/claim": {
+      "post": {
+        "operationId": "claim",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Delivery"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ModelDelivery"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No claim available"
+          },
+          "400": {
+            "description": "Invalid contract"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or provider configuration changed"
+          },
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Lease"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ModelLease"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/agent-python/jobs/{id}/renew": {
+      "$ref": "internal-v1.openapi.json#/paths/~1internal~1agent-python~1jobs~1{id}~1renew"
+    },
+    "/internal/agent-python/jobs/{id}/progress": {
+      "$ref": "internal-v1.openapi.json#/paths/~1internal~1agent-python~1jobs~1{id}~1progress"
+    },
+    "/internal/agent-python/jobs/{id}/credential": {
+      "$ref": "internal-v1.openapi.json#/paths/~1internal~1agent-python~1jobs~1{id}~1credential"
+    },
+    "/internal/agent-python/jobs/{id}/complete": {
+      "$ref": "internal-v1.openapi.json#/paths/~1internal~1agent-python~1jobs~1{id}~1complete"
+    },
+    "/internal/agent-python/health": {
+      "$ref": "internal-v1.openapi.json#/paths/~1internal~1agent-python~1health"
+    },
+    "/internal/health": {
+      "$ref": "internal-v1.openapi.json#/paths/~1internal~1health"
+    },
+    "/internal/agent-python/jobs/{id}/model-turn": {
+      "post": {
+        "operationId": "model-turn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTurn"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or model unavailable"
+          }
+        }
+      }
+    },
+    "/internal/agent-python/jobs/{id}/model-tool": {
+      "post": {
+        "operationId": "model-tool",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolCall"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Worker identity required"
+          },
+          "409": {
+            "description": "Attempt fenced or model unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Delivery": {
+        "$ref": "internal-v1.openapi.json#/components/schemas/Delivery"
+      },
+      "Lease": {
+        "$ref": "internal-v1.openapi.json#/components/schemas/Lease"
+      },
+      "LeaseProof": {
+        "$ref": "internal-v1.openapi.json#/components/schemas/LeaseProof"
+      },
+      "Health": {
+        "$ref": "internal-v1.openapi.json#/components/schemas/Health"
+      },
+      "Completion": {
+        "$ref": "internal-v1.openapi.json#/components/schemas/Completion"
+      },
+      "Credential": {
+        "$ref": "internal-v1.openapi.json#/components/schemas/Credential"
+      },
+      "ContextMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "enum": [
+              "USER",
+              "ASSISTANT"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ContextMessage",
+        "type": "object"
+      },
+      "ModelConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/ModelCredential"
+          },
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Addresses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credential",
+          "addresses"
+        ],
+        "title": "ModelConnection",
+        "type": "object"
+      },
+      "ModelCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "protocol": {
+            "enum": [
+              "openai_responses",
+              "openai_chat_completions"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "protocol",
+          "base_url",
+          "model",
+          "api_key"
+        ],
+        "title": "ModelCredential",
+        "type": "object"
+      },
+      "ToolSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "parameters"
+        ],
+        "title": "ToolSpec",
+        "type": "object"
+      },
+      "ModelTurn": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/ModelConnection"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/ContextMessage"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolSpec"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection",
+          "history",
+          "summary",
+          "tools"
+        ],
+        "title": "ModelTurn",
+        "type": "object"
+      },
+      "ModelLease": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "minimum": 1,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "lease_token": {
+            "format": "uuid",
+            "title": "Lease Token",
+            "type": "string"
+          },
+          "input_version": {
+            "maximum": 2,
+            "minimum": 2,
+            "title": "Input Version",
+            "type": "integer"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "renew_after_seconds": {
+            "maximum": 40,
+            "minimum": 2,
+            "title": "Renew After Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt",
+          "lease_token",
+          "input_version",
+          "prompt",
+          "renew_after_seconds"
+        ],
+        "title": "ModelLease",
+        "type": "object"
+      },
+      "ModelDelivery": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "dispatch_version": {
+            "minimum": 1,
+            "title": "Dispatch Version",
+            "type": "integer"
+          },
+          "org_id": {
+            "minimum": 1,
+            "title": "Org Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "agent.chat.model",
+            "title": "Type",
+            "type": "string"
+          },
+          "schema_version": {
+            "maximum": 2,
+            "minimum": 2,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "trace_id": {
+            "format": "uuid",
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "job_id",
+          "dispatch_version",
+          "org_id",
+          "type",
+          "schema_version",
+          "trace_id"
+        ],
+        "title": "ModelDelivery",
+        "type": "object"
+      },
+      "ModelInput": {
+        "type": "object",
+        "properties": {
+          "lease": {
+            "$ref": "#/components/schemas/LeaseProof"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "lease"
+        ],
+        "additionalProperties": false
+      },
+      "ToolCall": {
+        "type": "object",
+        "properties": {
+          "lease": {
+            "$ref": "#/components/schemas/LeaseProof"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "arguments": {
+            "type": "object",
+            "maxProperties": 10,
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        },
+        "required": [
+          "lease",
+          "name",
+          "arguments"
+        ],
+        "additionalProperties": false
+      },
+      "ToolOutput": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "waiting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "content",
+          "waiting"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

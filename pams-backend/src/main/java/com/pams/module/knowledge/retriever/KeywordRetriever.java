@@ -1,6 +1,8 @@
 package com.pams.module.knowledge.retriever;
 
+import com.pams.common.OrgContext;
 import com.pams.module.agent.core.ToolContext;
+import com.pams.module.knowledge.python.PythonKnowledgeClient;
 import com.pams.module.knowledge.source.KnowledgeSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,9 @@ public class KeywordRetriever implements KnowledgeRetriever {
     /** T2 标题命中的固定基础分（乘源权重之前） */
     public static final double T2_TITLE_SCORE = 0.4;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PythonKnowledgeClient python;
+
     private final ChunkSearchRepository search;
     private final KnowledgeSearchMode mode;
     private final Map<String, Double> weights = new LinkedHashMap<>();
@@ -62,24 +67,48 @@ public class KeywordRetriever implements KnowledgeRetriever {
         if (query == null || query.isBlank() || topK <= 0) return List.of();
 
         int t1Limit = Math.max(topK * 2, 20);
-        List<ScoredChunk> t1 = mode.fulltextAvailable()
-                ? search.fulltextT1(query, ctx, t1Limit)
-                : search.likeT1(query, ctx, t1Limit);
-
-        // T2 取更小的配额：它的定位是"补充线索"，不该占据 TopK 的主要位置
-        List<ScoredChunk> t2 = search.titleMatchT2(query, ctx, Math.max(topK / 2, 3));
+        int t2Limit = Math.max(topK / 2, 3);
+        boolean usePython = python != null && python.enabledFor(OrgContext.getOrDefault());
+        var terms = usePython ? python.terms(query) : null;
+        List<ScoredChunk> t1;
+        List<ScoredChunk> t2;
+        if (terms == null) {
+            t1 = mode.fulltextAvailable() ? search.fulltextT1(query, ctx, t1Limit) : search.likeT1(query, ctx, t1Limit);
+            t2 = search.titleMatchT2(query, ctx, t2Limit);
+        } else {
+            t1 = mode.fulltextAvailable() ? search.fulltextT1(query, ctx, t1Limit, terms)
+                    : search.likeT1(terms.tokens(), ctx, t1Limit);
+            t2 = search.titleMatchT2(terms.tokens(), ctx, t2Limit);
+        }
 
         List<ScoredChunk> merged = new ArrayList<>(t1.size() + t2.size());
-        for (ScoredChunk c : t1) merged.add(c.withScore(c.score() * weightOf(c.sourceType())));
-        for (ScoredChunk c : t2) {
-            merged.add(c.withScore(T2_TITLE_SCORE * weightOf(c.sourceType())));
+        List<PythonKnowledgeClient.Candidate> candidates = new ArrayList<>();
+        Map<String, Integer> groups = new LinkedHashMap<>();
+        for (boolean titleOnly : new boolean[]{false, true}) {
+            for (ScoredChunk chunk : titleOnly ? t2 : t1) {
+                double score = titleOnly ? T2_TITLE_SCORE : chunk.score();
+                double weight = weightOf(chunk.sourceType());
+                merged.add(chunk.withScore(score * weight));
+                if (usePython) {
+                    int group = groups.computeIfAbsent(key(chunk), ignored -> groups.size());
+                    candidates.add(new PythonKnowledgeClient.Candidate(group, score, weight, titleOnly));
+                }
+            }
+        }
+        if (usePython && !candidates.isEmpty()) {
+            var ranked = python.rank(candidates, topK);
+            var seen = new java.util.HashSet<Integer>();
+            if (ranked != null && ranked.size() == Math.min(groups.size(), topK) && ranked.stream().allMatch(
+                    i -> i != null && i >= 0 && i < candidates.size() && seen.add(candidates.get(i).group()))) {
+                return ranked.stream().map(merged::get).toList();
+            }
         }
 
         // 同源去重：同一个 (sourceKey, seq) 只保留最高分。
         // D12 之后源变多，同一份内容被两个源收录的概率上升（方案 R9）
         Map<String, ScoredChunk> best = new LinkedHashMap<>();
         for (ScoredChunk c : merged) {
-            String key = c.sourceKey() + "#" + c.seq();
+            String key = key(c);
             ScoredChunk old = best.get(key);
             if (old == null || c.score() > old.score()) best.put(key, c);
         }
@@ -88,6 +117,10 @@ public class KeywordRetriever implements KnowledgeRetriever {
                 .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
                 .limit(topK)
                 .toList();
+    }
+
+    private String key(ScoredChunk chunk) {
+        return chunk.sourceKey() + "#" + chunk.seq();
     }
 
     private double weightOf(String sourceType) {

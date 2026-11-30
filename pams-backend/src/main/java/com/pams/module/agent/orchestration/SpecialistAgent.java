@@ -105,8 +105,7 @@ public class SpecialistAgent {
                     invocations.add(new ToolInvocation(call.name(),call.name(),"DENIED","工具不可用或超出专家作用域",0));
                     messages.add(LlmProvider.ChatMessage.toolResult(call.id(),"工具不可用或超出专家作用域")); state="FAILED"; continue;
                 }
-                int startSeq = publisher.nextSeq(streamId);
-                emit(ctx,streamId,AgentStreamEvent.toolStart(streamId,startSeq,tool.name(),tool.runningLabel()));
+                int startSeq = emit(ctx, streamId, AgentStreamEvent.toolStart(streamId, 0, tool.name(), tool.runningLabel()));
                 long start=System.currentTimeMillis();
                 ToolResult result;
                 try { result=ToolOutcomeHandler.execute(toolRegistry,ctx,call); }
@@ -134,7 +133,7 @@ public class SpecialistAgent {
                     pending = outcomes.prepare(ctx, tool, result, call);
                 } finally {
                     ToolCallDisplay.attach(row, tool, result, pending, policy);
-                    emit(ctx, streamId, AgentStreamEvent.toolEnd(streamId, publisher.nextSeq(streamId), startSeq, row));
+                    emit(ctx, streamId, AgentStreamEvent.toolEnd(streamId, 0, startSeq, row));
                 }
                 if(pending.waiting()) return new Result(agent,safe,invocations,pending.form()!=null?"WAITING_INPUT":"WAITING_CONFIRM",
                     provider,degraded,sensitivity,pending.plan(),pending.form(),refs,rows);
@@ -154,7 +153,8 @@ public class SpecialistAgent {
     }
     private boolean aborted(String stream) { return stream!=null && publisher.isAborted(stream); }
     private String rolePrompt(String agent) { return registry.byName(agent).map(AgentDefinition::getRolePrompt).filter(Objects::nonNull).orElse("你是组织工作助手。"); }
-    private void emit(ToolContext ctx,String stream,AgentStreamEvent event) {
-        if(stream!=null && ctx.getLoginUser()!=null) publisher.publish(ctx.getLoginUser().getUsername(),event.withContext(ctx));
+    private int emit(ToolContext ctx, String stream, AgentStreamEvent event) {
+        if (stream == null || ctx.getLoginUser() == null) return 0;
+        return publisher.publish(ctx.getLoginUser().getUsername(), event.withContext(ctx));
     }
 }

@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package concerto.contracts.indexing.v1;
+
+import "concerto/contracts/knowledge/v1/knowledge.proto";
+
+option java_multiple_files = true;
+option java_package = "com.pams.contracts.indexing.v1";
+
+service IndexWorkerService {
+  rpc ClaimJob(ClaimJobRequest) returns (ClaimJobResponse);
+  rpc NextDocument(NextDocumentRequest) returns (NextDocumentResponse);
+  rpc StageDocument(StageDocumentRequest) returns (StageDocumentResponse);
+  rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
+  rpc FailJob(FailJobRequest) returns (FailJobResponse);
+}
+
+message ClaimJobRequest {
+  string job_id = 1;
+  string event_id = 2;
+  int64 org_id = 3;
+  int64 dispatch_version = 4;
+  uint32 dispatch_schema_version = 5;
+}
+
+message IndexLease {
+  // UUIDs. Lease token is a secret.
+  string job_id = 1;
+  string lease_token = 2;
+}
+
+message ClaimJobResponse {
+  IndexLease lease = 1;
+}
+
+message NextDocumentRequest {
+  IndexLease lease = 1;
+}
+
+message DocumentSections {
+  uint32 position = 1;
+  repeated string sections = 2;
+}
+
+message NextDocumentResponse {
+  // Absent at the end of the fixed input snapshot.
+  DocumentSections document = 1;
+}
+
+message StageDocumentRequest {
+  IndexLease lease = 1;
+  uint32 position = 2;
+  repeated concerto.contracts.knowledge.v1.ChunkWindow windows = 3;
+}
+
+message StageDocumentResponse {}
+
+message CompleteJobRequest {
+  IndexLease lease = 1;
+}
+
+message CompleteJobResponse {
+  bool activated = 1;
+}
+
+enum IndexFailureReason {
+  INDEX_FAILURE_REASON_UNSPECIFIED = 0;
+  INDEX_FAILURE_REASON_COMPUTATION_FAILED = 1;
+  INDEX_FAILURE_REASON_INPUT_REJECTED = 2;
+}
+
+message FailJobRequest {
+  IndexLease lease = 1;
+  IndexFailureReason reason = 2;
+}
+
+message FailJobResponse {}

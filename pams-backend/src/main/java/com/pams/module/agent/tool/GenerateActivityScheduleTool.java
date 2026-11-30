@@ -173,23 +173,23 @@ public class GenerateActivityScheduleTool implements WriteAgentTool {
 
     @Override
     public CommitResult commit(ToolContext ctx, AgentActionPlan plan) {
-        return commit(plan, false);
+        return commit(ctx, plan, false);
     }
 
     @Override
     public CommitResult commitDelegated(ToolContext ctx, AgentActionPlan plan) {
-        return commit(plan, true);
+        return commit(ctx, plan, true);
     }
 
-    private CommitResult commit(AgentActionPlan plan, boolean delegated) {
+    private CommitResult commit(ToolContext ctx, AgentActionPlan plan, boolean delegated) {
         Map<String, Object> exec = readArgs(plan);
         if (exec == null) return CommitResult.failed("无法还原排班参数，请重新发起。");
 
         try {
             ActivityScheduleGenerateRequest req = requestFrom(exec);
             String fingerprint = str(exec.get("previewFingerprint"));
-            List<Map<String, Object>> details = delegated ? scheduleService.generateDelegatedDraft(req, fingerprint)
-                    : scheduleService.generateReviewed(req, fingerprint);
+            List<Map<String, Object>> details = delegated ? scheduleService.generateDelegatedDraft(req, fingerprint, ctx)
+                    : scheduleService.generateReviewed(req, fingerprint, ctx);
             int created = 0;
             int persons = 0;
             for (Map<String, Object> d : details) {

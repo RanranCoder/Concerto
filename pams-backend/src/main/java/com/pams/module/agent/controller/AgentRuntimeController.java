@@ -16,6 +16,8 @@ import java.util.*;
 @RestController @RequestMapping("/api/agent")
 public class AgentRuntimeController {
     @org.springframework.beans.factory.annotation.Autowired private ActionReconciliationService reconciliation;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pams.module.agent.python.PythonAgentJobs pythonJobs;
     @PostMapping("/tasks/{id}/reconcile")
     @org.springframework.security.access.prepost.PreAuthorize("isAuthenticated()")
     public Result<Map<String,Object>> reconcile(@PathVariable Long id,@AuthenticationPrincipal LoginUser user,
@@ -61,6 +63,10 @@ public class AgentRuntimeController {
         if(!requests.live(request)) throw new BizException(403,"请求权限已变化，请基于当前权限重新发起");
         var out=new LinkedHashMap<String,Object>();out.put("requestId",id);out.put("streamId",request.getStreamId());out.put("conversationId",request.getConversationId());
         out.put("runId",request.getRunId());out.put("status",request.getStatus());out.put("cancelled",request.isCancelled());
+        if (pythonJobs != null) {
+            var continuation = pythonJobs.continuation(id);
+            if (continuation != null) out.put("continuation", continuation);
+        }
         out.put("instructions", requests.instructions(request));
         out.put("instructionsConsumed", request.getSteeringConsumed());
         if(request.getRunId()!=null) out.put("run",scheduler.view(request.getRunId(),ToolContext.current(null,null)));
@@ -69,7 +75,8 @@ public class AgentRuntimeController {
             out.put("message", conversations.requestMessage(request.getConversationId(), user.getId(), request.getStreamId(),
                     ToolContext.current(request.getConversationId(), request.getStreamId())));
         }
-        if ("RUNNING".equals(request.getStatus()) && request.getRunId() == null && request.getUpdatedAt().isBefore(RuntimeIdentity.STARTED)) {
+        if ("RUNNING".equals(request.getStatus()) && request.getRunId() == null && request.getUpdatedAt().isBefore(RuntimeIdentity.STARTED)
+                && (pythonJobs == null || !pythonJobs.exists(id))) {
             String recovered = out.get("message") == null ? "INTERRUPTED" : "SUCCESS";
             requests.finish(request.getStreamId(), recovered);
             out.put("status", recovered);

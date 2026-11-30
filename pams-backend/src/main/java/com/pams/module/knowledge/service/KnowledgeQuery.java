@@ -57,6 +57,10 @@ public class KnowledgeQuery {
      *
      * @param question 用户原话（一期直接作为 query；P1 起会先做查询改写）
      */
+    public boolean stillAccessible(List<ScoredChunk> fragments, ToolContext ctx) {
+        return permissionResolver.filter(fragments, ctx).filteredCount() == 0;
+    }
+
     public RetrievalOutcome retrieve(String question, ToolContext ctx) {
         long t0 = System.currentTimeMillis();
 

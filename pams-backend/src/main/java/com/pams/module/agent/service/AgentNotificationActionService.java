@@ -94,7 +94,11 @@ public class AgentNotificationActionService {
         ops.guard(ctx,"notification:send",false);if(id==null)throw new BizException(400,"需要notificationId");
         var rows=db.queryForList("SELECT id FROM notification WHERE id=? AND org_id=? AND sender_id=? AND deleted=0",id,ctx.getLoginUser().getOrgId(),ctx.getUserId());
         if(rows.isEmpty())throw new BizException(404,"通知不存在或不可见");long org=ctx.getLoginUser().getOrgId();
-        var outbox=db.queryForList("SELECT status,recipient_count,skipped_count FROM notification_outbox WHERE org_id=? AND message_id=?",org,id);
+        var outbox=db.queryForList("""
+                SELECT CASE status WHEN 'QUEUED' THEN 'PENDING' WHEN 'LEASED' THEN 'PROCESSING'
+                    WHEN 'DEAD' THEN 'FAILED' ELSE status END AS status,recipient_count,skipped_count
+                FROM notification_outbox WHERE org_id=? AND message_id=?
+                """,org,id);
         long expected=db.queryForObject("SELECT COUNT(*) FROM notification_outbox_recipient r JOIN notification_outbox o ON o.id=r.outbox_id WHERE o.org_id=? AND o.message_id=?",Long.class,org,id);
         long inbox=db.queryForObject("SELECT COUNT(*) FROM notification_inbox WHERE org_id=? AND message_id=?",Long.class,org,id);
         long read=db.queryForObject("SELECT COUNT(*) FROM notification_inbox WHERE org_id=? AND message_id=? AND read_at IS NOT NULL",Long.class,org,id);

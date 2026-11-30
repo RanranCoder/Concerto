@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:concerto:knowledge-dispatch:v1",
+  "title": "Knowledge rebuild delivery",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "event_id", "org_id", "dispatch_version", "schema_version"],
+  "properties": {
+    "job_id": {"type": "string", "format": "uuid"},
+    "event_id": {"type": "string", "format": "uuid"},
+    "org_id": {"type": "integer", "minimum": 1},
+    "dispatch_version": {"type": "integer", "minimum": 1},
+    "schema_version": {"type": "integer", "const": 1}
+  }
+}

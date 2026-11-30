@@ -1,7 +1,7 @@
 spring:
   datasource:
     url: ${PAMS_PG_URL}
-    username: ${PAMS_PG_USER}
+    username: ${PAMS_PG_USER:pams_runtime}
     password: ${PAMS_PG_PASSWORD}
     driver-class-name: org.postgresql.Driver
     hikari:
@@ -11,8 +11,54 @@ spring:
         stringtype: unspecified
   flyway:
     enabled: false
+  rabbitmq:
+    host: ${PAMS_RABBIT_HOST:localhost}
+    port: ${PAMS_RABBIT_PORT:5672}
+    username: ${PAMS_RABBIT_USER:guest}
+    password: ${PAMS_RABBIT_PASSWORD:guest}
+    virtual-host: ${PAMS_RABBIT_VHOST:/}
+    connection-timeout: 5s
+    ssl:
+      enabled: ${PAMS_RABBIT_TLS:false}
+      trust-store: ${PAMS_RABBIT_TRUST_STORE:}
+      trust-store-type: ${PAMS_RABBIT_TRUST_STORE_TYPE:PKCS12}
+      trust-store-password: ${PAMS_RABBIT_TRUST_STORE_PASSWORD:}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: auto
+        prefetch: 1
+        missing-queues-fatal: false
 
 pams:
+  scheduling:
+    python:
+      enabled: ${PAMS_SCHEDULING_PYTHON_ENABLED:false}
+      orgs: ${PAMS_SCHEDULING_PYTHON_ORGS:}
+      url: ${PAMS_SCHEDULING_PYTHON_URL:}
+      token: ${PAMS_AI_API_TOKEN:}
+      ca: ${PAMS_SCHEDULING_PYTHON_CA:}
+  agent:
+    kb:
+      python:
+        enabled: ${PAMS_AGENT_KB_PYTHON_ENABLED:false}
+        orgs: ${PAMS_AGENT_KB_PYTHON_ORGS:}
+        url: ${PAMS_AGENT_KB_PYTHON_URL:}
+        token: ${PAMS_AI_API_TOKEN:}
+        ca: ${PAMS_AGENT_KB_PYTHON_CA:}
+    python:
+      enabled: ${PAMS_AGENT_PYTHON_ENABLED:false}
+      org-ids: ${PAMS_AGENT_PYTHON_ORG_IDS:}
+      model-org-ids: ${PAMS_AGENT_PYTHON_MODEL_ORG_IDS:}
+      write-org-ids: ${PAMS_AGENT_PYTHON_WRITE_ORG_IDS:}
+      tls-port: ${PAMS_AGENT_PYTHON_TLS_PORT:8444}
+      tls-cert: ${PAMS_AGENT_PYTHON_TLS_CERT:}
+      tls-key: ${PAMS_AGENT_PYTHON_TLS_KEY:}
+      token: ${PAMS_AGENT_PYTHON_TOKEN:}
+      export-credentials: ${PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS:false}
+  notification:
+    rabbit-enabled: ${PAMS_NOTIFICATION_RABBIT_ENABLED:false}
   postgresql:
     min-schema-version: '76'
-    max-schema-version: '76'
+    max-schema-version: '80'

@@ -5,6 +5,7 @@ import com.pams.common.OrgContext;
 import com.pams.entity.Department;
 import com.pams.entity.Role;
 import com.pams.entity.User;
+import com.pams.module.org.dto.OrgDisplay;
 import com.pams.module.org.dto.OrgRegisterRequest;
 import com.pams.module.org.dto.OrgUnitVO;
 import com.pams.module.org.dto.UnitSaveRequest;
@@ -44,6 +45,8 @@ public class OrgService {
     private static final Set<String> UNIT_TYPES = Set.of("部门", "中心", "小组", "分队");
     @org.springframework.beans.factory.annotation.Autowired
     private com.pams.module.permission.service.TenantAuthorizationService authorization;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrgDisplayCache displayCache;
 
     private final OrganizationRepository organizationRepository;
     private final DepartmentRepository departmentRepository;
@@ -75,7 +78,7 @@ public class OrgService {
      * 注册组织：创建组织 + 架构树 + 管理员账号。匿名可调（SecurityConfig permitAll），
      * 因此所有新建实体的 orgId 必须显式设置（不能依赖 TenantFillListener 的默认组织兜底）。
      */
-    @Transactional
+    @Transactional(timeout = 60)
     public Map<String, Object> register(OrgRegisterRequest req) {
         if (req == null || req.getOrg() == null || isBlank(req.getOrg().getName())) {
             throw new BizException(2001, "组织名称不能为空");
@@ -215,6 +218,16 @@ public class OrgService {
 
     public String effectivePacks(long orgId) {
         return encodePacks(authorization.enabledPacks(orgId));
+    }
+
+    public OrgDisplay currentDisplay() {
+        return displayCache == null ? loadDisplay() : displayCache.get(OrgContext.getOrDefault(), this::loadDisplay);
+    }
+
+    private OrgDisplay loadDisplay() {
+        Organization org = currentOrg();
+        return new OrgDisplay(org.getId(), org.getName(), org.getType(), org.getShortName(), org.getLogoUrl(),
+                org.getThemeJson(), effectivePacks(org.getId()), org.getTerminologyJson());
     }
 
     @Transactional

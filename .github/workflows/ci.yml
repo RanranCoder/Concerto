@@ -11,6 +11,38 @@ permissions:
   contents: read
 
 jobs:
+  protobuf:
+    name: Protobuf lint and compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          version: '1.57.2'
+      - run: buf lint contracts
+      - name: Check published and target-branch contracts
+        shell: bash
+        env:
+          PREVIOUS_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git rev-parse --verify refs/remotes/origin/main
+          for ref in refs/remotes/origin/main "$PREVIOUS_SHA"; do
+            if [[ -z "$ref" ]]; then
+              continue
+            fi
+            if ! git cat-file -e "$ref:contracts/buf.yaml" 2>/dev/null; then
+              echo "No prior Protobuf workspace at $ref"
+              continue
+            fi
+            previous="$(mktemp -d)"
+            git archive "$ref" contracts | tar -x -C "$previous"
+            buf breaking contracts --against "$previous/contracts"
+          done
+
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
@@ -24,6 +56,109 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B -pl pams-backend test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-tool-inventory
+          path: pams-backend/target/agent-tool-inventory.json
+          if-no-files-found: error
+
+  redis-integration:
+    name: Redis and PostgreSQL integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: pams_acceptance_redis
+          POSTGRES_PASSWORD: acceptance-local-only
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+        ports:
+          - 5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B -pl pams-backend -DskipTests package
+      - name: Prepare isolated PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PAMS_PG_MIGRATION_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pams_acceptance_redis
+          PAMS_PG_MIGRATION_USER: pams_migrator
+          PAMS_PG_MIGRATION_PASSWORD: acceptance-migrator-only
+        run: |
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d pams_acceptance_redis < scripts/postgresql/provision.sql
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d pams_acceptance_redis \
+            -c "ALTER ROLE pams_migrator PASSWORD 'acceptance-migrator-only'" \
+            -c "ALTER ROLE pams_runtime PASSWORD 'acceptance-runtime-only'"
+          java -jar pams-backend/target/pams-backend-1.0.0.jar migrate-postgresql empty-seed
+      - name: Run Redis fault and cache acceptance
+        env:
+          PAMS_PG_ACCEPTANCE_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pams_acceptance_redis
+          PAMS_PG_ACCEPTANCE_USER: pams_runtime
+          PAMS_PG_ACCEPTANCE_PASSWORD: acceptance-runtime-only
+          PAMS_REDIS_ACCEPTANCE: '1'
+          PAMS_REDIS_ACCEPTANCE_PORT: ${{ job.services.redis.ports['6379'] }}
+        run: mvn -B -pl pams-backend -Dtest=RedisBatchAcceptanceTest test
+
+  python:
+    name: Python contract and static checks (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.14']
+    defaults:
+      run:
+        working-directory: pams-ai
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install uv==0.13.10
+      - run: uv sync --locked --python "${{ matrix.python }}"
+      - run: uv run --locked python generate_proto.py
+      - run: uv run --locked ruff check generate_proto.py concerto_ai tests
+      - run: uv run --locked pytest -q
+      - name: Test release bundle and baseline tooling
+        working-directory: .
+        run: python -B -m unittest discover -s scripts/release
+
+  python-integration:
+    name: Java, PostgreSQL, RabbitMQ and Python SSE contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: mvn -B -pl pams-backend -DskipTests package
+      - run: pip install uv==0.13.10
+      - run: docker build -t concerto-ai:ci -f pams-ai/Dockerfile .
+      - working-directory: pams-ai
+        env:
+          PAMS_AI_INTEGRATION: '1'
+        run: uv run --locked --python 3.14 pytest -q tests/test_integration.py
 
   web:
     name: Web tests and build

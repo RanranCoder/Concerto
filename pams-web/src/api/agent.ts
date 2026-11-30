@@ -383,6 +383,12 @@ export interface AgentMessagesPage {
   size: number
 }
 
+export interface AgentContinuation {
+  requestId: string
+  streamId: string
+  conversationId: number
+}
+
 export interface AgentTaskVO {
   artifactId?: number | null
   artifactVersion?: number | null
@@ -391,6 +397,7 @@ export interface AgentTaskVO {
   revision?: number
   form?: AgentInputForm | null
   executionState?: string | null
+  continuation?: AgentContinuation
   id: number
   toolName: string
   status: string
@@ -545,6 +552,7 @@ export interface AgentRequestSnapshot {
   conversationId: number | null
   status: string
   cancelled: boolean
+  continuation?: AgentContinuation
   run?: AgentRunView
   message?: AgentMessageVO | null
   actions?: AgentTaskVO[]

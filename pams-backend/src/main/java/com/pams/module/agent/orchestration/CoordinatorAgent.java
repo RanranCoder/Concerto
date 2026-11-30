@@ -7,7 +7,6 @@ import com.pams.module.agent.registry.AgentCatalog;
 import com.pams.module.agent.registry.AgentRegistry;
 import com.pams.module.agent.stream.AgentEventPublisher;
 import com.pams.module.agent.stream.AgentStreamEvent;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -15,27 +14,24 @@ import java.util.List;
 
 /**
  * 协作入口：生成带显式依赖的计划，交给持久化 DAG 调度器执行。
- * 业务写入始终由 TaskGate 确认；旧 SpecialistExecutor 保留给历史模式契约测试。
+ * 业务写入由 TaskGate 确认。
  */
-@Slf4j
 @Service
 public class CoordinatorAgent {
 
     private final AgentRegistry registry;
     private final AgentRunService runService;
     private final AgentEventPublisher eventPublisher;
-    private final SpecialistExecutor specialistExecutor;
-    @org.springframework.beans.factory.annotation.Autowired
-    private DagScheduler dagScheduler;
+    private final DagScheduler dagScheduler;
 
     public CoordinatorAgent(AgentRegistry registry,
                             AgentRunService runService,
                             AgentEventPublisher eventPublisher,
-                            SpecialistExecutor specialistExecutor) {
+                            DagScheduler dagScheduler) {
         this.registry = registry;
         this.runService = runService;
         this.eventPublisher = eventPublisher;
-        this.specialistExecutor = specialistExecutor;
+        this.dagScheduler = dagScheduler;
     }
 
     /** 规则式任务分解：按关键词把目标路由到专家 Agent，产出协作计划。 */
@@ -154,7 +150,7 @@ public class CoordinatorAgent {
 
         // 协调者：规划步骤
         emit(username, streamId, AgentStreamEvent.agentStart(
-                streamId, eventPublisher.nextSeq(streamId), AgentCatalog.COORDINATOR, null, null,
+                streamId, 0, AgentCatalog.COORDINATOR, null, null,
                 run.getConversationId()));
         long t0 = System.currentTimeMillis();
         AgentStep step = runService.recordStep(run.getId(), AgentCatalog.COORDINATOR,
@@ -163,26 +159,18 @@ public class CoordinatorAgent {
                 runService.toJson(bb.getPlan()), AgentStep.STATUS_SUCCESS, System.currentTimeMillis() - t0);
         long planDuration = System.currentTimeMillis() - t0;
         emit(username, streamId, AgentStreamEvent.agentEnd(
-                streamId, eventPublisher.nextSeq(streamId), AgentCatalog.COORDINATOR,
+                streamId, 0, AgentCatalog.COORDINATOR,
                 step.getId(), AgentStep.STATUS_SUCCESS, planDuration, run.getConversationId()));
         bb.addFinding(AgentCatalog.COORDINATOR, "已生成 " + bb.getPlan().size() + " 步协作计划", 1.0);
 
-        // 生产入口按持久化依赖执行；没有 Spring 注入的独立旧契约测试保留旧执行器兼容。
-        if (dagScheduler != null) {
-            ToolContext runContext = ctx.derive(run.getConversationId(),streamId).withRunId(run.getId());
-            bb = ctx.getRequestId() == null
-                    ? dagScheduler.start(run, bb, runContext)
-                    : dagScheduler.start(run, bb, runContext, updated -> planWithContext(updated, mode, context, true));
-            AgentRun persisted = runService.getOwned(run.getId(),ctx.getUserId());
-            run.setStatus(persisted.getStatus()); run.setBlackboardJson(persisted.getBlackboardJson()); run.setFinishedAt(persisted.getFinishedAt());
-            return new RunOutcome(run,bb);
-        }
-        specialistExecutor.executePlan(run, bb, ctx.withRunId(run.getId()), streamId, mode);
-
-        AgentRun finished = runService.finishRun(run.getId(), bb.executionState(), bb);
-        run.setStatus(finished.getStatus());
-        run.setBlackboardJson(finished.getBlackboardJson());
-        run.setFinishedAt(finished.getFinishedAt());
+        ToolContext runContext = ctx.derive(run.getConversationId(), streamId).withRunId(run.getId());
+        bb = ctx.getRequestId() == null
+                ? dagScheduler.start(run, bb, runContext)
+                : dagScheduler.start(run, bb, runContext, updated -> planWithContext(updated, mode, context, true));
+        AgentRun persisted = runService.getOwned(run.getId(), ctx.getUserId());
+        run.setStatus(persisted.getStatus());
+        run.setBlackboardJson(persisted.getBlackboardJson());
+        run.setFinishedAt(persisted.getFinishedAt());
         return new RunOutcome(run, bb);
     }
 

@@ -1,0 +1,541 @@
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+import aio_pika
+import httpx
+import pytest
+from jsonschema import Draft202012Validator
+from knowledge_acceptance import verify_knowledge
+from model_server import (
+    SYNTHETIC_CIPHERTEXT,
+    SYNTHETIC_MASTER_KEY,
+    SYNTHETIC_MODEL_KEY,
+    model_server,
+)
+from scheduling_acceptance import verify_scheduling
+
+AI = Path(__file__).resolve().parents[1]
+ROOT = AI.parent
+# Fixed synthetic credentials used only in the disposable local acceptance database.
+BENCHMARK_PASSWORD = "concerto-acceptance-2026"
+BENCHMARK_PASSWORD_HASH = "$2b$12$O2I71imLzqS6xXB4fOAi5uWsBZ1E9zsXQtbfXEKP3lubpT1WzYMC."
+SCHEMA = json.loads((AI / "contracts/agent-dispatch-v1.schema.json").read_bytes())
+MODEL_SCHEMA = json.loads((AI / "contracts/agent-dispatch-v2.schema.json").read_bytes())
+QUEUE = "concerto.agent.python.v1.work"
+MODEL_QUEUE = "concerto.agent.python.v2.work"
+pytestmark = pytest.mark.skipif(os.environ.get("PAMS_AI_INTEGRATION") != "1", reason="isolated Docker acceptance")
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, encoding="utf-8", errors="replace",
+                          capture_output=True, **kwargs).stdout.strip()
+
+
+def docker(*args, **kwargs):
+    return run("docker", *args, **kwargs)
+
+
+def wait(check, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if result := check():
+                return result
+        except (httpx.TransportError, subprocess.CalledProcessError):
+            pass
+        time.sleep(0.25)
+    raise AssertionError("Acceptance condition timed out")
+
+
+def port():
+    with socket.socket() as local:
+        local.bind(("127.0.0.1", 0))
+        return local.getsockname()[1]
+
+
+def jwt(secret, uid):
+    def encode(value):
+        return base64.urlsafe_b64encode(value).rstrip(b"=")
+
+    issued = int(time.time())
+    body = b".".join((
+        encode(b'{"alg":"HS256"}'),
+        encode(json.dumps({"sub": "ai_acceptance", "uid": uid, "iat": issued, "exp": issued + 1800}).encode()),
+    ))
+    return b".".join((body, encode(hmac.digest(secret.encode(), body, hashlib.sha256)))).decode()
+
+
+def test_java_rabbit_python_sse_contract(tmp_path):
+    pg = "pams-ai-pg-" + uuid4().hex[:8]
+    rabbit = "pams-ai-mq-" + uuid4().hex[:8]
+    processes = []
+    logs = []
+    database = "pams_ai_acceptance"
+    service_token = secrets.token_urlsafe(40)
+    api_token = secrets.token_urlsafe(40)
+    jwt_secret = secrets.token_urlsafe(40)
+    passwords = {name: secrets.token_hex(16) for name in ("pg", "rabbit", "migrator", "runtime", "trust")}
+    cert = tmp_path / "tls.crt"
+    key = tmp_path / "tls.key"
+    trust = tmp_path / "trust.p12"
+    jar = ROOT / "pams-backend/target/pams-backend-1.0.0.jar"
+    assert jar.is_file(), "Build the backend before running cross-service acceptance"
+
+    def start(name, args, env, cwd):
+        log = tmp_path / (name + ".log")
+        with log.open("w", encoding="utf-8") as output:
+            proc = subprocess.Popen(args, cwd=cwd, env={**os.environ, **env}, stdout=output, stderr=subprocess.STDOUT)
+        processes.append(proc)
+        logs.append(log)
+        return proc
+
+    def sql(query):
+        return docker("exec", pg, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+                      "-U", "postgres", "-d", database, "-c", query)
+
+    def host_port(name, container_port):
+        return int(docker("port", name, str(container_port)).splitlines()[0].rsplit(":", 1)[1])
+
+    def dbjob(request_id):
+        row = sql(f"""SELECT row_to_json(x) FROM (
+                       SELECT id, status, attempt, lease_until, dispatch_version, stream_id, conversation_id, prompt,
+                              engine, input_version, model_calls, tool_calls, context_history, action_id
+                       FROM pams.agent_python_job WHERE request_id = '{request_id}'
+                       ) x""")
+        return json.loads(row) if row else {}
+
+    def stop(proc):
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+
+    try:
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-out", str(cert), "-keyout", str(key))
+        run("keytool", "-importcert", "-noprompt", "-storetype", "PKCS12", "-keystore", str(trust),
+            "-storepass", passwords["trust"], "-alias", "test-only", "-file", str(cert))
+        key.chmod(0o644)
+        tmp_path.chmod(0o755)
+        rabbit_conf = tmp_path / "rabbitmq.conf"
+        rabbit_conf.write_text("""
+listeners.tcp = none
+listeners.ssl.default = 5671
+ssl_options.cacertfile = /probe/tls.crt
+ssl_options.certfile = /probe/tls.crt
+ssl_options.keyfile = /probe/tls.key
+ssl_options.verify = verify_none
+ssl_options.fail_if_no_peer_cert = false
+""", encoding="utf-8")
+        docker("run", "--detach", "--name", pg, "-p", "127.0.0.1::5432",
+               "-e", "POSTGRES_DB=" + database, "-e", "POSTGRES_PASSWORD=" + passwords["pg"],
+               "-e", "POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8", "postgres:18")
+        docker("run", "--detach", "--name", rabbit, "-p", "127.0.0.1::5671",
+               "-e", "RABBITMQ_DEFAULT_USER=acceptance", "-e", "RABBITMQ_DEFAULT_PASS=" + passwords["rabbit"],
+               "--mount", f"type=bind,src={tmp_path},dst=/probe,readonly",
+               "-e", "RABBITMQ_CONFIG_FILE=/probe/rabbitmq.conf", "rabbitmq:4.2")
+        # PostgreSQL's initialization server listens on the Unix socket before the final TCP server.
+        wait(lambda: docker("exec", pg, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", database))
+        wait(lambda: sql("SELECT 1"))
+        docker("exec", "-i", pg, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
+               input=(ROOT / "scripts/postgresql/provision.sql").read_text(encoding="utf-8"))
+        sql(f"ALTER ROLE pams_migrator PASSWORD '{passwords['migrator']}';"
+            f"ALTER ROLE pams_runtime PASSWORD '{passwords['runtime']}'")
+        pg_url = f"jdbc:postgresql://127.0.0.1:{host_port(pg, 5432)}/{database}"
+        with (tmp_path / "flyway.log").open("w", encoding="utf-8") as output:
+            logs.append(tmp_path / "flyway.log")
+            subprocess.run(["java", "-jar", str(jar), "migrate-postgresql", "empty-seed"], cwd=tmp_path,
+                           env={**os.environ, "PAMS_PG_MIGRATION_URL": pg_url, "PAMS_PG_MIGRATION_USER": "pams_migrator",
+                                "PAMS_PG_MIGRATION_PASSWORD": passwords["migrator"]},
+                           stdout=output, stderr=subprocess.STDOUT, check=True, timeout=90)
+        uid = int(sql("""
+            WITH role AS (INSERT INTO pams.sys_role (code, name, org_id) VALUES ('AI_ACCEPTANCE','Acceptance',1) RETURNING id)
+            INSERT INTO pams.sys_user (username, password, real_name, role_id, org_id)
+            SELECT 'ai_acceptance','unused','Acceptance',id,1 FROM role RETURNING id
+            """))
+        sql(f"UPDATE pams.organization SET owner_user_id = {uid} WHERE id = 1")
+        wait(lambda: docker("exec", rabbit, "rabbitmq-diagnostics", "-q", "check_running"))
+        rabbit_port = host_port(rabbit, 5671)
+        http_port, tls_port, api_port = port(), port(), port()
+        java_url = f"https://127.0.0.1:{tls_port}/internal/agent-python/"
+        rabbit_url = f"amqps://acceptance:{passwords['rabbit']}@127.0.0.1:{rabbit_port}/"
+        java_env = {
+            "SPRING_PROFILES_ACTIVE": "postgresql", "PAMS_PG_URL": pg_url, "PAMS_PG_USER": "pams_runtime",
+            "PAMS_PG_PASSWORD": passwords["runtime"], "PAMS_JWT_SECRET": jwt_secret,
+            "PAMS_AGENT_PYTHON_ENABLED": "true", "PAMS_AGENT_PYTHON_ORG_IDS": "1",
+            "PAMS_AGENT_PYTHON_MODEL_ORG_IDS": "1", "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS": "true",
+            "PAMS_AGENT_PYTHON_WRITE_ORG_IDS": "1",
+            "PAMS_AI_ENCRYPTION_KEY": SYNTHETIC_MASTER_KEY, "PAMS_AI_INTERNAL_HOSTS": "127.0.0.1",
+            "PAMS_SCHEDULING_PYTHON_ENABLED": "true", "PAMS_SCHEDULING_PYTHON_ORGS": "1",
+            "PAMS_SCHEDULING_PYTHON_URL": f"https://127.0.0.1:{api_port}/internal/scheduling/v1/",
+            "PAMS_SCHEDULING_PYTHON_CA": str(cert),
+            "PAMS_AGENT_KB_PYTHON_ENABLED": "true", "PAMS_AGENT_KB_PYTHON_ORGS": "1",
+            "PAMS_AGENT_KB_PYTHON_URL": f"https://127.0.0.1:{api_port}/internal/knowledge/v1/",
+            "PAMS_AI_API_TOKEN": api_token, "PAMS_AGENT_KB_PYTHON_CA": str(cert),
+            "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AGENT_PYTHON_TLS_PORT": str(tls_port),
+            "PAMS_AGENT_PYTHON_TLS_CERT": str(cert), "PAMS_AGENT_PYTHON_TLS_KEY": str(key),
+            "PAMS_RABBIT_HOST": "127.0.0.1", "PAMS_RABBIT_PORT": str(rabbit_port),
+            "PAMS_RABBIT_USER": "acceptance", "PAMS_RABBIT_PASSWORD": passwords["rabbit"], "PAMS_RABBIT_TLS": "true",
+            "PAMS_RABBIT_TRUST_STORE": trust.as_uri(), "PAMS_RABBIT_TRUST_STORE_PASSWORD": passwords["trust"],
+        }
+        def start_java(name, **overrides):
+            return start(name, ["java", "-jar", str(jar), f"--server.port={http_port}", "--pams.agent.provider=stub",
+                                "--pams.agent.python.lease-seconds=6"], {**java_env, **overrides}, tmp_path)
+
+        java = start_java("java")
+        gate = tmp_path / "citation.gate"
+        scheduling_gate = tmp_path / "scheduling.gate"
+
+        def api(pause_citations=False):
+            args = ([str(AI / "tests/knowledge_api_gate.py")] if pause_citations
+                    else ["-m", "concerto_ai.api"])
+            return start("python-api-" + uuid4().hex[:6], [sys.executable, *args], {
+                "PAMS_AI_API_TOKEN": api_token, "PAMS_AI_API_TLS_CERT": str(cert), "PAMS_AI_API_TLS_KEY": str(key),
+                "PAMS_AI_API_PORT": str(api_port), "PAMS_TEST_KB_CITATION_GATE": str(gate),
+                "PAMS_TEST_SCHEDULING_GATE": str(scheduling_gate), "PYTHONPATH": str(AI),
+            }, AI)
+
+        api_proc = api()
+
+        def index_worker():
+            return start("knowledge-worker", [sys.executable, "-m", "concerto_ai.knowledge_worker"], {
+                "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AI_CA_FILE": str(cert),
+                "PAMS_AI_JAVA_URL": java_url, "PAMS_AI_AMQP_URL": rabbit_url,
+            }, AI)
+
+        def worker(name, delay, model=False):
+            return start(name, [sys.executable, "-m", "concerto_ai.worker"], {
+                "PAMS_AGENT_PYTHON_TOKEN": service_token, "PAMS_AI_CA_FILE": str(cert),
+                "PAMS_AI_JAVA_URL": java_url, "PAMS_AI_AMQP_URL": rabbit_url,
+                "PAMS_AI_STUB_DELAY_SECONDS": str(delay),
+                "PAMS_AI_MODEL_WORKER_ENABLED": str(model).lower(), "PAMS_AI_MODEL_CA_FILE": str(cert),
+            }, AI)
+
+        tls = ssl.create_default_context(cafile=str(cert))
+        with (
+            httpx.Client(base_url=f"http://127.0.0.1:{http_port}/api/", trust_env=False, timeout=12,
+                         headers={"Authorization": "Bearer " + jwt(jwt_secret, uid)}) as public,
+            httpx.Client(base_url=java_url, verify=tls, trust_env=False,
+                         headers={"Authorization": "Bearer " + service_token}) as internal,
+        ):
+            wait(lambda: public.get("ready").status_code == 200)
+            wait(lambda: sql("SELECT count(*) FROM pams.authorization_bootstrap WHERE org_id = 1") == "1")
+            sql(f"""
+                INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
+                SELECT 1, u.role_id, p.id, 'ORG' FROM pams.sys_user u CROSS JOIN pams.permission p
+                WHERE u.id = {uid} AND p.code IN ('activity:view', 'activity:create', 'kb:read', 'kb:index:manage', 'course:manage', 'schedule:generate', 'schedule:publish')
+                """)
+            assert internal.get("health").json() == {"schema_version": 1}
+            assert internal.get("health", headers={"Authorization": "Bearer " + api_token}).status_code == 401
+            assert internal.get(f"http://127.0.0.1:{http_port}/internal/agent-python/health").status_code == 404
+            health = f"https://127.0.0.1:{api_port}/internal/health"
+            assert httpx.get(health, verify=tls, trust_env=False).status_code == 401
+            assert httpx.get(health, verify=tls, trust_env=False,
+                             headers={"Authorization": "Bearer " + api_token}).json()["schema_version"] == 1
+
+            def submit(message="请测试 13812345678", conversation=None, mode="readonly"):
+                response = public.post("agent/chat", json={
+                    "requestId": uuid4().hex, "background": True, "message": message, "conversationId": conversation,
+                    "mode": mode, "collab": False,
+                })
+                response.raise_for_status()
+                return response.json()["data"]
+
+            def restart_api():
+                api(pause_citations=True)
+                wait(lambda: httpx.get(health, verify=tls, trust_env=False).status_code == 401)
+
+            verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, index_worker,
+                             lambda: stop(api_proc), restart_api,
+                             lambda: wait(lambda: "concerto.knowledge.python.v1.work" in
+                                          docker("exec", rabbit, "rabbitmqctl", "-q", "list_queues", "name")), gate)
+
+            def measure_preview(request):
+                release = os.environ.get("PAMS_AI_BENCHMARK_RELEASE")
+                if not release:
+                    return
+                sql(f"UPDATE pams.sys_user SET password = '{BENCHMARK_PASSWORD_HASH}' WHERE id = {uid}")
+                fixture = tmp_path / "schedule-preview.json"
+                fixture.write_text(json.dumps(request), encoding="utf-8")
+                report = run(
+                    sys.executable, str(ROOT / "scripts/release/measure.py"),
+                    "--site", f"http://127.0.0.1:{http_port}", "--release", release,
+                    "--fixture", str(fixture), "--samples", "50",
+                    env={**os.environ, "CONCERTO_BENCH_USER": "ai_acceptance",
+                         "CONCERTO_BENCH_PASSWORD": BENCHMARK_PASSWORD},
+                )
+                print(report)
+
+            verify_scheduling(public, sql, uid, wait, scheduling_gate, measure_preview)
+
+            # A future schema is dead-lettered; a duplicate current event remains safe.
+            first = submit()
+            job = dbjob(first["requestId"])
+            assert job["prompt"] == "请测试 138****5678"
+            wait(lambda: QUEUE in docker("exec", rabbit, "rabbitmqctl", "-q", "list_queues", "name"), timeout=25)
+
+            async def queued_delivery():
+                connection = await aio_pika.connect(rabbit_url, ssl_context=tls)
+                async with connection:
+                    channel = await connection.channel()
+                    queue = await channel.get_queue(QUEUE, ensure=False)
+                    for _ in range(60):
+                        if item := await queue.get(fail=False):
+                            break
+                        await asyncio.sleep(0.25)
+                    else:
+                        raise AssertionError("Java did not publish the task")
+                    event = json.loads(item.body)
+                    Draft202012Validator(SCHEMA).validate(event)
+                    assert event["job_id"] == job["id"]
+                    await item.reject(requeue=True)
+                    for payload in (event, {**event, "schema_version": 999}):
+                        await channel.default_exchange.publish(
+                            aio_pika.Message(json.dumps(payload).encode(), message_id=event["event_id"]), routing_key=QUEUE)
+                    return event
+
+            event = asyncio.run(queued_delivery())
+            started = worker("worker-before-crash", 40)
+            request = first["requestId"]
+            original = wait(lambda: (row := dbjob(request))["lease_until"] and row, timeout=20)
+            renewed = wait(lambda: (row := dbjob(request))["lease_until"] != original["lease_until"] and row, timeout=12)
+            assert renewed["attempt"] == 1
+            old_token = sql(f"SELECT lease_token FROM pams.agent_python_job WHERE id = '{job['id']}'")
+            old = {"event_id": event["event_id"], "dispatch_version": 1, "org_id": 1, "attempt": 1, "lease_token": old_token}
+            route = f"jobs/{job['id']}/"
+            assert internal.post(route + "complete", json={"lease": {**old, "org_id": 99},
+                                 "status": "SUCCESS", "reply": "forged"}).status_code == 409
+            assert internal.post(route + "credential", json={**old, "lease_token": str(uuid4())}).status_code == 409
+            assert internal.post(route + "credential", json=old).status_code == 204
+            stop(started)
+            sql(f"UPDATE pams.agent_python_job SET lease_until = clock_timestamp() - interval '1 second'"
+                f" WHERE id = '{job['id']}'")
+            assert internal.post(route + "complete", json={"lease": old, "status": "SUCCESS", "reply": "late"}).status_code == 409
+            wait(lambda: dbjob(request)["dispatch_version"] == 2)
+            sql(f"UPDATE pams.agent_python_dispatch SET available_at = clock_timestamp() WHERE job_id = '{job['id']}'"
+                " AND dispatch_version = 2")
+            recovered = worker("worker-recovered", 0)
+            wait(lambda: dbjob(request)["status"] == "SUCCESS")
+            assert dbjob(request)["prompt"] is None and dbjob(request)["attempt"] == 2
+            assert sql(f"SELECT count(*) FROM pams.agent_message WHERE stream_id='{first['streamId']}' AND role='ASSISTANT'") == "1"
+            frames = public.get(f"agent/streams/{first['streamId']}/events", headers={"Last-Event-ID": "0"}).text
+            assert "event:MESSAGE_DELTA" in frames and "event:MESSAGE_DONE" in frames and "event:stream_closed" in frames
+            assert "13812345678" not in frames and "forged" not in frames and "late" not in frames
+            assert public.get(f"agent/requests/{request}").json()["data"]["status"] == "SUCCESS"
+            stop(recovered)
+
+            cancelled = submit()
+            delayed = worker("worker-cancelled", 40)
+            wait(lambda: dbjob(cancelled["requestId"])["status"] == "RUNNING")
+            assert public.post(f"agent/chat/{cancelled['streamId']}/abort").json()["data"]["aborted"]
+            wait(lambda: dbjob(cancelled["requestId"])["status"] == "CANCELLED")
+
+            revoked = submit()
+            wait(lambda: dbjob(revoked["requestId"])["status"] == "RUNNING")
+            sql("UPDATE pams.organization SET authz_version = authz_version + 1 WHERE id = 1")
+            wait(lambda: dbjob(revoked["requestId"])["status"] == "REVOKED")
+            assert public.get(f"agent/requests/{revoked['requestId']}").status_code == 403
+            stop(delayed)
+
+            async def dead_lettered():
+                connection = await aio_pika.connect(rabbit_url, ssl_context=tls)
+                async with connection:
+                    channel = await connection.channel()
+                    queue = await channel.get_queue("concerto.agent.python.v1.dead", ensure=False)
+                    item = await queue.get(fail=False)
+                    assert item and json.loads(item.body)["schema_version"] == 999
+                    await item.ack()
+
+            asyncio.run(dead_lettered())
+
+            with model_server(cert, key) as (model_url, model_requests, unblock):
+                provider = int(sql(f"""
+                    INSERT INTO pams.agent_provider_config
+                        (org_id, display_name, protocol, base_url, model_id, api_key_ciphertext)
+                    VALUES (1, 'Synthetic', 'openai_responses', '{model_url}', 'fixture', '{SYNTHETIC_CIPHERTEXT}')
+                    RETURNING id
+                    """))
+                sql(f"INSERT INTO pams.agent_provider_default (org_id, config_id) VALUES (1, {provider})")
+                conversation = job["conversation_id"]
+                sql(f"""
+                    INSERT INTO pams.agent_message (conversation_id, org_id, role, content, sensitivity)
+                    VALUES ({conversation}, 1, 'ASSISTANT', 'RESTRICTED_FIXTURE_MARKER', 'restricted')
+                    """)
+
+                async def inspect_model_delivery(job_id):
+                    connection = await aio_pika.connect(rabbit_url, ssl_context=tls)
+                    async with connection:
+                        channel = await connection.channel()
+                        queue = await channel.get_queue(MODEL_QUEUE, ensure=False)
+                        for _ in range(60):
+                            if item := await queue.get(fail=False):
+                                payload = json.loads(item.body)
+                                Draft202012Validator(MODEL_SCHEMA).validate(payload)
+                                assert payload["job_id"] == job_id
+                                assert b"13812345678" not in item.body and SYNTHETIC_MODEL_KEY.encode() not in item.body
+                                await item.reject(requeue=True)
+                                return
+                            await asyncio.sleep(0.25)
+                    raise AssertionError("Java did not publish v2 model work")
+
+                next_job = submit("查询我的活动，号码 13812345678", conversation)
+                asyncio.run(inspect_model_delivery(dbjob(next_job["requestId"])["id"]))
+                model_worker = worker("worker-model", 0, model=True)
+                for protocol, endpoint in (("openai_responses", "/v1/responses"),
+                                           ("openai_chat_completions", "/v1/chat/completions")):
+                    if protocol != "openai_responses":
+                        sql(f"UPDATE pams.agent_provider_config SET protocol = '{protocol}', version = version + 1 "
+                            f"WHERE id = {provider}")
+                        next_job = submit("查询我的活动，号码 13812345678", conversation)
+                    done = wait(lambda request_id=next_job["requestId"]:
+                                (row := dbjob(request_id))["status"] == "SUCCESS" and row, timeout=25)
+                    assert (done["engine"], done["input_version"], done["model_calls"], done["tool_calls"]) == ("MODEL", 2, 3, 1)
+                    assert done["context_history"] is None
+                    captures = model_requests[-3:]
+                    assert all(path == endpoint and allowed for path, _, allowed in captures)
+                    wire = json.dumps(captures, ensure_ascii=False)
+                    assert "138****5678" in wire and "139****5678" in wire and "queryActivityOverview" in wire
+                    assert all(secret not in wire for secret in (
+                        "13812345678", "13912345678", "RESTRICTED_FIXTURE_MARKER", SYNTHETIC_MODEL_KEY,
+                    ))
+                    final_request = captures[-1][1]
+                    facts = json.loads(final_request["input" if protocol == "openai_responses" else "messages"][-1]["content"])
+                    assert facts["tool_results"][0]["tool"] == "queryActivityOverview"
+                    frames = public.get(f"agent/streams/{next_job['streamId']}/events").text
+                    assert "event:MESSAGE_DONE" in frames and "137****5678" in frames and "13712345678" not in frames
+
+                paused = submit("暂停模型夹具")
+                wait(lambda: len(model_requests) == 7, timeout=20)
+                response = public.post(f"agent/chat/{paused['streamId']}/abort")
+                assert response.json()["data"]["aborted"]
+                wait(lambda: dbjob(paused["requestId"])["status"] == "CANCELLED")
+                unblock.set()
+                stop(model_worker)
+
+                unblock.clear()
+                restarted = worker("worker-model-before-crash", 0, model=True)
+                count = len(model_requests)
+                interrupted = submit("暂停模型夹具，测试 Worker 恢复")
+                wait(lambda: len(model_requests) > count, timeout=20)
+                stop(restarted)
+                restart_id = interrupted["requestId"]
+                interrupted_job = dbjob(restart_id)["id"]
+                sql(f"UPDATE pams.agent_python_job SET lease_until = clock_timestamp() - interval '1 second'"
+                    f" WHERE id = '{interrupted_job}'")
+                wait(lambda: dbjob(restart_id)["dispatch_version"] == 2)
+                sql(f"UPDATE pams.agent_python_dispatch SET available_at = clock_timestamp() WHERE job_id = '{interrupted_job}'"
+                    " AND dispatch_version = 2")
+                unblock.set()
+                recovered_model = worker("worker-model-recovered", 0, model=True)
+                wait(lambda: dbjob(restart_id)["status"] == "SUCCESS", timeout=25)
+                assert dbjob(restart_id)["attempt"] == 2
+                assert sql(f"SELECT count(*) FROM pams.agent_message WHERE stream_id='{interrupted['streamId']}'"
+                           " AND role='ASSISTANT'") == "1"
+
+                form_job = submit("创建活动，缺日期，请准备表单", mode="standard")
+                form_id = form_job["requestId"]
+                waiting_form = wait(lambda: (row := dbjob(form_id))["status"] == "WAITING_INPUT" and row)
+                assert waiting_form["lease_until"] is None and waiting_form["prompt"] is None
+                frames = public.get(f"agent/streams/{form_job['streamId']}/events").text
+                assert "event:INPUT_NEEDED" in frames and "event:stream_closed" in frames
+
+                # Stop new routing while a model request and a user interaction are in flight.
+                unblock.clear()
+                count = len(model_requests)
+                in_flight = submit("暂停模型夹具，测试灰度暂停")
+                wait(lambda: len(model_requests) > count, timeout=20)
+                stop(recovered_model)
+                queued = submit("查询活动，测试灰度暂停前已受理的任务")
+                assert dbjob(queued["requestId"])["status"] == "QUEUED"
+                stop(java)
+                java = start_java("java-routing-paused", PAMS_AGENT_PYTHON_ORG_IDS="",
+                                  PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="")
+                wait(lambda: public.get("ready").status_code == 200)
+                assert internal.get("health").status_code == 200
+                routed_to_java = submit("查询活动，测试灰度暂停后的新请求")
+                assert not dbjob(routed_to_java["requestId"])
+                java_frames = public.get(f"agent/streams/{routed_to_java['streamId']}/events").text
+                assert "event:MESSAGE_DONE" in java_frames
+
+                # Keep the existing dispatcher and worker contract available until the old jobs settle.
+                flight_id = in_flight["requestId"]
+                flight_job = wait(lambda: (row := dbjob(flight_id))["dispatch_version"] == 2 and row)
+                sql(f"UPDATE pams.agent_python_dispatch SET available_at = clock_timestamp() "
+                    f"WHERE job_id = '{flight_job['id']}' AND dispatch_version = 2")
+                unblock.set()
+                drain_worker = worker("worker-model-draining", 0, model=True)
+                for request_id in (queued["requestId"], flight_id):
+                    wait(lambda request_id=request_id: dbjob(request_id)["status"] == "SUCCESS", timeout=25)
+
+                action = waiting_form["action_id"]
+                form_sent = public.post(f"agent/tasks/{action}/input", json={
+                    "mode": "standard", "values": {"startDate": "2026-12-10"},
+                }).raise_for_status().json()["data"]
+                assert form_sent["status"] == "PLAN" and dbjob(form_id)["status"] == "WAITING_CONFIRM"
+                assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 确认活动'") == "0"
+
+                def confirm():
+                    return public.post(f"agent/tasks/{action}/confirm", json={
+                        "mode": "standard", "confirmToken": form_sent["plan"]["confirmToken"],
+                    }).raise_for_status().json()["data"]
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    confirmations = list(pool.map(lambda _: confirm(), range(2)))
+                assert all(item["status"] == "SUCCESS" for item in confirmations)
+                resume = confirmations[0]["continuation"]
+                assert confirmations[1]["continuation"] == resume
+                assert resume["streamId"] != form_job["streamId"]
+                assert public.post(f"agent/tasks/{action}/confirm", json={
+                    "mode": "standard", "confirmToken": form_sent["plan"]["confirmToken"] + "invalid",
+                }).status_code == 403
+                assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 确认活动'") == "1"
+                assert public.get(f"agent/requests/{form_id}").json()["data"]["continuation"] == resume
+                wait(lambda: dbjob(resume["requestId"])["status"] == "SUCCESS", timeout=25)
+                assert "event:MESSAGE_DONE" in public.get(f"agent/streams/{resume['streamId']}/events").text
+
+                stop(java)
+                start_java("java-routing-restored")
+                wait(lambda: public.get("ready").status_code == 200)
+                cannot_confirm = submit("创建活动，测试撤权", mode="standard")
+                denied_id = cannot_confirm["requestId"]
+                waiting_plan = wait(lambda: (row := dbjob(denied_id))["status"] == "WAITING_CONFIRM" and row)
+                denied_action = waiting_plan["action_id"]
+                plan = public.get(f"agent/tasks/{denied_action}").json()["data"]["plan"]
+                sql("UPDATE pams.organization SET authz_version = authz_version + 1 WHERE id = 1")
+                refused = public.post(f"agent/tasks/{denied_action}/confirm", json={
+                    "mode": "standard", "confirmToken": plan["confirmToken"],
+                })
+                assert refused.status_code == 403
+                wait(lambda: dbjob(denied_id)["status"] == "REVOKED")
+                assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 撤权活动'") == "0"
+                stop(drain_worker)
+
+            for path in logs:
+                raw = path.read_bytes()
+                assert all(value not in raw for value in (
+                    b"13812345678", b"13912345678", service_token.encode(), SYNTHETIC_MODEL_KEY.encode(),
+                ))
+    except Exception:
+        for path in logs:
+            print(f"===== {path.name} =====")
+            raw = path.read_bytes().decode("utf-8", errors="replace")
+            # An assertion may fail before a child has flushed its output.
+            print("\n".join(raw.splitlines()[-45:]))
+        raise
+    finally:
+        for proc in reversed(processes):
+            stop(proc)
+        subprocess.run(["docker", "rm", "-f", rabbit, pg], capture_output=True, check=False)

@@ -1,0 +1,71 @@
+services:
+  backend:
+    environment:
+      PAMS_AGENT_PYTHON_ENABLED: "true"
+      PAMS_AGENT_PYTHON_ORG_IDS: ${PAMS_AGENT_PYTHON_ORG_IDS:-}
+      PAMS_AGENT_PYTHON_MODEL_ORG_IDS: ${PAMS_AGENT_PYTHON_MODEL_ORG_IDS:-}
+      PAMS_AGENT_PYTHON_WRITE_ORG_IDS: ${PAMS_AGENT_PYTHON_WRITE_ORG_IDS:-}
+      PAMS_AGENT_PYTHON_TOKEN: ${PAMS_AGENT_PYTHON_TOKEN:?Configure the Java Worker service token}
+      PAMS_AGENT_PYTHON_TLS_CERT: /run/worker-tls/tls.crt
+      PAMS_AGENT_PYTHON_TLS_KEY: /run/worker-tls/tls.key
+      PAMS_SCHEDULING_PYTHON_ENABLED: ${PAMS_SCHEDULING_PYTHON_ENABLED:-false}
+      PAMS_SCHEDULING_PYTHON_ORGS: ${PAMS_SCHEDULING_PYTHON_ORGS:-}
+      PAMS_SCHEDULING_PYTHON_URL: https://ai-api:8443/internal/scheduling/v1/
+      PAMS_SCHEDULING_PYTHON_CA: /run/knowledge-ca/ca.crt
+      PAMS_AGENT_KB_PYTHON_ENABLED: ${PAMS_AGENT_KB_PYTHON_ENABLED:-false}
+      PAMS_AGENT_KB_PYTHON_ORGS: ${PAMS_AGENT_KB_PYTHON_ORGS:-}
+      PAMS_AGENT_KB_PYTHON_URL: https://ai-api:8443/internal/knowledge/v1/
+      PAMS_AGENT_KB_PYTHON_CA: /run/knowledge-ca/ca.crt
+      PAMS_AI_API_TOKEN: ${PAMS_AI_API_TOKEN:?Configure a separate Python API service token}
+      PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS: ${PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS:-false}
+      PAMS_RABBIT_HOST: ${PAMS_RABBIT_HOST:?Set the TLS RabbitMQ host}
+      PAMS_RABBIT_PORT: ${PAMS_RABBIT_PORT:-5671}
+      PAMS_RABBIT_TLS: "true"
+      PAMS_RABBIT_TRUST_STORE: file:/run/broker-ca/trust.p12
+      PAMS_RABBIT_TRUST_STORE_PASSWORD: ${PAMS_AI_BROKER_TRUST_PASSWORD:?Configure the Java broker trust store password}
+    volumes:
+      - ${PAMS_AI_JAVA_TLS_DIR:?Set the Java TLS directory}:/run/worker-tls:ro
+      - ${PAMS_AI_BROKER_TRUST_DIR:?Set the Java broker trust directory}:/run/broker-ca:ro
+      - ${PAMS_AI_KNOWLEDGE_CA_DIR:-./pams-ai}:/run/knowledge-ca:ro
+  ai-api:
+    build:
+      context: .
+      dockerfile: pams-ai/Dockerfile
+    image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      PAMS_AI_API_TOKEN: ${PAMS_AI_API_TOKEN:?Configure a separate Python API service token}
+      PAMS_AI_API_TLS_CERT: /run/ai-tls/tls.crt
+      PAMS_AI_API_TLS_KEY: /run/ai-tls/tls.key
+      PAMS_AI_API_WORKERS: ${PAMS_AI_API_WORKERS:-1}
+    volumes:
+      - ${PAMS_AI_API_TLS_DIR:?Set the Python API TLS directory}:/run/ai-tls:ro
+  ai-worker:
+    image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on: [backend, ai-api]
+    command: ["python", "-m", "concerto_ai.worker"]
+    environment:
+      PAMS_AI_JAVA_URL: https://backend:8444/internal/agent-python/
+      PAMS_AGENT_PYTHON_TOKEN: ${PAMS_AGENT_PYTHON_TOKEN:?Configure the Java Worker service token}
+      PAMS_AI_AMQP_URL: ${PAMS_AI_AMQP_URL:?Set the AMQPS connection for the Worker account}
+      PAMS_AI_CA_FILE: /run/worker-ca/ca.crt
+      PAMS_AI_WORKER_CONCURRENCY: ${PAMS_AI_WORKER_CONCURRENCY:-2}
+      PAMS_AI_MODEL_WORKER_ENABLED: ${PAMS_AI_MODEL_WORKER_ENABLED:-false}
+      PAMS_AI_MODEL_CA_FILE: ${PAMS_AI_MODEL_CA_FILE:-}
+    volumes:
+      - ${PAMS_AI_WORKER_CA_DIR:?Set the Worker CA bundle directory}:/run/worker-ca:ro
+  ai-index-worker:
+    profiles: [knowledge]
+    image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on: [backend, ai-api]
+    command: ["python", "-m", "concerto_ai.knowledge_worker"]
+    environment:
+      PAMS_AI_JAVA_URL: https://backend:8444/internal/agent-python/
+      PAMS_AGENT_PYTHON_TOKEN: ${PAMS_AGENT_PYTHON_TOKEN:?Configure the Java Worker service token}
+      PAMS_AI_AMQP_URL: ${PAMS_AI_INDEX_AMQP_URL:-${PAMS_AI_AMQP_URL}}
+      PAMS_AI_CA_FILE: /run/worker-ca/ca.crt
+      PAMS_AI_INDEX_WORKER_CONCURRENCY: ${PAMS_AI_INDEX_WORKER_CONCURRENCY:-1}
+    volumes:
+      - ${PAMS_AI_WORKER_CA_DIR:?Set the Worker CA bundle directory}:/run/worker-ca:ro

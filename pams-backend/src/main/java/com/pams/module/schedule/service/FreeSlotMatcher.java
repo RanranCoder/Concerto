@@ -16,6 +16,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.Comparator;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.List;
@@ -112,6 +113,56 @@ public class FreeSlotMatcher {
             slots.add(new PeriodSlot(c.getPeriod(), c.getLabel(), c.getStartTime(), c.getEndTime(), cands));
         }
         return slots;
+    }
+
+    public record Cell(String key, Candidate candidate, String weeks) {}
+    public record Period(int number, String label, LocalTime start, LocalTime end) {}
+    public record Calendar(Long department, String revision, List<NoClassScheduleRowVO> rows) {}
+    public record Cohort(List<Period> periods, List<Calendar> calendars,
+                         Map<Long, Map<String, List<com.pams.entity.User>>> accounts) {
+        public List<Cell> cells(int number, int weekday) {
+            var cells = new ArrayList<Cell>();
+            for (var calendar : calendars) {
+                var matching = calendar.rows().stream().filter(r -> r.getPeriod() == number).findFirst();
+                if (matching.isEmpty() || matching.get().getDays() == null) continue;
+                var day = matching.get().getDays().get(String.valueOf(weekday));
+                if (day == null) continue;
+                var names = day.stream().filter(cell -> cell.getName() != null && !cell.getName().isBlank())
+                        .collect(Collectors.groupingBy(NoClassScheduleCellVO::getName, LinkedHashMap::new, Collectors.toList()));
+                for (var entry : names.entrySet()) {
+                    String name = entry.getKey();
+                    var people = accounts.getOrDefault(calendar.department(), Map.of()).getOrDefault(name, List.of());
+                    Long id = people.size() == 1 && entry.getValue().size() == 1 ? people.getFirst().getId() : null;
+                    String key = id == null ? calendar.department() + ":" + name : "id:" + id;
+                    for (var cell : entry.getValue()) cells.add(new Cell(key, new Candidate(name, id), cell.getFreeWeeks()));
+                }
+            }
+            return cells;
+        }
+    }
+
+    /** Capture the roster and imported tables once for an entire planning window. */
+    public Cohort capture(List<Long> deptIds, String semester) {
+        List<Calendar> calendars = new ArrayList<>();
+        for (Long id : deptIds.stream().distinct().toList()) {
+            var generated = importService.getGenerated(id, semester);
+            if (generated != null && generated.getRows() != null && !generated.getRows().isEmpty()) {
+                calendars.add(new Calendar(id, Objects.toString(generated.getCreatedAt(), ""), generated.getRows()));
+            }
+        }
+        var accounts = calendars.isEmpty() ? Map.<Long, Map<String, List<com.pams.entity.User>>>of()
+                : userRepo.findAll().stream()
+                        .filter(user -> user.getDept() != null && deptIds.contains(user.getDept().getId())
+                                && Objects.equals(user.getStatus(), 1) && !Objects.equals(user.getDeleted(), 1)
+                                && user.getRealName() != null)
+                        .collect(Collectors.groupingBy(user -> user.getDept().getId(),
+                                Collectors.groupingBy(com.pams.entity.User::getRealName)));
+        var periods = configRepo.findAllByOrderByPeriodAsc().stream()
+                .filter(period -> period.getStartTime() != null && period.getEndTime() != null
+                        && period.getEndTime().isAfter(period.getStartTime()))
+                .map(period -> new Period(period.getPeriod(), period.getLabel(), period.getStartTime(), period.getEndTime()))
+                .sorted(Comparator.comparingInt(Period::number).thenComparing(Period::start)).toList();
+        return new Cohort(periods, calendars, accounts);
     }
 
     /** 某部门无课表指定节次/星期的空闲人员；无则返回 null。 */

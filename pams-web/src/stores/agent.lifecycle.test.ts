@@ -40,7 +40,6 @@ describe('灵思任务切换与停止',()=>{
     vi.mocked(api.getAgentRequest).mockImplementation(async requestId => ({
       requestId, streamId: 'background-turn', conversationId: 1, status: 'RUNNING', cancelled: false,
     }))
-    vi.mocked(api.agentStreamSince).mockResolvedValue({ streamId: 'background-turn', since: 0, events: [] })
     await useAgentStore.getState().sendMessage('继续等候结果')
     await vi.waitFor(() => expect(useAgentStore.getState().currentConversationId).toBe(1))
     expect(useAgentStore.getState().thinking).toBe(true)
@@ -49,9 +48,9 @@ describe('灵思任务切换与停止',()=>{
       requestId, streamId: 'background-turn', conversationId: 1, status: 'SUCCESS', cancelled: false,
       message: { id: 10, role: 'ASSISTANT', content: '已保存的结果', thinking: [{ round: 0, text: '公开摘要' }] } as AgentMessageVO,
     })
-    vi.mocked(api.agentStreamSince).mockResolvedValue({ streamId: 'background-turn', since: 0, events: [{
+    useAgentStore.getState().applyStreamEvent({
       streamId: 'background-turn', seq: 1, type: 'MESSAGE_DONE', ts: 1, payload: { requestId, messageId: 10, reply: '实时完整结果' },
-    }] })
+    })
     await useAgentStore.getState().reconcileConnection()
     expect(useAgentStore.getState().outcomes[0]).toMatchObject({ reply: '实时完整结果', streaming: false, thinking: [{ text: '公开摘要' }] })
     expect(useAgentStore.getState().thinking).toBe(false)
@@ -66,14 +65,39 @@ describe('灵思任务切换与停止',()=>{
     vi.mocked(api.getAgentRequest).mockResolvedValue({
       requestId:'steering-request',streamId:'steering-stream',conversationId:1,status:'RUNNING',cancelled:false,
     })
-    vi.mocked(api.agentStreamSince).mockResolvedValue({streamId:'steering-stream',since:0,events:[]})
     await useAgentStore.getState().selectConversation(1)
-    await vi.waitFor(()=>expect(api.agentStreamSince).toHaveBeenCalledWith('steering-stream',0))
+    await vi.waitFor(()=>expect(api.getAgentRequest).toHaveBeenCalledWith('steering-request'))
     const state=useAgentStore.getState()
     expect(state.thinking).toBe(true)
     expect(state.activeRequestId).toBe('steering-request')
+    expect(state.activeStreamId).toBe('steering-stream')
     expect(state.userTexts).toEqual(['查询资料\n\n补充指令：只查本月'])
     expect(api.agentChat).not.toHaveBeenCalled()
+  })
+  it('Python 确认后从持久会话接入新的输出流，重复回执不追加第二轮', async () => {
+    const plan = { planId: 41, summary: '创建活动', total: 1, items: [], skipped: [], detailLines: [],
+      reversible: false, confirmToken: 'ct', needsConfirm: true }
+    vi.mocked(api.agentChat).mockResolvedValueOnce({ ...reply(1, '请核对活动信息'), plan })
+    await useAgentStore.getState().sendMessage('创建活动')
+    const continuation = { requestId: 'continued-request', streamId: 'continued-stream', conversationId: 1 }
+    vi.mocked(api.confirmAgentTask).mockResolvedValue({
+      id: 41, toolName: 'createActivity', status: 'SUCCESS', summary: '创建活动',
+      conversationId: 1, createdAt: '', confirmedAt: null, finishedAt: null, expired: false,
+      reversible: false, continuation,
+    })
+    vi.mocked(api.listMessages).mockResolvedValue({ records: [
+      { role: 'USER', content: '创建活动', streamId: 'stream-1' },
+      { role: 'ASSISTANT', content: '请核对活动信息', streamId: 'stream-1' },
+      { role: 'USER', content: '已确认执行', streamId: continuation.streamId, activeRequestId: continuation.requestId },
+    ] as AgentMessageVO[], total: 3, current: 1, size: 50 })
+    vi.mocked(api.getAgentRequest).mockResolvedValue({ ...continuation, status: 'RUNNING', cancelled: false })
+    await useAgentStore.getState().confirmPlan(41, 'ct')
+    expect(useAgentStore.getState().activeStreamId).toBe(continuation.streamId)
+    expect(useAgentStore.getState().activeRequestId).toBe(continuation.requestId)
+    expect(useAgentStore.getState().userTexts).toEqual(['创建活动', '已确认执行'])
+    await useAgentStore.getState().confirmPlan(41, 'ct')
+    expect(api.listMessages).toHaveBeenCalledTimes(1)
+    expect(useAgentStore.getState().outcomes).toHaveLength(2)
   })
   it('聊天补充信息接续同一任务时退休上一轮表单',async()=>{
     vi.mocked(api.agentChat).mockResolvedValueOnce({...reply(1,'请补充地点'),form:{taskId:77,formKey:'createActivity',title:'补充信息',fields:[{name:'location',label:'地点',type:'text',required:true}],values:{}}})
@@ -250,10 +274,12 @@ describe('灵思任务切换与停止',()=>{
     let finishOld!:(value:AgentChatResponse)=>void
     vi.mocked(api.agentChat).mockImplementationOnce(()=>new Promise(resolve=>finishOld=resolve)).mockResolvedValueOnce(reply(2,'新任务的结果'))
     vi.mocked(api.abortAgentRequest).mockResolvedValue({status:'STOPPING',aborted:true})
+    vi.mocked(api.agentAbort).mockResolvedValue({streamId:'stopped-stream',aborted:true})
     vi.mocked(api.getAgentRequest).mockImplementation(async id=>({requestId:id,streamId:'stopped-stream',conversationId:null,status:'CANCELLED',cancelled:true}))
     const old=useAgentStore.getState().sendMessage('旧任务')
     useAgentStore.setState({activeStreamId:'stopped-stream'})
     await useAgentStore.getState().stop()
+    expect(api.agentAbort).toHaveBeenCalledWith('stopped-stream')
     expect(useAgentStore.getState().outcomes[0].status).toBe('stopped')
     await useAgentStore.getState().selectConversation(null)
     await useAgentStore.getState().sendMessage('新任务')

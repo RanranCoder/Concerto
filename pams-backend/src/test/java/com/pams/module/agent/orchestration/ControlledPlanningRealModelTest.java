@@ -20,40 +20,40 @@ public class ControlledPlanningRealModelTest {
     @Autowired com.pams.module.permission.service.TenantAuthorizationService authorization;
     @Autowired org.springframework.core.env.Environment environment;
     @Autowired com.pams.module.agent.provider.ProviderSecrets isolatedSecrets;
-    /** Read-only local deployment config; secrets are decrypted/re-encrypted only in memory into H2. */
-    Map<String,Object> installDeploymentProvider()throws Exception{
+
+    Map<String, Object> installConfiguredProvider() throws Exception {
         return installTestProvider(db, environment, isolatedSecrets, false);
     }
 
-    /** Allows the browser harness to seed only the isolated loopback MySQL acceptance schema. */
-    public static Map<String,Object> installTestProvider(org.springframework.jdbc.core.JdbcTemplate db,
+    /** The opt-in fixture receives provider credentials directly from the test environment. */
+    public static Map<String, Object> installTestProvider(org.springframework.jdbc.core.JdbcTemplate db,
             org.springframework.core.env.Environment environment,
             com.pams.module.agent.provider.ProviderSecrets isolatedSecrets, boolean browserFixture) throws Exception {
         try (var isolated = db.getDataSource().getConnection()) {
             String url = isolated.getMetaData().getURL();
-            boolean allowed = browserFixture
-                    ? url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/pams_s5_batch6_[a-f0-9]{12}(?:\\?.*)?")
-                    : url.startsWith("jdbc:h2:mem:");
-            if (!allowed) throw new IllegalStateException("真实模型专项只可写入隔离的验收库");
-        }
-        String requested=environment.getProperty("PAMS_REAL_MODEL","deepseek-flash");
-        String master=environment.getProperty("pams.agent.provider-encryption-key","");
-        if(master.isBlank())master=java.nio.file.Files.readString(java.nio.file.Path.of(environment.getProperty("PAMS_REAL_PROVIDER_KEY_FILE","../data/secrets/ai-provider.key"))).trim();
-        try(var connection=java.sql.DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/pams_db?connectTimeout=2000&socketTimeout=3000&useSSL=false&allowPublicKeyRetrieval=true","root",environment.getProperty("DB_PASSWORD","root"))){
-            connection.setReadOnly(true);
-            try(var query=connection.prepareStatement("SELECT c.base_url,c.protocol,c.model_id,c.api_key_ciphertext,c.summary_enabled FROM agent_provider_config c LEFT JOIN agent_provider_default d ON d.config_id=c.id AND d.org_id=c.org_id WHERE c.org_id=1 AND c.model_id=? ORDER BY CASE WHEN d.config_id IS NULL THEN 1 ELSE 0 END,c.id")){
-                query.setString(1,requested);query.setMaxRows(1);query.setQueryTimeout(3);
-                try(var row=query.executeQuery()){
-                    if(!row.next())throw new IllegalStateException("指定模型没有本地服务商配置，不能用stub代替真实模型验收");
-                    String url=row.getString(1),protocol=row.getString(2),model=row.getString(3);
-                    String plaintext=new com.pams.module.agent.provider.ProviderSecrets(master).decrypt(row.getString(4));
-                    db.update("INSERT INTO agent_provider_config(org_id,display_name,protocol,base_url,model_id,api_key_ciphertext,summary_enabled) VALUES(1,?,?,?,?,?,?)","隔离规划评测",protocol,url,model,isolatedSecrets.encrypt(plaintext),row.getBoolean(5));
-                    Long id=db.queryForObject("SELECT id FROM agent_provider_config WHERE org_id=1 AND display_name=?",Long.class,"隔离规划评测");db.update("INSERT INTO agent_provider_default(org_id,config_id,version) VALUES(1,?,0)",id);
-                    return Map.of("model",model,"protocol",protocol,"baseUrl",url,"sourceAccess","READ_ONLY_LOCAL_CONFIG",
-                            "targetDatabase",browserFixture?"ISOLATED_LOOPBACK_MYSQL":"ISOLATED_IN_MEMORY_H2");
-                }
+            if (browserFixture) {
+                com.pams.support.S5Database.requireBatchSixUrl(url);
+            } else if (!url.startsWith("jdbc:h2:mem:")) {
+                throw new IllegalStateException("真实模型专项只可写入隔离的验收库");
             }
         }
+        String model = environment.getRequiredProperty("PAMS_AGENT_MODEL");
+        String key = environment.getRequiredProperty("PAMS_AGENT_API_KEY");
+        String protocol = environment.getProperty("PAMS_AGENT_PROTOCOL", "openai_responses");
+        String baseUrl = environment.getProperty("PAMS_AGENT_BASE_URL", "https://api.openai.com/v1");
+        if (model.isBlank() || key.isBlank()) {
+            throw new IllegalStateException("真实模型专项要求 PAMS_AGENT_MODEL 和 PAMS_AGENT_API_KEY");
+        }
+        db.update("""
+                INSERT INTO agent_provider_config
+                (org_id,display_name,protocol,base_url,model_id,api_key_ciphertext,summary_enabled)
+                VALUES(1,?,?,?,?,?,?)
+                """, "隔离规划评测", protocol, baseUrl, model, isolatedSecrets.encrypt(key), false);
+        Long id = db.queryForObject("SELECT id FROM agent_provider_config WHERE org_id=1 AND display_name=?",
+                Long.class, "隔离规划评测");
+        db.update("INSERT INTO agent_provider_default(org_id,config_id,version) VALUES(1,?,0)", id);
+        return Map.of("model", model, "protocol", protocol, "baseUrl", baseUrl,
+                "targetDatabase", browserFixture ? "ISOLATED_LOOPBACK_POSTGRESQL" : "ISOLATED_IN_MEMORY_H2");
     }
     record Case(String code,String goal,Set<String> expected,boolean clarify){}
     @Test void compareSyntheticPlansUnderSameCeilingWithoutBusinessExecution()throws Exception{
@@ -68,7 +68,7 @@ public class ControlledPlanningRealModelTest {
         if(!selected.isBlank()){var codes=Set.of(selected.split(","));cases=cases.stream().filter(c->codes.contains(c.code())).toList();if(cases.isEmpty())throw new IllegalArgumentException("没有匹配的合成评测场景");}
         OrgContext.set(1L);
         try{
-            var providerFixture=installDeploymentProvider();
+            var providerFixture=installConfiguredProvider();
             Long uid=db.queryForObject("SELECT id FROM sys_user WHERE username='teacher' AND org_id=1",Long.class);
             var permissions=new HashSet<>(authorization.authorities(uid));permissions.add("org:audit:view");
             var ctx=new ToolContext(new LoginUser(uid,"teacher","合成评测身份","TEACHER",5,null,null,1L),permissions.stream().map(SimpleGrantedAuthority::new).toList(),null,null);

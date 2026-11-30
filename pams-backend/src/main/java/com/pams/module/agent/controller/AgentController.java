@@ -52,6 +52,8 @@ public class AgentController {
     private final PolicyGuard policyGuard;
     @org.springframework.beans.factory.annotation.Autowired private com.pams.module.agent.service.AgentRequestService requests;
     @org.springframework.beans.factory.annotation.Autowired private com.pams.module.agent.orchestration.WorkItemState workItems;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pams.module.agent.python.PythonAgentJobs pythonJobs;
 
     public AgentController(AgentOrchestrator orchestrator, ConversationStore conversations,
                            TaskGate taskGate, ToolRegistry registry,
@@ -66,7 +68,7 @@ public class AgentController {
 
     /* ================================================================= 对话 */
 
-    /** 网页可先获取受理回执，再通过请求状态接口和 WebSocket 跟踪执行。 */
+    /** 网页可先获取受理回执，再通过 SSE 和请求状态接口跟踪执行。 */
     @PostMapping("/chat")
     @PreAuthorize("isAuthenticated()")
     public Result<Map<String, Object>> chat(@RequestBody Map<String, Object> body,
@@ -88,9 +90,11 @@ public class AgentController {
         ToolContext context = ctx(user, conversationId, str(body.get("mode")))
                 .withRequestId(str(body.get("requestId"))).withTimezone(str(body.get("timezone")));
         var refs = extractRefs(body.get("refs"));
-        return Result.ok(Boolean.TRUE.equals(body.get("background"))
-                ? orchestrator.submitChat(message, conversationId, context, refs, collab)
-                : orchestrator.chatSync(message, conversationId, context, refs, collab));
+        if (!Boolean.TRUE.equals(body.get("background")))
+            return Result.ok(orchestrator.chatSync(message, conversationId, context, refs, collab));
+        if (pythonJobs != null && pythonJobs.routes(context, refs))
+            return Result.ok(pythonJobs.submit(message, context));
+        return Result.ok(orchestrator.submitChat(message, conversationId, context, refs, collab));
     }
 
     /** 中止一次进行中的回答（编排器在下一个阶段边界退出） */
@@ -107,19 +111,7 @@ public class AgentController {
         return Result.ok(r);
     }
 
-    /**
-     * 补拉过程事件（断连补齐 / 历史回看）。
-     *
-     * <p>D7 的降级通道：WebSocket 断线期间的事件不会丢，
-     * 前端重连后带 {@code since=lastSeq} 拉一次即可补齐。
-     * 服务重启后缓冲丢失，此时从 {@code agent_tool_call} 表重建工具行
-     * ——<b>过程是真实历史，不是前端临时状态</b>。
-     *
-     * <p><b>归属校验（权限审计 A5）</b>：{@code userId} 必须传 ——
-     * 该接口此前只要求"已登录"，而 streamId 是 {@code hex(nanoTime())} 而非 UUID，
-     * 泄露后任何人都能读到别人的过程事件。校验放服务层（内存映射 + 数据库回查两级），
-     * 不匹配时返回空列表而不报错（避免存在性泄露）。
-     */
+    /** 查询保留的事件和回放游标。缓存缺失时通过请求状态恢复持久数据。 */
     @GetMapping("/streams/{streamId}")
     @PreAuthorize("isAuthenticated()")
     public Result<Map<String, Object>> stream(@PathVariable String streamId,
@@ -203,15 +195,18 @@ public class AgentController {
                                                    @AuthenticationPrincipal LoginUser user) {
         String token = body == null ? null : str(body.get("confirmToken"));
         // mode 随请求带来：只读模式下 TaskGate 的二次可见性断言会拦下写工具
-        return Result.ok(taskGate.confirm(id, token,
-                ctx(user, null, body == null ? null : str(body.get("mode")))));
+        var context = ctx(user, null, body == null ? null : str(body.get("mode")));
+        return Result.ok(pythonJobs != null && pythonJobs.ownsAction(id, context)
+                ? pythonJobs.confirm(id, token, context) : taskGate.confirm(id, token, context));
     }
 
     @PostMapping("/tasks/{id}/cancel")
     @PreAuthorize("isAuthenticated()")
     public Result<Void> cancelTask(@PathVariable Long id,
                                   @AuthenticationPrincipal LoginUser user) {
-        taskGate.cancel(id, user.getId());
+        var context = ctx(user, null, null);
+        if (pythonJobs != null && pythonJobs.ownsAction(id, context)) pythonJobs.cancel(id, context);
+        else taskGate.cancel(id, user.getId());
         return Result.ok();
     }
 
@@ -233,7 +228,9 @@ public class AgentController {
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> values = (Map<String, Object>) body.get("values");
-        return Result.ok(taskGate.submitInput(id, values, ctx(user, null, str(body.get("mode")))));
+        var context = ctx(user, null, str(body.get("mode")));
+        return Result.ok(pythonJobs != null && pythonJobs.ownsAction(id, context)
+                ? pythonJobs.input(id, values, context) : taskGate.submitInput(id, values, context));
     }
 
     /* ================================================================= 能力清单 */

@@ -18,17 +18,17 @@ class GenerateActivitySchedulePreviewTest {
                 Map.of("startTime","14:00","endTime","15:40","count",2,"missingCount",0,"persons",List.of(Map.of("name","甲同学"),Map.of("name","乙同学"))),
                 Map.of("startTime","16:00","endTime","17:40","count",0,"missingCount",2,"persons",List.of()))));
         when(service.preview(any())).thenReturn(rows);
-        when(service.generateReviewed(any(),any())).thenReturn(rows);
+        when(service.generateReviewed(any(),any(),any())).thenReturn(rows);
         var tool=new GenerateActivityScheduleTool(service,resolver);
         var result=tool.execute(null,Map.of("activityId",1,"startDate","2026-10-15","endDate","2026-10-15","startTime","14:00","endTime","17:40","deptIds",List.of(1),"peoplePerSlot",2));
         var plan=result.plan();
         assertThat(plan.total()).isEqualTo(1);
         assertThat(plan.preview()).contains("甲同学","乙同学","无候选");
         assertThat(plan.skipped()).hasSize(1);
-        verify(service,never()).generateReviewed(any(),any());
+        verify(service,never()).generateReviewed(any(),any(),any());
         var committed=tool.commit(null,plan);
         assertThat(committed.status()).isEqualTo("PARTIAL");
         assertThat(committed.detail().get("slots")).isEqualTo(1);
-        verify(service).generateReviewed(any(),eq(ActivityScheduleService.previewFingerprint(rows)));
+        verify(service).generateReviewed(any(),eq(ActivityScheduleService.previewFingerprint(rows)),any());
     }
 }

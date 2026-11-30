@@ -41,7 +41,7 @@ import java.util.Map;
  * ① 推 THINKING（TTFE 起算，必须在检索之前）
  * ② 检索 + 权限复核（闸口 A：粗筛在 SQL、复核回源）
  * ③ 无依据 → 直接拒答，**不调 LLM**（省钱、且避免模型硬编）
- * ④ 片段过 PolicyGuard（闸口 B：唯一出网口）→ 拼 prompt → 流式生成
+ * ④ 片段过 PolicyGuard（闸口 B：唯一出网口）→ 拼 prompt → 暂存答复并复核访问权限
  * ⑤ 服务端回填引用（模型只写编号）；零引用**不静默通过**（闸口 C）
  * </pre>
  */
@@ -99,10 +99,6 @@ public class KbPipeline {
      *         （避免两条链路各写一份"收官逻辑"而漂移）
      */
     public KbOutcome run(String question, Long convId, ToolContext ctx, String streamId) {
-        return run(question, convId, ctx, streamId, 0);
-    }
-
-    KbOutcome run(String question, Long convId, ToolContext ctx, String streamId, int round) {
         if (authorization != null) ctx = authorization.refresh(ctx);
         long t0 = System.currentTimeMillis();
 
@@ -122,7 +118,7 @@ public class KbPipeline {
         }
 
         List<ScoredChunk> allowed = outcome.allowed();
-        emitNote(ctx, streamId, "已找到 " + allowed.size() + " 条相关依据，正在整理…");
+        emitNote(ctx, streamId, "正在核验知识库依据…");
 
         // ===== ④ 片段过闸口 → 拼 prompt → 生成 =====
         List<ScoredChunk> safe = KbPrompts.selectFragments(egressFragments(allowed));
@@ -143,8 +139,13 @@ public class KbPipeline {
         } catch(RuntimeException e) { log.warn("Long-term memory unavailable in KB: {}",e.getClass().getSimpleName()); }
         messages.add(LlmProvider.ChatMessage.text("user", KbPrompts.buildUserMessage(question, safe)));
 
-        // Each corrected question gets a fresh retrieval and its own answer stream round.
-        LlmProvider.ChatResponse response = llmCaller.callLlm(messages, List.of(), ctx, streamId, round);
+        if (authorization != null) {
+            ctx = authorization.refresh(ctx);
+            if (!knowledgeQuery.stillAccessible(safe, ctx)) {
+                return revoked(question, convId, ctx, outcome, t0);
+            }
+        }
+        LlmProvider.ChatResponse response = llmCaller.callIsolated(messages, List.of(), streamId);
         String reply = response.content() == null ? "" : response.content();
 
         // ===== ⑤ 引用回填（闸口 C） =====
@@ -158,6 +159,12 @@ public class KbPipeline {
             skipReason = KbRetrievalLog.SKIP_NO_CITATION;
         }
 
+        if (authorization != null) {
+            ctx = authorization.refresh(ctx);
+            if (!knowledgeQuery.stillAccessible(safe, ctx)) {
+                return revoked(question, convId, ctx, outcome, t0);
+            }
+        }
         List<Map<String, Object>> citationMaps = toMaps(mapped.citations());
         for(var citation:citationMaps) {
             var fragment=safe.get(((Number)citation.get("index")).intValue()-1);
@@ -167,6 +174,13 @@ public class KbPipeline {
                 response.provider(), response.degraded(), System.currentTimeMillis() - t0,safe);
 
         return new KbOutcome(reply, response.provider(), response.degraded(), citationMaps);
+    }
+
+    private KbOutcome revoked(String question, Long convId, ToolContext ctx,
+                              KnowledgeQuery.RetrievalOutcome outcome, long start) {
+        writeLog(ctx, convId, question, outcome, 0, "access_changed", null, false,
+                System.currentTimeMillis() - start, List.of());
+        return new KbOutcome(KbPrompts.noEvidenceReply(question), null, false, List.of());
     }
 
     /* ------------------------------------------------------------------ 内部 */
@@ -200,7 +214,7 @@ public class KbPipeline {
         // 先收集再发送：否则事件已到前端而落库快照里没有，刷新后少一行（与编排器同一约定）
         thinkingTrace.note(streamId, note);
         publisher.publish(ctx.getLoginUser().getUsername(),
-                AgentStreamEvent.thinking(streamId, publisher.nextSeq(streamId), note));
+                AgentStreamEvent.thinking(streamId, 0, note));
     }
 
     private List<Map<String, Object>> toMaps(List<CitationMapper.KnowledgeCitation> citations) {

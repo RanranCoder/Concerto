@@ -42,10 +42,11 @@ public class AgentSchedulePublicationService {
     @Transactional(rollbackFor=Exception.class)
     public WriteAgentTool.CommitResult commit(ToolContext ctx,AgentActionPlan action){
         guard(ctx,true);var op=ops.require(ctx,action,KIND,true);if(op.result()!=null){verifyVisible(ctx,op.result());return op.result();}
+        service.lockForPublication(ctx);
         var ids=selected(op.payload().get("scheduleIds"));var expected=(Map<?,?>)op.payload().get("baselines");
         var activityIds=new TreeSet<Long>();
         for(Long id:ids){var s=require(ctx,id,true);if(!Schedule.STATUS_DRAFT.equals(s.getStatus())||!baseline(s).equals(expected.get(id.toString())))throw new BizException(409,"班次或人员已变化，请重新读取预览");activityIds.add(s.getActivityId());}
-        for(Long id:ids)service.publish(id);schedules.flush();
+        for(Long id:ids)service.publish(id,true,ctx);schedules.flush();
         var references=activityIds.stream().map(id->ToolArgs.map("type","activity","id",id,"label","活动排班","link","/routine/activity-schedules?activityId="+id)).toList();
         var result=new WriteAgentTool.CommitResult("SUCCESS",ids.size(),0,"已发布明确班次并调用原生考勤及通知流程；不表示通知已送达或已阅读。",ToolArgs.map("scheduleIds",ids,"status","PUBLISHED","operationId",op.id()),references);ops.finish(op.id(),result);return result;
     }

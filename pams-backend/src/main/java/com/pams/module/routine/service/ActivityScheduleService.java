@@ -1,6 +1,11 @@
 package com.pams.module.routine.service;
 
 import com.pams.common.BizException;
+import com.pams.common.OrgContext;
+import com.pams.module.agent.core.ToolContext;
+import com.pams.module.permission.service.TenantAuthorizationService;
+import com.pams.module.schedule.python.PythonSchedulingClient;
+import com.pams.module.schedule.python.ScheduleSelection;
 import com.pams.entity.Department;
 import com.pams.module.activity.entity.Activity;
 import com.pams.module.activity.entity.ActivityStatus;
@@ -20,6 +25,10 @@ import com.pams.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.function.Supplier;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -41,6 +50,22 @@ public class ActivityScheduleService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.pams.module.notification.service.NotificationBusinessEvents notifications;
 
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PythonSchedulingClient python;
+    @org.springframework.beans.factory.annotation.Autowired
+    private TenantAuthorizationService authorization;
+    private TransactionTemplate writes;
+    private TransactionTemplate snapshots;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTransactions(PlatformTransactionManager manager) {
+        writes = new TransactionTemplate(manager);
+        writes.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        snapshots = new TransactionTemplate(manager);
+        snapshots.setReadOnly(true);
+        snapshots.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+    }
 
     private final FreeSlotMatcher matcher;
     private final ScheduleRepository scheduleRepository;
@@ -73,7 +98,6 @@ public class ActivityScheduleService {
      * 一键生成：对日期范围内每个日期按无课表筛选候选，创建 DRAFT 活动排班 + 排班人员。
      * 返回每日期命中明细。
      */
-    @Transactional
     public List<Map<String, Object>> generate(ActivityScheduleGenerateRequest req) {
         return generateReviewed(req, null);
     }
@@ -83,16 +107,30 @@ public class ActivityScheduleService {
 
     public record GenerationReview(String fingerprint, List<Map<String, Object>> days, int draftCount) {}
 
-    @Transactional(readOnly = true)
     public GenerationReview reviewGeneration(ActivityScheduleGenerateRequest request) {
+        if (pythonEnabled()) {
+            var plan = snapshot(() -> capture(request, true, null));
+            return review(request, plan.target(), compute(plan));
+        }
         Long target = existingTarget(request);
         var calculation = calculate(request, true, generationConflicts(request, target));
         return review(request, target, calculation);
     }
 
-    @Transactional
     public GenerationReview confirmGeneration(ActivityScheduleGenerateRequest request, String fingerprint) {
         validate(fingerprint != null && !fingerprint.isBlank(), "请先预览并核对排班");
+        if (!pythonEnabled()) return write(() -> confirmLegacy(request, fingerprint));
+        var actor = ToolContext.current(null, null);
+        var plan = snapshot(() -> capture(request, true, null));
+        var calculation = compute(plan);
+        var current = review(request, plan.target(), calculation);
+        if (!fingerprint.equals(current.fingerprint())) throw changedPreview();
+        validate(current.draftCount() > 0, "暂无可生成的班次，请调整排班条件");
+        write(() -> savePrepared(request, plan, calculation, true, actor, false, fingerprint, true));
+        return current;
+    }
+
+    private GenerationReview confirmLegacy(ActivityScheduleGenerateRequest request, String fingerprint) {
         if (generationJdbc != null) {
             generationJdbc.queryForObject("SELECT id FROM organization WHERE id = ? FOR UPDATE",
                     Long.class, com.pams.common.OrgContext.getOrDefault());
@@ -173,14 +211,22 @@ public class ActivityScheduleService {
     }
 
     /** 同一计算器用于只读预览及写入；预览不创建活动、排班、人员或考勤。 */
-    @Transactional(readOnly = true)
     public List<Map<String, Object>> preview(ActivityScheduleGenerateRequest req) {
-        return calculate(req).details();
+        if (!pythonEnabled()) return calculate(req).details();
+        return compute(snapshot(() -> capture(req, false, null))).details();
     }
 
     /** 确认时若无课表改变，拒绝写入，让用户重新核对清单。 */
-    @Transactional
     public List<Map<String, Object>> generateReviewed(ActivityScheduleGenerateRequest req, String expected) {
+        return generateReviewed(req, expected, ToolContext.current(null, null));
+    }
+
+    public List<Map<String, Object>> generateReviewed(ActivityScheduleGenerateRequest req, String expected, ToolContext actor) {
+        if (!pythonEnabled()) return write(() -> generateLegacy(req, expected));
+        return generatePrepared(req, expected, actor, false);
+    }
+
+    private List<Map<String, Object>> generateLegacy(ActivityScheduleGenerateRequest req, String expected) {
         Calculation calculation = calculate(req, expected == null);
         if (expected != null && !expected.equals(previewFingerprint(calculation.details()))) {
             throw new BizException(2408, "排班候选人员已变化，请重新生成清单并核对后确认。");
@@ -203,9 +249,19 @@ public class ActivityScheduleService {
     }
 
     /** Saves only fully matched unpublished drafts inside the explicitly delegated scope. */
-    @Transactional
     public List<Map<String, Object>> generateDelegatedDraft(ActivityScheduleGenerateRequest req, String expected) {
-        Long orgId = com.pams.common.OrgContext.get();
+        return generateDelegatedDraft(req, expected, ToolContext.current(null, null));
+    }
+
+    public List<Map<String, Object>> generateDelegatedDraft(ActivityScheduleGenerateRequest req, String expected, ToolContext actor) {
+        validateDelegatedScope(req);
+        if (!pythonEnabled()) return write(() -> saveDelegated(req, expected, null));
+        validate(expected != null && !expected.isBlank(), "请先核对候选清单");
+        return generatePrepared(req, expected, actor, true);
+    }
+
+    private void validateDelegatedScope(ActivityScheduleGenerateRequest req) {
+        Long orgId = OrgContext.get();
         validate(orgId != null && req.getActivityId() != null && req.getDeptIds() != null
                 && req.getDeptIds().size() == 1 && req.getPeoplePerSlot() != null
                 && req.getPeoplePerSlot() >= 1 && req.getPeoplePerSlot() <= 10
@@ -214,6 +270,10 @@ public class ActivityScheduleService {
                 && !req.getEndDate().isBefore(req.getStartDate()) && !req.getEndDate().isAfter(req.getStartDate().plusDays(6))
                 && req.getStartTime() != null && req.getEndTime() != null && req.getEndTime().isAfter(req.getStartTime()),
                 "授权仅覆盖一个活动、一个部门和七天内的明确排班草稿");
+    }
+
+    private List<Map<String, Object>> saveDelegated(ActivityScheduleGenerateRequest req, String expected, Calculation prepared) {
+        Long orgId = OrgContext.get();
         var activity = activityRepository.lockById(req.getActivityId()).filter(a -> orgId.equals(a.getOrgId())
                 && a.getStatus() != ActivityStatus.ARCHIVED).orElseThrow(() -> new BizException(2408, "关联活动不可用"));
         Long deptId = req.getDeptIds().getFirst();
@@ -227,7 +287,7 @@ public class ActivityScheduleService {
                         && schedule.getEndTime().isAfter(req.getStartTime()))),
                 "指定范围已有重叠排班，请先核对已有记录");
 
-        Calculation calculation = calculate(req);
+        Calculation calculation = prepared == null ? calculate(req) : prepared;
         validate(expected != null && expected.equals(previewFingerprint(calculation.details())),
                 "排班候选人员已变化，请重新核对");
         long coveredDays = calculation.assignments().stream().map(Assignment::date).distinct().count();
@@ -286,11 +346,7 @@ public class ActivityScheduleService {
     }
 
     private Calculation calculate(ActivityScheduleGenerateRequest req, boolean clipPeriods, Conflicts conflicts) {
-        validate(req.getStartDate() != null && req.getEndDate() != null, "请选择日期范围");
-        validate(req.getStartTime() != null && req.getEndTime() != null, "请设置开始/结束时间");
-        validate(req.getEndTime().isAfter(req.getStartTime()), "结束时间必须晚于开始时间");
-        validate(!req.getEndDate().isBefore(req.getStartDate()), "结束日期不能早于开始日期");
-        validate(req.getDeptIds() != null && !req.getDeptIds().isEmpty(), "请选择参与部门");
+        validateGeneration(req);
 
         int limit = req.getPeoplePerSlot() == null || req.getPeoplePerSlot() <= 0 ? Integer.MAX_VALUE : req.getPeoplePerSlot();
 
@@ -347,6 +403,132 @@ public class ActivityScheduleService {
             details.add(detail);
         }
         return new Calculation(details, assignments);
+    }
+
+    private boolean pythonEnabled() {
+        return python != null && python.enabled();
+    }
+
+    private <T> T write(Supplier<T> work) {
+        return writes == null ? work.get() : writes.execute(status -> work.get());
+    }
+
+    private <T> T snapshot(Supplier<T> work) {
+        return snapshots == null ? work.get() : snapshots.execute(status -> work.get());
+    }
+
+    private ActivitySchedulePlan capture(ActivityScheduleGenerateRequest request, boolean clip, Long exclude) {
+        validateGeneration(request);
+        Long target = existingTarget(request);
+        var conflicts = generationConflicts(request, target);
+        var shifts = conflicts.schedules().stream().filter(shift -> !Objects.equals(shift.getId(), exclude))
+                .map(shift -> new ActivitySchedulePlan.Existing(shift.getId(), shift.getScheduleDate().toString(),
+                        shift.getStartTime() == null ? null : shift.getStartTime().toNanoOfDay(),
+                        shift.getEndTime() == null ? null : shift.getEndTime().toNanoOfDay(),
+                        target != null && target.equals(shift.getActivityId()) && Schedule.TYPE_ACTIVITY.equals(shift.getScheduleType()),
+                        Schedule.STATUS_PUBLISHED.equals(shift.getStatus())
+                                ? conflicts.rosters().getOrDefault(shift.getId(), List.of()).stream()
+                                    .map(SchedulePerson::getUserId).filter(Objects::nonNull).distinct().sorted().toList()
+                                : List.of()))
+                .toList();
+        return ActivitySchedulePlan.capture(request, target, clip, matcher.capture(request.getDeptIds(), request.getSemester()), shifts);
+    }
+
+    private Calculation compute(ActivitySchedulePlan plan) {
+        var selections = ScheduleSelection.resolve(plan.input(), python.activity(plan.input()));
+        var assignments = new ArrayList<Assignment>();
+        var byDay = new LinkedHashMap<LocalDate, List<Map<String, Object>>>();
+        var byDayPeople = new LinkedHashMap<LocalDate, List<Map<String, Object>>>();
+        for (int i = 0; i < selections.size(); i++) {
+            var window = plan.windows().get(i);
+            var selection = selections.get(i);
+            var picked = selection.picked().stream().map(plan.people()::get).toList();
+            var slot = new FreeSlotMatcher.PeriodSlot(window.period(), window.label(), window.start(), window.end(), picked);
+            if (!picked.isEmpty()) assignments.add(new Assignment(window.date(), slot, picked));
+            var detail = slotMap(slot, picked);
+            detail.put("unboundNames", selection.unbound().stream().map(id -> plan.people().get(id).name()).distinct().toList());
+            detail.put("conflictingNames", selection.conflicting().stream().map(id -> plan.people().get(id).name()).distinct().toList());
+            detail.put("existingShiftIds", window.existing());
+            detail.put("missingCount", selection.missing());
+            detail.put("unassignedReasons", selection.reasons());
+            byDay.computeIfAbsent(window.date(), ignored -> new ArrayList<>()).add(detail);
+            var dayPeople = byDayPeople.computeIfAbsent(window.date(), ignored -> new ArrayList<>());
+            for (var person : picked) dayPeople.add(personMap(person));
+        }
+        var days = new ArrayList<Map<String, Object>>();
+        for (LocalDate date : plan.dates()) {
+            var slots = byDay.getOrDefault(date, List.of());
+            var people = byDayPeople.getOrDefault(date, List.of());
+            var day = new LinkedHashMap<String, Object>();
+            day.put("date", date);
+            day.put("count", people.size());
+            day.put("persons", people);
+            day.put("slots", slots);
+            day.put("inputVersion", plan.input().input_version());
+            day.put("unassignedReasons", slots.isEmpty() ? List.of("NO_TIMETABLE") : List.of());
+            days.add(day);
+        }
+        return new Calculation(days, assignments);
+    }
+
+    private List<Map<String, Object>> generatePrepared(ActivityScheduleGenerateRequest req, String expected,
+                                                        ToolContext actor, boolean delegated) {
+        boolean clip = expected == null;
+        var plan = snapshot(() -> capture(req, clip, null));
+        var calculation = compute(plan);
+        if (expected != null && !expected.equals(previewFingerprint(calculation.details()))) throw changedPreview();
+        if (!delegated && calculation.assignments().isEmpty()) return calculation.details();
+        return write(() -> savePrepared(req, plan, calculation, clip, actor, delegated, expected, false));
+    }
+
+    private List<Map<String, Object>> savePrepared(ActivityScheduleGenerateRequest req, ActivitySchedulePlan plan,
+                                                    Calculation calculation, boolean clip, ToolContext actor,
+                                                    boolean delegated, String expected, boolean webReview) {
+        lockPublicationOrg();
+        requireCurrentPermission(actor, "schedule:generate");
+        lockParticipantAccounts(req.getDeptIds());
+        if (plan.target() != null) {
+            activityRepository.lockById(plan.target()).filter(activity -> activity.getStatus() != ActivityStatus.ARCHIVED)
+                    .orElseThrow(ActivityScheduleService::changedPreview);
+        }
+        var current = capture(req, clip, null);
+        if (!current.input().input_version().equals(plan.input().input_version())) throw changedPreview();
+        if (expected != null && !expected.equals(webReview ? review(req, current.target(), calculation).fingerprint()
+                : previewFingerprint(calculation.details()))) throw changedPreview();
+        if (delegated) return saveDelegated(req, expected, calculation);
+        Long activityId = plan.target() == null ? resolveActivityId(req) : plan.target();
+        return saveDrafts(req, activityId, calculation);
+    }
+
+    private void lockParticipantAccounts(List<Long> departments) {
+        if (generationJdbc == null || departments.isEmpty()) return;
+        var args = new ArrayList<Object>();
+        args.add(OrgContext.getOrDefault());
+        args.addAll(departments);
+        generationJdbc.queryForList("SELECT id FROM sys_user WHERE org_id=? AND dept_id IN ("
+                + String.join(",", java.util.Collections.nCopies(departments.size(), "?")) + ") ORDER BY id FOR SHARE",
+                Long.class, args.toArray());
+    }
+
+    private void requireCurrentPermission(ToolContext actor, String permission) {
+        if (authorization == null || actor == null || actor.getLoginUser() == null
+                || !OrgContext.getOrDefault().equals(actor.getLoginUser().getOrgId())
+                || !authorization.refresh(actor).hasPermission(permission)) {
+            throw new BizException(403, "当前账号的排班权限已变化，请重新核对");
+        }
+    }
+
+    private static BizException changedPreview() {
+        return new BizException(409, "排班预览已变化，请重新预览并核对");
+    }
+
+    private void validateGeneration(ActivityScheduleGenerateRequest req) {
+        validate(req.getStartDate() != null && req.getEndDate() != null, "请选择日期范围");
+        validate(req.getStartTime() != null && req.getEndTime() != null, "请设置开始/结束时间");
+        validate(req.getEndTime().isAfter(req.getStartTime()), "结束时间必须晚于开始时间");
+        validate(!req.getEndDate().isBefore(req.getStartDate()), "结束日期不能早于开始日期");
+        validate(req.getDeptIds() != null && !req.getDeptIds().isEmpty(), "请选择参与部门");
+
     }
 
     /**
@@ -464,8 +646,18 @@ public class ActivityScheduleService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void publish(Long id, boolean activity) {
-        lockPublicationOrg();
+        publish(id, activity, ToolContext.current(null, null));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void publish(Long id, boolean activity, ToolContext actor) {
+        lockForPublication(actor);
         publishLocked(lockSchedule(id, activity));
+    }
+
+    public void lockForPublication(ToolContext actor) {
+        lockPublicationOrg();
+        if (pythonEnabled()) requireCurrentPermission(actor, "schedule:publish");
     }
 
     /** Take the shared lock before any schedule lock or conflict read. */
@@ -493,6 +685,7 @@ public class ActivityScheduleService {
 
     @Transactional
     public void cancel(Long id, boolean activity) {
+        if (pythonEnabled()) lockPublicationOrg();
         Schedule s = lockSchedule(id, activity);
         if (Schedule.STATUS_CANCELLED.equals(s.getStatus())) return;
         validate(Schedule.STATUS_PUBLISHED.equals(s.getStatus()), "仅已发布班次可取消");
@@ -514,7 +707,7 @@ public class ActivityScheduleService {
     /** 一键发布：把当前范围内（可按活动过滤）全部草稿排班发布并预建考勤行，返回发布条数。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public int publishAll(Long activityId) {
-        lockPublicationOrg();
+        lockForPublication(ToolContext.current(null, null));
         int n = 0;
         for (Long id : scheduleRepository.findDraftActivityIds(activityId)) {
             Schedule draft = lockSchedule(id, true);
@@ -526,8 +719,12 @@ public class ActivityScheduleService {
     }
 
     /** 重新生成：仅 AUTO 来源可重新按无课表替换人员；已发布则同步刷新考勤行。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
     public int regenerate(Long id, Long deptId, String semester, LocalDate semesterStartDate) {
+        if (pythonEnabled()) return regeneratePrepared(id, deptId, semester, semesterStartDate);
+        return write(() -> regenerateLegacy(id, deptId, semester, semesterStartDate));
+    }
+
+    private int regenerateLegacy(Long id, Long deptId, String semester, LocalDate semesterStartDate) {
         lockPublicationOrg();
         Schedule s = lockSchedule(id, true);
         requirePublishedMutation(s);
@@ -535,9 +732,7 @@ public class ActivityScheduleService {
         if (s.getScheduleDate() == null || s.getStartTime() == null || s.getEndTime() == null) {
             throw new BizException(2406, "该排班缺少日期或时间，无法重新生成");
         }
-        List<Long> departments = deptId != null ? List.of(deptId)
-                : s.getGenerationDeptIds() != null ? java.util.Arrays.stream(s.getGenerationDeptIds().split(",")).map(Long::valueOf).toList()
-                : s.getDeptId() == null ? List.of() : List.of(s.getDeptId());
+        List<Long> departments = regenerationDepartments(s, deptId);
         String sem = semester != null && !semester.isBlank() ? semester : s.getSemester();
         LocalDate semesterStart = semesterStartDate == null ? s.getGenerationSemesterStart() : semesterStartDate;
         List<FreeSlotMatcher.PeriodSlot> slots = matcher.matchByPeriod(s.getScheduleDate(), s.getStartTime(), s.getEndTime(),
@@ -555,6 +750,12 @@ public class ActivityScheduleService {
         List<FreeSlotMatcher.Candidate> cands = target == null ? List.of() : target.candidates().stream()
                 .filter(c -> c.userId() != null).limit(peopleLimit).toList();
         if (cands.isEmpty()) throw new BizException(2407, "该日期时段无符合无课表的候选人员");
+        return replaceRoster(s, deptId, sem, semesterStart, cands);
+    }
+
+    private int replaceRoster(Schedule s, Long deptId, String sem, LocalDate semesterStart,
+                              List<FreeSlotMatcher.Candidate> cands) {
+        Long id = s.getId();
         var notificationBefore = notifications == null ? null : notifications.snapshot(s);
         schedulePersonRepository.deleteByScheduleId(id);
         for (int i = 0; i < cands.size(); i++) {
@@ -578,8 +779,65 @@ public class ActivityScheduleService {
         return cands.size();
     }
 
+    private record Regeneration(Schedule shift, ActivityScheduleGenerateRequest request,
+                                ActivitySchedulePlan plan, String version) {}
+
+    private Regeneration captureRegeneration(Schedule shift, Long deptId, String semester, LocalDate semesterStartDate) {
+        validate(Schedule.SOURCE_AUTO.equals(shift.getSource()), "仅无课表自动生成的排班可重新生成");
+        if (shift.getScheduleDate() == null || shift.getStartTime() == null || shift.getEndTime() == null) {
+            throw new BizException(2406, "该排班缺少日期或时间，无法重新生成");
+        }
+        var roster = schedulePersonRepository.findByScheduleId(shift.getId());
+        var request = new ActivityScheduleGenerateRequest();
+        request.setActivityId(shift.getActivityId());
+        request.setStartDate(shift.getScheduleDate());
+        request.setEndDate(shift.getScheduleDate());
+        request.setStartTime(shift.getStartTime());
+        request.setEndTime(shift.getEndTime());
+        request.setDeptIds(regenerationDepartments(shift, deptId));
+        request.setSemester(semester == null || semester.isBlank() ? shift.getSemester() : semester);
+        request.setSemesterStartDate(semesterStartDate == null ? shift.getGenerationSemesterStart() : semesterStartDate);
+        request.setPeoplePerSlot(shift.getGenerationPeopleLimit() == null ? roster.size() : shift.getGenerationPeopleLimit());
+        var candidates = capture(request, true, shift.getId());
+        String version = PythonSchedulingClient.version(java.util.Arrays.asList(candidates.input().input_version(),
+                shift.getRevision(), shift.getStatus(), shift.getUpdatedAt() == null ? null : shift.getUpdatedAt().toString(),
+                roster.stream().map(SchedulePerson::getId).filter(Objects::nonNull).sorted().toList()));
+        return new Regeneration(shift, request, candidates.forRegeneration(request, version), version);
+    }
+
+    private List<Long> regenerationDepartments(Schedule schedule, Long deptId) {
+        if (deptId != null) return List.of(deptId);
+        if (schedule.getGenerationDeptIds() != null) {
+            return java.util.Arrays.stream(schedule.getGenerationDeptIds().split(",")).map(Long::valueOf).toList();
+        }
+        return schedule.getDeptId() == null ? List.of() : List.of(schedule.getDeptId());
+    }
+
+    private int regeneratePrepared(Long id, Long deptId, String semester, LocalDate semesterStartDate) {
+        var actor = ToolContext.current(null, null);
+        var before = snapshot(() -> captureRegeneration(scheduleRepository.findById(id)
+                .filter(s -> Schedule.TYPE_ACTIVITY.equals(s.getScheduleType())
+                        && OrgContext.getOrDefault().equals(s.getOrgId()))
+                .orElseThrow(() -> new BizException(404, "排班不存在")), deptId, semester, semesterStartDate));
+        var assignments = compute(before.plan()).assignments();
+        if (assignments.isEmpty()) throw new BizException(2407, "该日期时段无符合无课表的候选人员");
+        return write(() -> {
+            lockPublicationOrg();
+            var shift = lockSchedule(id, true);
+            requireCurrentPermission(actor, "schedule:generate");
+            requirePublishedMutation(shift);
+            if (Schedule.STATUS_PUBLISHED.equals(shift.getStatus())) requireCurrentPermission(actor, "schedule:publish");
+            lockParticipantAccounts(before.request().getDeptIds());
+            var current = captureRegeneration(shift, deptId, semester, semesterStartDate);
+            if (!before.version().equals(current.version())) throw changedPreview();
+            return replaceRoster(shift, deptId, current.request().getSemester(),
+                    current.request().getSemesterStartDate(), assignments.getFirst().people());
+        });
+    }
+
     @Transactional
     public Long createManual(ActivityScheduleSaveRequest req) {
+        if (pythonEnabled()) lockPublicationOrg();
         validate(req.getActivityId() != null, "活动ID不能为空");
         validate(req.getScheduleDate() != null, "请选择日期");
         validate(req.getStartTime() != null && req.getEndTime() != null && req.getEndTime().isAfter(req.getStartTime()),
@@ -630,6 +888,7 @@ public class ActivityScheduleService {
 
     @Transactional
     public void delete(Long id) {
+        if (pythonEnabled()) lockPublicationOrg();
         Schedule s = lockSchedule(id, true);
         validate(Schedule.STATUS_DRAFT.equals(s.getStatus()), "仅草稿可删除，请取消已发布班次");
         var notificationBefore = notifications == null ? null : notifications.snapshot(s);
@@ -663,6 +922,30 @@ public class ActivityScheduleService {
                 "请核对班次人员，名单含停用或不属于本组织的账号");
         validate(scheduleRepository.countRosterConflicts(s.getId(), s.getScheduleDate(), s.getStartTime(),
                 s.getEndTime(), ids) == 0, "有成员已在此时段排班，请更换人员或调整时间");
+        if (pythonEnabled() && Schedule.TYPE_ACTIVITY.equals(s.getScheduleType()) && s.getActivityId() != null) {
+            validate(scheduleRepository.countActivityOverlaps(s.getId(), s.getActivityId(), s.getScheduleDate(),
+                    s.getStartTime(), s.getEndTime()) == 0, "活动已有重叠的已发布班次");
+            if (Schedule.SOURCE_AUTO.equals(s.getSource()) && !regenerationDepartments(s, null).isEmpty()
+                    && s.getSemester() != null && !s.getSemester().isBlank()) {
+                validateCurrentRoster(s, Set.copyOf(ids));
+            }
+        }
+    }
+
+    private void validateCurrentRoster(Schedule shift, Set<Long> roster) {
+        lockParticipantAccounts(regenerationDepartments(shift, null));
+        var plan = captureRegeneration(shift, null, null, null).plan();
+        var input = plan.input();
+        var slots = input.slots().stream().map(slot -> new PythonSchedulingClient.Slot(slot.day(), slot.start(), slot.end(),
+                slot.candidates().stream().filter(candidate -> {
+                    Long userId = plan.people().get(candidate.person()).userId();
+                    return userId != null && roster.contains(userId);
+                }).toList())).toList();
+        var current = new PythonSchedulingClient.Planning(input.schema_version(), input.input_version(),
+                input.semester_start(), 0, slots, input.shifts());
+        var allowed = ScheduleSelection.resolve(current, null).stream().flatMap(result -> result.picked().stream())
+                .map(index -> plan.people().get(index).userId()).collect(Collectors.toSet());
+        validate(allowed.equals(roster), "当前无课表或人员已变化，请重新核对班次人员");
     }
 
     void requireUnchangedRecordedTime(Schedule schedule, LocalDate date, java.time.LocalTime start, java.time.LocalTime end) {

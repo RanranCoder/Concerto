@@ -1,4 +1,4 @@
-// 对应 scripts/concerto-demo/base.sql 中的协奏演示组织账号。
+// 对应 scripts/concerto-demo/postgresql.sql 中的协奏演示组织账号。
 
 export type DemoAccount = {
   username: string

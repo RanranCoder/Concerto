@@ -15,14 +15,14 @@
 | Controller 类 | 56 |
 | Controller 源码文件 | 56 |
 | 业务模块 | 18 |
-| HTTP 端点总数 | **351** |
-| ├ GET / POST / PUT / DELETE | 146 / 109 / 55 / 41 |
-| 带 `@PreAuthorize`（方法级或类级） | 235 |
+| HTTP 端点总数 | **353** |
+| ├ GET / POST / PUT / DELETE | 147 / 110 / 55 / 41 |
+| 带 `@PreAuthorize`（方法级或类级） | 237 |
 | 无 `@PreAuthorize`（含公开端点） | 116 |
 | 免登录公开端点 | 8 |
-| 返回 `Result<T>` / `PageResult<T>` 包装 | 341 |
+| 返回 `Result<T>` / `PageResult<T>` 包装 | 343 |
 | 非标准响应（文件流 / SSE / ResponseEntity 包装） | 10 |
-| 说明列：源码注释摘录 / 由动词与路径推断（†） | 118 / 233 |
+| 说明列：源码注释摘录 / 由动词与路径推断（†） | 120 / 233 |
 
 ### 1.1 按模块分布
 
@@ -44,7 +44,7 @@
 | `chat` | 群组聊天 | 1 | **11** | 3 | 3 | 3 | 2 | 8 | 3 |
 | `dashboard` | 首页仪表盘 | 1 | **1** | 1 | 0 | 0 | 0 | 0 | 1 |
 | `system` | 系统配置 | 1 | **1** | 1 | 0 | 0 | 0 | 0 | 1 |
-| `knowledge` | 知识库问答 | 1 | **16** | 11 | 3 | 1 | 1 | 16 | 0 |
+| `knowledge` | 知识库问答 | 1 | **18** | 12 | 4 | 1 | 1 | 18 | 0 |
 | `agent` | Concerto Agent | 9 | **49** | 18 | 25 | 2 | 4 | 29 | 20 |
 
 > 注解列统计 Controller 层的 `@PreAuthorize`。实际访问还取决于全局认证、组织归属和业务授权。
@@ -160,12 +160,18 @@ JWT Bearer：`Authorization: Bearer <token>`；有效期 24h（`pams.jwt.expire-
 
 | 客户端订阅目的地 | 推送方 | 载荷 / 用途 |
 | --- | --- | --- |
-| `/user/queue/agent/stream` | `AgentEventPublisher.DEST_STREAM` | `AgentStreamEvent`：Concerto Agent 流式过程事件（MESSAGE_DELTA / TOOL_* / RUN_DONE 等） |
+| `/user/queue/agent/stream` | `AgentEventPublisher.DEST_STREAM` | 同步聊天和独立协作 Run 的兼容推送 |
 | `/user/queue/agent` | `AgentEventPublisher.DEST_TASK` | Concerto Agent 持久化任务 / 工作项状态变更 |
 | `/user/queue/authorization` | `AuthorizationChangeListener` | 角色权限变更后强制刷新客户端权限缓存 |
 
 
-通知中心使用 `GET /api/notifications/stream`，请求携带 `Authorization` 头。STOMP 的内存 broker 在当前 JVM 内管理订阅，数据库运行租约与消息跨实例投递是独立机制。
+通知中心使用 `GET /api/notifications/stream`，后台聊天使用 `GET /api/agent/streams/{streamId}/events`。两者通过 `Authorization` 头认证。Agent SSE 连接和事件缓冲由当前 JVM 管理，STOMP 继续推送独立任务状态和授权变更。
+
+后台聊天返回受理回执后，客户端按 `streamId` 订阅。业务帧的 `id` 等于 `data.seq`，`event` 等于 `data.type`。客户端用最后应用的序号设置 `Last-Event-ID`，首次订阅从 0 开始。空闲连接每约 15 秒收到注释心跳。终态输出后服务端发送 `stream_closed` 并关闭连接。令牌过期、吊销或授权版本变化时发送 `authorization_ended`，客户端停止重连。
+
+回放游标超出缓冲范围时，服务端发出 `snapshot_required` 后关闭连接。工作台查询流的 `requiresSnapshot` 和 `lastSeq`，通过 `GET /api/agent/requests/{id}` 恢复已保存的回复及任务状态。活跃流在执行期间保留身份和有界事件缓冲，进程重启后由请求状态接口呈现持久化结果。
+
+Python 试点请求进入人工等待后，当前流随本轮结果关闭。有权用户确认操作后，确认回执与原请求状态提供 `continuation`，包含续跑的 `requestId`、`streamId` 和 `conversationId`。重复确认返回同一条续跑引用。
 
 ## 4. 接口明细（按模块）
 
@@ -569,7 +575,7 @@ Controller：`SystemController`
 | --- | --- | --- | --- | --- | --- |
 | GET | `/api/system/info` | system/info · 查询（info） **†** | — | `Result<SystemInfoVO>` | — |
 
-### 4.17 知识库问答 · `knowledge`（16 个）
+### 4.17 知识库问答 · `knowledge`（18 个）
 
 Controller：`KnowledgeController`
 
@@ -584,7 +590,9 @@ Controller：`KnowledgeController`
 | **PUT** | `/api/kb/documents/{id}` | kb/documents/{id} · 更新（updateDocument） **†** | @Path id: Long, @Body req: KbDocumentRequest | `Result<Void>` | `kb:document:manage` |
 | GET | `/api/kb/entries` | kb/entries · 查询（entries） **†** | @Query sourceType: String, @Query keyword: String, @Query tier: String, @Query sort: String, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | `kb:read` |
 | GET | `/api/kb/health` | 检索模式健康检查：全文索引是否可用、是否已降级为 LIKE（方案 R14） | — | `Result<Map<String, Object>>` | 登录 |
-| **POST** | `/api/kb/reindex` | 手动全量重建索引（运维入口 | — | `Result<Map<String, Object>>` | `kb:index:manage` |
+| **POST** | `/api/kb/reindex` | 同步全量重建索引 | — | `Result<Map<String, Object>>` | `kb:index:manage` |
+| **POST** | `/api/kb/reindex/jobs` | 提交组织级 Python 索引重建，返回任务 ID | — | `Result<UUID>` | `kb:index:manage` |
+| GET | `/api/kb/reindex/jobs/latest` | 查看最近任务及已启用索引版本 | — | `Result<List<State>>` | `kb:index:manage` |
 | GET | `/api/kb/retrievals` | 检索记录（第二个 Tab）：可读检索流水 | @Query skipReason: String, @Query keyword: String, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | `kb:read` |
 | GET | `/api/kb/snapshot-specs` | 快照模板清单（D12 的 B 形态） | — | `Result<List<Map<String, Object>>>` | `kb:read` |
 | GET | `/api/kb/snapshots` | 已生成的事实快照（带数据截止时间 | @Query specCode: String, @Query keyword: String, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | `kb:read` |
@@ -605,12 +613,13 @@ Controller：`AgentArtifactController`、`AgentBenchController`、`AgentControll
 | GET | `/api/agent/bench/results` | 最近实验结果 | — | `Result<List<AgentBenchmark>>` | `org:audit:view` |
 | **POST** | `/api/agent/bench/run` | 运行一次批量对比实验（单 Agent vs 多 Agent） | @Body req: BenchRequest | `Result<Map<String, Object>>` | `org:audit:view` |
 | GET | `/api/agent/bench/tasks` | 内置任务集（前端展示用） | — | `Result<List<Map<String, String>>>` | `org:audit:view` |
-| **POST** | `/api/agent/chat` | 提问（同步返回最终答复 | @Body body: Map<String, Object> | `Result<Map<String, Object>>` | 登录 |
+| **POST** | `/api/agent/chat` | 提问，后台模式返回 `requestId` 和 `streamId` | @Body body: Map<String, Object> | `Result<Map<String, Object>>` | 登录 |
 | **POST** | `/api/agent/chat/{streamId}/abort` | 中止一次进行中的回答（编排器在下一个阶段边界退出） | @Path streamId: String | `Result<Map<String, Object>>` | 登录 |
 | GET | `/api/agent/conversations` | 会话列表 | @Query page: int, @Query size: int | `Result<Map<String, Object>>` | 登录 |
 | **DELETE** | `/api/agent/conversations/{id}` | agent/conversations/{id} · 删除（deleteConversation） **†** | @Path id: Long | `Result<Void>` | 登录 |
 | GET | `/api/agent/conversations/{id}/messages` | 历史消息 | @Path id: Long, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | 登录 |
-| GET | `/api/agent/streams/{streamId}` | 补拉过程事件（断连补齐 / 历史回看） | @Path streamId: String, @Query since: int | `Result<Map<String, Object>>` | 登录 |
+| GET | `/api/agent/streams/{streamId}` | 查询保留事件、`lastSeq` 和 `requiresSnapshot` | @Path streamId: String, @Query since: int | `Result<Map<String, Object>>` | 流归属与当前组织授权 |
+| GET | `/api/agent/streams/{streamId}/events` | 通过同一游标接续回放和实时输出 | @Path streamId: String, @Header Authorization: Bearer, @Header Last-Event-ID: int | `text/event-stream` | 流归属与当前组织授权 |
 | GET | `/api/agent/tasks/{id}` | agent/tasks/{id} · 详情查询（taskDetail） **†** | @Path id: Long | `Result<Map<String, Object>>` | 登录 |
 | **POST** | `/api/agent/tasks/{id}/cancel` | agent/tasks/{id}/cancel · 提问（cancelTask） **†** | @Path id: Long | `Result<Void>` | 登录 |
 | **POST** | `/api/agent/tasks/{id}/confirm` | 确认并执行写操作（D2 的核心关卡） | @Path id: Long, @Body body: Map<String, Object> | `Result<Map<String, Object>>` | 登录 |

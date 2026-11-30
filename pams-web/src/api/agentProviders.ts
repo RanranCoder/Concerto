@@ -27,6 +27,7 @@ export const listProviders = () => get<ProviderListing>(root)
 export const saveProvider = (draft: ProviderDraft) => draft.id
   ? put<ProviderView>(`${root}/${draft.id}`, draft) : post<ProviderView>(root, draft)
 export const testProvider = (draft: ProviderDraft) => post<ProviderTest>(`${root}/test`, draft, { timeout: 100000 })
+export const resetProviderStorage = () => post<void>(`${root}/storage/reset`, undefined, { silentError: true })
 export const activateProvider = (item: ProviderView, defaultVersion: number) => post<void>(`${root}/${item.id}/activate`, { version: item.version, defaultVersion })
 export const resetProvider = (defaultVersion: number) => del<void>(`${root}/default`, { params: { defaultVersion } })
 export const deleteProvider = (item: ProviderView) => del<void>(`${root}/${item.id}`, { params: { version: item.version } })
