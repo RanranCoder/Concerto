@@ -44,6 +44,10 @@
 
 ## 内网复查记录
 
-2026-12-01 从验收工作站访问既有内网站点，HTTP 首页、`/api/ready` 和 `/api/ping` 均返回 200。`/api/ready` 返回 `ready`，`/api/ping` 返回 `pong`。两份候选包重新通过 `bundle.py verify --candidate`，清单摘要与上表一致。部署节点的 SSH 可以建立连接，原部署账号的公钥认证未通过。
+2026-12-01 从验收工作站访问既有内网站点，HTTP 首页、`/api/ready` 和 `/api/ping` 均返回 200。恢复部署节点登录后，在节点的专用 Docker 守护进程按摘要拉取 GHCR 的后端、Web 和 Python 三个镜像。节点上的候选包核验通过，清单摘要与上表一致。按现有 Compose 项目配置分别渲染兼容 HTTPS 和拟用的 gRPC 配置，两者通过发布配置预检，均要求 PostgreSQL V81。
 
-当前待预发放行。既有站点的 HTTP 冒烟已通过，候选包部署与业务验收、兼容镜像回退、异机端到端恢复和生产切换仍待执行。 [发布包核验](../scripts/release/README.md) · [异机恢复手册](../scripts/postgresql/recovery.md)
+- 从内网 V80 探针库创建隔离副本。V80 逻辑备份在同节点恢复到临时数据库，Flyway 版本及用户表行数与源库一致。候选后端随后在隔离副本迁移到 V81，确认回执表存在，运行角色通过 `check-postgresql 81 81`。
+- 用同一候选包的后端和 Web 镜像完成两次隔离启动，使用 V81 只读候选角色。两次 HTTP 首页、`/api/ready` 和 `/api/ping` 均通过。Python 镜像独立通过兼容 HTTPS 计算就绪探测，以及 gRPC 计算与协作服务的 TLS 就绪探测。
+- 对现有 V80 站点只读盘点。RabbitMQ 的 8 个队列中，待消费和未确认消息均为 0。数据库中没有在途 Python 或索引任务，另有 1 项待人工确认的 Agent 动作。复查时原站点仍返回 `ready`。
+
+当前待预发放行。现有站点的后端镜像最高支持 V80，尚无经过验证的 V81 兼容回退包。候选包的全栈业务验收、同环境性能复测、上一兼容版本回退、异机端到端恢复和生产切换仍待执行。异机恢复尚无备用节点，真实模型验收尚未指定组织。 [发布包核验](../scripts/release/README.md) · [异机恢复手册](../scripts/postgresql/recovery.md)
