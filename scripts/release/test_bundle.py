@@ -42,6 +42,8 @@ class ReleaseBundleTest(unittest.TestCase):
         (self.directory / "release.json").write_bytes(json_bytes(manifest))
         legacy = verify(self.directory, require_candidate=False)
         self.assertEqual(deployment_check(legacy, {}), [])
+        with self.assertRaisesRegex(ValueError, "bundle with transport compatibility"):
+            deployment_check(legacy, {}, require_grpc=True)
 
     def test_deployment_validates_effective_protocol_and_consumer_configuration(self):
         create(self.directory, self.images, candidate=False)
@@ -63,8 +65,14 @@ class ReleaseBundleTest(unittest.TestCase):
                     "ai-index-worker": {"environment": index}}
         config = {"services": services}
         self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+        with self.assertRaisesRegex(ValueError, "still uses HTTPS for: knowledge"):
+            deployment_check(manifest, config, require_grpc=True)
+        with patch.dict(backend, PAMS_AI_COMPUTE_GRPC_ENABLED="false"), patch.dict(agent, PAMS_AI_JAVA_TRANSPORT="https"):
+            with self.assertRaisesRegex(ValueError, "still uses HTTPS for: compute, agent, knowledge"):
+                deployment_check(manifest, config, require_grpc=True)
         index["PAMS_AI_JAVA_TRANSPORT"] = "grpc"
         self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+        self.assertEqual(deployment_check(manifest, config, require_grpc=True), ["81", "81"])
         with patch.dict(backend, PAMS_AI_WORKER_GRPC_ENABLED="false"):
             with self.assertRaisesRegex(ValueError, "gRPC callbacks require"):
                 deployment_check(manifest, config)
@@ -95,6 +103,8 @@ class ReleaseBundleTest(unittest.TestCase):
         del services["ai-index-worker"]
         with self.assertRaisesRegex(ValueError, "knowledge profile"):
             deployment_check(manifest, config)
+        with patch.dict(backend, PAMS_AGENT_KB_PYTHON_ENABLED="false"):
+            self.assertEqual(deployment_check(manifest, config, require_grpc=True), ["81", "81"])
 
     def test_rehearsal_cannot_be_used_as_candidate(self):
         create(self.directory, self.images, candidate=False)

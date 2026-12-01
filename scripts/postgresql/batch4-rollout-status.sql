@@ -25,7 +25,8 @@ ORDER BY j.org_id, j.engine, d.route;
 
 -- Include older tasks in the drain inventory regardless of the rollout step's start time.
 SELECT org_id, engine, status, id AS job_id, request_id, action_id, attempt, lease_until,
-       CASE WHEN status IN ('QUEUED', 'RUNNING') THEN deadline END AS execution_deadline
+       CASE WHEN status IN ('QUEUED', 'RUNNING') THEN deadline END AS execution_deadline,
+       mode, dispatch_version
 FROM pams.agent_python_job
 WHERE status IN ('QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRM')
 ORDER BY org_id, created_at, id;
@@ -35,6 +36,13 @@ FROM pams.kb_index_job
 WHERE created_at >= :'since'::timestamptz OR status IN ('QUEUED', 'RUNNING')
 GROUP BY org_id, status
 ORDER BY org_id, status;
+
+SELECT org_id, status, id AS job_id, dispatch_version, attempt, published_at,
+       CASE WHEN status = 'QUEUED' THEN publish_after END AS next_dispatch_check_at,
+       lease_until
+FROM pams.kb_index_job
+WHERE status IN ('QUEUED', 'RUNNING')
+ORDER BY org_id, created_at, id;
 
 SELECT org_id, active_version, activated_at
 FROM pams.kb_index_revision

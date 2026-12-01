@@ -137,8 +137,10 @@ def verify(directory, require_candidate):
     return manifest
 
 
-def deployment_check(manifest, config):
+def deployment_check(manifest, config, *, require_grpc=False):
     if manifest["formatVersion"] == 1:
+        if require_grpc:
+            raise ValueError("gRPC cutover requires a release bundle with transport compatibility")
         return []
 
     services = config["services"]
@@ -162,6 +164,10 @@ def deployment_check(manifest, config):
     for name, mode in selected.items():
         if mode not in transports[name]:
             raise ValueError(f"{name} transport is outside the release compatibility range")
+    if require_grpc:
+        legacy = [name for name, mode in selected.items() if mode != "grpc"]
+        if legacy:
+            raise ValueError(f"gRPC cutover still uses HTTPS for: {', '.join(legacy)}")
     if not worker_grpc and any(selected.get(name) == "grpc" for name in ("agent", "knowledge")):
         raise ValueError("gRPC callbacks require PAMS_AI_WORKER_GRPC_ENABLED=true")
     if knowledge != (index is not None):
@@ -221,13 +227,14 @@ def main():
     check.add_argument("--image", choices=IMAGE_NAMES, help="print one verified image reference")
     deploy = commands.add_parser("deployment-check", help="validate resolved Compose JSON from stdin")
     deploy.add_argument("directory", type=Path)
+    deploy.add_argument("--require-grpc", action="store_true", help="require gRPC for all configured transports")
     args = parser.parse_args()
     try:
         if args.command == "create":
             create(args.directory, args.image, args.candidate)
         elif args.command == "deployment-check":
             manifest = verify(args.directory, require_candidate=True)
-            print(*deployment_check(manifest, json.load(sys.stdin)))
+            print(*deployment_check(manifest, json.load(sys.stdin), require_grpc=args.require_grpc))
         else:
             manifest = verify(args.directory, args.candidate)
             print(manifest["images"][args.image] if args.image else "Release bundle verified")

@@ -93,7 +93,7 @@ Java 和 Python 的同步接口使用 gRPC。在仓库根目录建立 `contracts
 
 ## 7. 实施顺序与交付物
 
-[批次 1 · 契约和基线](Concerto-平台升级-批次1.md) · [批次 2 · 完整计算服务](Concerto-平台升级-批次2.md) · [批次 3 · Worker gRPC 与工具链](Concerto-平台升级-批次3.md) · [批次 4 · 切换准备](Concerto-平台升级-批次4.md) · [批次 5 · 知识库问答推理](Concerto-平台升级-批次5.md) · [批次 6 · 协作推理](Concerto-平台升级-批次6.md) · [批次 7 · 工具、草稿与附件](Concerto-平台升级-批次7.md) · [批次 8 · 预发验收与生产切换](Concerto-平台升级-批次8.md)
+[批次 1 · 契约和基线](Concerto-平台升级-批次1.md) · [批次 2 · 完整计算服务](Concerto-平台升级-批次2.md) · [批次 3 · Worker gRPC 与工具链](Concerto-平台升级-批次3.md) · [批次 4 · 切换准备](Concerto-平台升级-批次4.md) · [批次 5 · 知识库问答推理](Concerto-平台升级-批次5.md) · [批次 6 · 协作推理](Concerto-平台升级-批次6.md) · [批次 7 · 工具、草稿与附件](Concerto-平台升级-批次7.md) · [批次 8 · 预发验收与生产切换](Concerto-平台升级-批次8.md) · [批次 9 · 兼容层清理](Concerto-平台升级-批次9.md)
 
 | 工作阶段 | 交付物 |
 | --- | --- |
