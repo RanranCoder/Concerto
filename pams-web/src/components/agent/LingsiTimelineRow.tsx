@@ -73,15 +73,15 @@ function AgentAvatar({ name, label }: { name: string; label: string }) {
  * 拆开就会出现"旁白与推理的行高/缩进不一致"这种只有肉眼能发现的差异。
  */
 function ThinkingRow({ item, visible = true, settled = false }: Props) {
-  const [open, setOpen] = useState(false)
   const bodyId = useId()
   const text = (item.detail ?? '').trim()
+  const streaming = Boolean(text) && !item.completed
+  const [open, setOpen] = useState(streaming && !settled)
   const expandable = Boolean(text) && (
-    text.length > EXPAND_THRESHOLD || text.includes('\n') || text !== item.label.trim()
+    streaming || text.length > EXPAND_THRESHOLD || text.includes('\n') || text !== item.label.trim()
   )
   const expanded = expandable && open
   const duration = formatDuration(item.durationMs)
-  const streaming = Boolean(text) && !item.completed
   const headline = expandable ? item.label : text || item.label
   const finished = settled || item.completed
   const headlineRef = useStreamReveal(headline, streaming, { plainText: true, visible: visible && !expanded, settled: finished })

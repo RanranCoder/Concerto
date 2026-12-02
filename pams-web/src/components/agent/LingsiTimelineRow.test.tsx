@@ -70,19 +70,18 @@ describe('推理展开去重', () => {
     now = 10000
     fireEvent.click(head)
     expect(view.container.querySelector('.pams-stream-char')).toBeNull()
-    expect(view.container.querySelector('.lingsi-tl-label')?.textContent).toBe(item.label)
+    expect(view.getByRole('region', {name:'推理摘要'}).textContent).toBe(reasoning)
   })
 
   it('增量接续同一队列，阶段完成时补齐文字，切换显隐不重播', () => {
     let now = 100
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     const view = render(<LingsiTimelineRow item={{...item,completed:false}} />)
-    expect(view.container.querySelector('.lingsi-tl-think-head .pams-stream-char')).not.toBeNull()
-    fireEvent.click(view.getByRole('button', {name:'展开摘要'}))
+    const body = view.getByRole('region', {name:'推理摘要'})
+    expect(body.querySelector('.pams-stream-char')).not.toBeNull()
     now = 10000
     const next = {...item,completed:false,detail:reasoning+'继续核对。'}
     view.rerender(<LingsiTimelineRow item={next} />)
-    const body = view.getByRole('region', {name:'推理摘要'})
     expect(body.textContent).toBe(next.detail)
     expect(Array.from(body.querySelectorAll('.pams-stream-char')).map(el=>el.textContent).join('')).toBe('继续核对。')
     fireEvent.click(view.getByRole('button', {name:'收起摘要'}))
@@ -101,7 +100,6 @@ describe('推理展开去重', () => {
     let now = 100
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     const view = render(<LingsiTimelineRow item={{...item,completed:false}} />)
-    fireEvent.click(view.getByRole('button', {name:'展开摘要'}))
     const body = view.getByRole('region', {name:'推理摘要'})
     now = 300
     fireEvent.click(view.getByRole('button', {name:'收起摘要'}))
@@ -117,7 +115,6 @@ describe('推理展开去重', () => {
   it('工具调用、下一轮思考和结论开始前补齐上一阶段，不延迟真实状态', () => {
     const current = {...item,completed:false}
     const view = render(<LingsiProcessZone items={[current]} active />)
-    fireEvent.click(view.getByRole('button', {name:'展开摘要'}))
     const body = view.getByRole('region', {name:'推理摘要'})
     expect(body.querySelector('.pams-stream-pending')).not.toBeNull()
     const tool: TimelineItem = {key:'tool-1',seq:2,kind:'tool',label:'正在核对资料',completed:false,ts:2}

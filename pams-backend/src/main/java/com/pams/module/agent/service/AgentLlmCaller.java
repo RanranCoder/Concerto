@@ -260,7 +260,7 @@ public class AgentLlmCaller {
     }
 
     /**
-     * 思维链增量合并器 —— 与 {@link DeltaBatch} 同一套"长度 + 时间"双阈值。
+     * 推理摘要首段立即发送，后续按长度和到达间隔合并。
      *
      * <p>为什么不复用 DeltaBatch：两条流的<b>落点不同</b>。
      * 正文进 MESSAGE_DELTA（前端拼装答复）；推理既要实时推 THINKING_DELTA，
@@ -276,6 +276,7 @@ public class AgentLlmCaller {
         private final int round;
         private final StringBuilder buf = new StringBuilder();
         private long lastFlush = System.currentTimeMillis();
+        private boolean sent;
         private boolean discarded;
 
         ReasoningBatch(ToolContext ctx, String streamId, int round) {
@@ -290,12 +291,13 @@ public class AgentLlmCaller {
             if (discarded || piece == null || piece.isEmpty()) return;
             thinkingTrace.append(streamId, round, piece);
             buf.append(piece);
-            if (buf.length() >= MAX_CHARS || System.currentTimeMillis() - lastFlush >= MAX_MS) flush();
+            if (!sent || buf.length() >= MAX_CHARS || System.currentTimeMillis() - lastFlush >= MAX_MS) flush();
         }
 
         void flush() {
             if (discarded || buf.length() == 0) return;
             emit(ctx, AgentStreamEvent.thinkingDelta(streamId, 0, round, buf.toString()));
+            sent = true;
             buf.setLength(0);
             lastFlush = System.currentTimeMillis();
         }

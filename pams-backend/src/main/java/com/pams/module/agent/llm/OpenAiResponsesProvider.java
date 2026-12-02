@@ -71,20 +71,35 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     public ChatResponse chatStream(ChatRequest request, Consumer<String> output) { return chatStream(request, output, null); }
     public ChatResponse chatStream(ChatRequest request, Consumer<String> output, Consumer<String> summary) {
         JsonNode[] completed = {null};
+        Consumer<String> visibleSummary = endpoint.summary() ? summary : null;
         var summaryParts = new HashSet<SummaryPart>();
         transport.send("/responses", body(request, true), event -> {
             String type = event.path("type").asText();
             switch (type) {
                 case "response.output_text.delta" -> output.accept(event.path("delta").asText());
                 case "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done" -> {
-                    if (!endpoint.summary() || summary == null) break;
                     boolean delta = type.endsWith(".delta");
-                    String piece = event.path(delta ? "delta" : "text").asText();
-                    if (piece.isEmpty()) break;
-                    var part = new SummaryPart(event.path("output_index").asInt(), event.path("summary_index").asInt());
-                    boolean separate = !summaryParts.isEmpty();
-                    boolean first = summaryParts.add(part);
-                    if (first || delta) summary.accept(first && separate ? "\n\n" + piece : piece);
+                    emitSummary(visibleSummary, summaryParts, event.path("output_index").asInt(),
+                            event.path("summary_index").asInt(), event.path(delta ? "delta" : "text").asText(), delta);
+                }
+                case "response.reasoning_summary_part.done" -> {
+                    var part = event.path("part");
+                    if ("summary_text".equals(part.path("type").asText())) {
+                        emitSummary(visibleSummary, summaryParts, event.path("output_index").asInt(),
+                                event.path("summary_index").asInt(), part.path("text").asText(), false);
+                    }
+                }
+                case "response.output_item.done" -> {
+                    var item = event.path("item");
+                    if (visibleSummary == null || !"reasoning".equals(item.path("type").asText())) break;
+                    var parts = item.path("summary");
+                    for (int i = 0; i < parts.size(); i++) {
+                        var part = parts.path(i);
+                        if ("summary_text".equals(part.path("type").asText())) {
+                            emitSummary(visibleSummary, summaryParts, event.path("output_index").asInt(),
+                                    i, part.path("text").asText(), false);
+                        }
+                    }
                 }
                 case "response.completed" -> completed[0] = event.path("response");
                 case "response.failed", "response.incomplete", "error" -> throw new IllegalStateException("Responses 流返回失败或不完整状态");
@@ -93,10 +108,18 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         });
         if (completed[0] == null) throw new IllegalStateException("Responses 流提前结束");
         var response = parse(completed[0]);
-        if (summary != null && summaryParts.isEmpty() && response.reasoningContent() != null) {
-            summary.accept(response.reasoningContent());
+        if (visibleSummary != null && summaryParts.isEmpty() && response.reasoningContent() != null) {
+            visibleSummary.accept(response.reasoningContent());
         }
         return response;
+    }
+
+    private static void emitSummary(Consumer<String> summary, Set<SummaryPart> seen, int outputIndex,
+                                    int summaryIndex, String text, boolean delta) {
+        if (summary == null || text.isEmpty()) return;
+        boolean separate = !seen.isEmpty();
+        boolean first = seen.add(new SummaryPart(outputIndex, summaryIndex));
+        if (first || delta) summary.accept(first && separate ? "\n\n" + text : text);
     }
 
     private record SummaryPart(int outputIndex, int summaryIndex) {}

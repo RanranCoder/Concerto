@@ -96,9 +96,32 @@ class OpenAiNativeProtocolsTest {
         assertThat(summary).hasToString("公开摘要");
         assertThat(requests.getFirst().path("reasoning").path("summary").asText()).isEqualTo("auto");
     }
+    @Test void responsesEmitsCompletedSummaryPartsAheadOfTheAnswerWithoutDuplicates() {
+        contentType = "text/event-stream";
+        replies.add("""
+            data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"核对资料。"}
+
+            data: {"type":"response.reasoning_summary_part.done","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":"核对资料。"}}
+
+            data: {"type":"response.reasoning_summary_part.done","output_index":0,"summary_index":1,"part":{"type":"summary_text","text":"整理清单。"}}
+
+            data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","encrypted_content":"opaque-state","summary":[{"type":"summary_text","text":"核对资料。"},{"type":"summary_text","text":"整理清单。"},{"type":"summary_text","text":"核验结果。"}]}}
+
+            data: {"type":"response.output_text.delta","delta":"回答"}
+
+            data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"核对资料。"},{"type":"summary_text","text":"整理清单。"},{"type":"summary_text","text":"核验结果。"}]},{"type":"message","content":[{"type":"output_text","text":"回答"}]}]}}
+
+            """);
+        var pieces = new ArrayList<String>();
+        new OpenAiResponsesProvider(endpoint("openai_responses"), 3000, local)
+                .chatStream(request(List.of()), pieces::add, pieces::add);
+        assertThat(pieces).containsExactly("核对资料。", "\n\n整理清单。", "\n\n核验结果。", "回答");
+    }
     @Test void responsesIgnoresUnsolicitedSummaryWhenDisplayIsDisabled() {
         contentType = "text/event-stream";
         replies.add("data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"摘要\"}\n\n"
+                + "data: {\"type\":\"response.reasoning_summary_part.done\",\"part\":{\"type\":\"summary_text\",\"text\":\"摘要\"}}\n\n"
+                + "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"摘要\"}]}}\n\n"
                 + "data: {\"type\":\"response.completed\",\"response\":" + nativeOutput().replace("\n", "") + "}\n\n");
         var enabled = endpoint("openai_responses");
         var disabled = new ModelEndpoint(enabled.protocol(), enabled.baseUrl(), enabled.apiKey(), enabled.model(), false);

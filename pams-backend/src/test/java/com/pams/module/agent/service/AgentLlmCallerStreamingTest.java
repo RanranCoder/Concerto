@@ -44,7 +44,40 @@ class AgentLlmCallerStreamingTest {
         verify(publisher).publish(eq("teacher"), argThat(event -> isDelta(event, "末段")));
     }
 
+    @Test
+    void publishesShortSummaryBeforeAnswerAndKeepsCompleteTrace() {
+        String streamId = "st_summary";
+        var user = new LoginUser(1L, "teacher", "Teacher", "TEACHER", 2, null, null, 1L);
+        var ctx = new ToolContext(user, List.of(), null, streamId);
+        var provider = mock(LlmProvider.class);
+        var publisher = mock(AgentEventPublisher.class);
+        var trace = new ThinkingTrace();
+        var caller = new AgentLlmCaller(provider, mock(LlmProvider.class), new AgentProperties(), publisher, trace);
+        when(provider.name()).thenReturn("test-model");
+        when(provider.chatStream(any(), any(), any())).thenAnswer(invocation -> {
+            Consumer<String> output = invocation.getArgument(1);
+            Consumer<String> summary = invocation.getArgument(2);
+            summary.accept("核对资料");
+            verify(publisher).publish(eq("teacher"), argThat(event -> isSummary(event, "核对资料")));
+            summary.accept("后整理清单");
+            output.accept("已完成");
+            return LlmProvider.ChatResponse.text("已完成", "test-model");
+        });
+
+        caller.callLlm(List.of(LlmProvider.ChatMessage.text("user", "你好")), List.of(), ctx, streamId, 0);
+
+        var ordered = org.mockito.Mockito.inOrder(publisher);
+        ordered.verify(publisher).publish(eq("teacher"), argThat(event -> isSummary(event, "核对资料")));
+        ordered.verify(publisher).publish(eq("teacher"), argThat(event -> isSummary(event, "后整理清单")));
+        ordered.verify(publisher).publish(eq("teacher"), argThat(event -> isDelta(event, "已完成")));
+        assertThat(trace.steps(streamId)).extracting(ThinkingTrace.Step::text).containsExactly("核对资料后整理清单");
+    }
+
     private static boolean isDelta(AgentStreamEvent event, String text) {
         return AgentStreamEvent.MESSAGE_DELTA.equals(event.type()) && text.equals(event.payload().get("text"));
+    }
+
+    private static boolean isSummary(AgentStreamEvent event, String text) {
+        return AgentStreamEvent.THINKING_DELTA.equals(event.type()) && text.equals(event.payload().get("text"));
     }
 }

@@ -59,7 +59,7 @@ async function setup(page:Page, options: { permissions?: string[]; packs?: strin
 }
 const task=(page:Page,title:string)=>page.locator('.lingsi-conv-select').filter({hasText:title})
 
-test('会话在 SSE 收尾前显示每段正文并更新状态图标', async ({ page }) => {
+test('会话通过 SSE 先逐段展示推理摘要，再逐段展示正文并更新状态图标', async ({ page }) => {
   const streamId = 'reply-stream'
   await page.addInitScript(streamId => {
     const fetchNormally = window.fetch.bind(window)
@@ -101,19 +101,34 @@ test('会话在 SSE 收尾前显示每段正文并更新状态图标', async ({ 
   }
   const status = page.locator('.lingsi-status-chip')
   const reply = page.locator('.lingsi-reply').last()
+  const reasoning = page.getByRole('region', { name: '推理摘要' })
   await expect(status).toHaveText('进行中')
   const runningIcon = await status.locator('svg').innerHTML()
-  await emit(1, 'MESSAGE_DELTA', { round: 0, text: '已找到活动资料。' })
+  const firstSummary = '先核对活动资料。'
+  const secondSummary = '\n\n接下来比对签到表、活动总结和归档要求，确认有哪些材料需要补齐。'
+  await emit(1, 'THINKING_DELTA', { round: 0, text: firstSummary })
+  await expect(reasoning).toBeVisible()
+  await expect(reasoning).toHaveText(firstSummary)
+  await expect(reasoning.locator('.pams-stream-pending, .pams-stream-char')).toHaveCount(0)
+  await expect(page.locator('.lingsi-status-sweep')).toHaveText('正在推理…')
+  await expect(reply).toBeHidden()
+
+  await emit(2, 'THINKING_DELTA', { round: 0, text: secondSummary })
+  await expect(reasoning).toHaveText(firstSummary + secondSummary)
+  await expect(reasoning.locator('.pams-stream-pending, .pams-stream-char')).toHaveCount(0)
+  await expect(reply).toBeHidden()
+
+  await emit(3, 'MESSAGE_DELTA', { round: 0, text: '已找到活动资料。' })
   await expect(reply).toBeVisible()
   await expect(reply).toHaveText('已找到活动资料。')
   await expect(page.locator('.lingsi-status-sweep')).toHaveText('正在生成结果…')
 
-  await emit(2, 'MESSAGE_DELTA', { round: 0, text: '接下来可以核对归档要求。' })
+  await emit(4, 'MESSAGE_DELTA', { round: 0, text: '接下来可以核对归档要求。' })
   await expect(reply).toHaveText(finalReply)
   await expect(status).toHaveText('进行中')
 
   complete = true
-  await emit(3, 'MESSAGE_DONE', { messageId: 20, reply: finalReply })
+  await emit(5, 'MESSAGE_DONE', { messageId: 20, reply: finalReply })
   await expect(status).toHaveText('已完成')
   await expect(status.locator('svg')).toHaveAttribute('aria-hidden', 'true')
   expect(await status.locator('svg').innerHTML()).not.toBe(runningIcon)
@@ -824,14 +839,13 @@ test('实时推理共用连续队列，展开收起不会重播已显示的文�
     }],outcomes:state.outcomes.map((o:object,i:number)=>i===state.outcomes.length-1 ? {...o,reply:'',streamId:'reveal-queue',streaming:true}:o)})
   },{text:reasoning,source:agentModule()})
   const headline = page.locator('.lingsi-tl-think-head .lingsi-tl-label').first()
-  await expect(page.getByRole('button',{name:'展开摘要',exact:true})).toBeVisible()
-  await expect.poll(()=>headline.evaluate(el=>el.firstChild?.nodeType)).toBe(3)
-  await page.getByRole('button',{name:'展开摘要',exact:true}).click()
+  const body = page.locator('.lingsi-tl-think-body')
+  await expect(page.getByRole('button',{name:'收起摘要',exact:true})).toBeVisible()
+  await expect(body.locator('.pams-stream-pending, .pams-stream-char')).toHaveCount(0)
   await page.evaluate(async source => {
     const {useAgentStore} = await import(source)
     useAgentStore.getState().applyStreamEvent({streamId:'reveal-queue',seq:2,type:'THINKING_DELTA',ts:2,payload:{round:0,text:'追加片段。'.repeat(60)}})
   },agentModule())
-  const body = page.locator('.lingsi-tl-think-body')
   // The appended chunk remains behind the first chunk, with no offscreen
   // per-character animations created for that distant part of the queue.
   await expect(body.locator('.pams-stream-pending')).toContainText('追加片段。')
