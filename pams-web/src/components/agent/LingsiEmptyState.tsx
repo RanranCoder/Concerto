@@ -4,7 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useOrgStore } from '@/stores/org'
 import { agentStatusLabels, conversationStatus } from '@/utils/agentTask'
 import LingsiAvatar from './LingsiAvatar'
-import { ArrowRight, Book, Pencil, Plan, Search } from './LingsiIcons'
+import { AgentStatusIcon, ArrowRight, Book, Pencil, Plan, Search } from './LingsiIcons'
 import './LingsiEmptyState.css'
 
 interface Starter {
@@ -191,7 +191,7 @@ export default function LingsiEmptyState({ onPick, mode, recent, onSelect }: Pro
                 <li key={item.id}>
                   <button type="button" onClick={() => onSelect(item.id)}>
                     <span className="lingsi-recent-title">{item.title}</span>
-                    <span className={`lingsi-task-dot status-${status}`} aria-hidden="true" />
+                    <span className={`lingsi-task-status status-${status}`}><AgentStatusIcon status={status} /></span>
                     <span className="lingsi-recent-status">{agentStatusLabels[status]}</span>
                     <ArrowRight size={14} />
                   </button>

@@ -118,7 +118,7 @@ export default function LingsiMessageBody({
 
         {/* ---------- 结果区（§7.1 下半段）：文档流，无容器 ---------- */}
         {msg.reply && !active && (msg.run || timeline.length > 0) && <div className="lingsi-result-label">回复内容</div>}
-        {msg.reply && (
+        {(msg.reply || msg.streaming) && (
           <LingsiMarkdown
             text={msg.reply}
             streaming={msg.streaming}

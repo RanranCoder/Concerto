@@ -59,6 +59,67 @@ async function setup(page:Page, options: { permissions?: string[]; packs?: strin
 }
 const task=(page:Page,title:string)=>page.locator('.lingsi-conv-select').filter({hasText:title})
 
+test('会话在 SSE 收尾前显示每段正文并更新状态图标', async ({ page }) => {
+  const streamId = 'reply-stream'
+  await page.addInitScript(streamId => {
+    const fetchNormally = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      if (input !== `/api/agent/streams/${streamId}/events`) return fetchNormally(input, init)
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          window.addEventListener('test-agent-frame', event => {
+            const frame = (event as CustomEvent<string>).detail
+            controller.enqueue(new TextEncoder().encode(frame))
+          }, { signal: init?.signal ?? undefined })
+          document.documentElement.dataset.testAgentConnected = 'true'
+        },
+      })
+      return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }))
+    }
+  }, streamId)
+  await setup(page)
+  const finalReply = '已找到活动资料。接下来可以核对归档要求。'
+  let requestId = ''
+  let complete = false
+  await page.route('**/api/agent/chat', async route => {
+    requestId = route.request().postDataJSON().requestId
+    await route.fulfill({ json: { code: 200, data: { accepted: true, requestId, streamId } } })
+  })
+  await page.route('**/api/agent/requests/*', route => route.fulfill({ json: { code: 200, data: {
+    requestId, streamId, conversationId: 1, status: complete ? 'SUCCESS' : 'RUNNING', cancelled: false,
+    message: complete ? { id: 20, role: 'ASSISTANT', streamId, content: finalReply } : null,
+  } } }))
+  const editor = page.getByRole('textbox', { name: '任务内容' })
+  await editor.fill('请核对活动资料。')
+  await editor.press('Enter')
+  await expect(page.locator('html')).toHaveAttribute('data-test-agent-connected', 'true')
+
+  const emit = async (seq: number, type: string, payload: object) => {
+    const data = JSON.stringify({ seq, type, streamId, payload: { ...payload, requestId }, ts: 1 })
+    await page.evaluate(frame => window.dispatchEvent(new CustomEvent('test-agent-frame', { detail: frame })),
+      `id:${seq}\nevent:${type}\ndata:${data}\n\n`)
+  }
+  const status = page.locator('.lingsi-status-chip')
+  const reply = page.locator('.lingsi-reply').last()
+  await expect(status).toHaveText('进行中')
+  const runningIcon = await status.locator('svg').innerHTML()
+  await emit(1, 'MESSAGE_DELTA', { round: 0, text: '已找到活动资料。' })
+  await expect(reply).toBeVisible()
+  await expect(reply).toHaveText('已找到活动资料。')
+  await expect(page.locator('.lingsi-status-sweep')).toHaveText('正在生成结果…')
+
+  await emit(2, 'MESSAGE_DELTA', { round: 0, text: '接下来可以核对归档要求。' })
+  await expect(reply).toHaveText(finalReply)
+  await expect(status).toHaveText('进行中')
+
+  complete = true
+  await emit(3, 'MESSAGE_DONE', { messageId: 20, reply: finalReply })
+  await expect(status).toHaveText('已完成')
+  await expect(status.locator('svg')).toHaveAttribute('aria-hidden', 'true')
+  expect(await status.locator('svg').innerHTML()).not.toBe(runningIcon)
+  await expect(reply).toHaveText(finalReply)
+})
+
 test('输出期间侧栏保持可用，切回原任务后继续显示同一轮输出', async ({ page }) => {
   const { agentModule, errors } = await setup(page)
   const first = task(page, '准备培训班策划初稿')
@@ -94,8 +155,10 @@ test('输出期间侧栏保持可用，切回原任务后继续显示同一轮�
     requestId, streamId, conversationId: 1, status: completed ? 'SUCCESS' : 'RUNNING', cancelled: false,
     message: completed ? finalMessage : null,
   } } }))
-  const deltaEvent = () => ({ streamId, seq: 1, ts: 1, type: 'MESSAGE_DELTA', payload: { requestId, round: 0, text: '正在核对活动材料。' } })
-  await page.route('**/api/agent/streams/*', route => route.fulfill({ json: { code: 200, data: { streamId, events: [deltaEvent()] } } }))
+  await page.route(`**/api/agent/streams/${streamId}/events`, route => {
+    const delta = { streamId, seq: 1, ts: 1, type: 'MESSAGE_DELTA', payload: { requestId, round: 0, text: '正在核对活动材料。' } }
+    return route.fulfill({ contentType: 'text/event-stream', body: `id:1\nevent:MESSAGE_DELTA\ndata:${JSON.stringify(delta)}\n\n` })
+  })
   await page.route(url => url.pathname === '/api/agent/conversations/1/messages', route => route.fulfill({ json: { code: 200, data: {
     records: [
       { id: 200, role: 'USER', content: '核对活动材料', streamId, activeRequestId: completed ? undefined : requestId },
@@ -352,6 +415,7 @@ for (const width of [1440,768,390]) test(`协作概览呈现分工与依赖 ${wi
   if(width===390)await page.getByRole('button',{name:'切换深色'}).click()
   const overview=page.getByRole('region',{name:'协作概览'})
   await overview.scrollIntoViewIfNeeded()
+  await expect(page.locator('.lingsi-status-chip')).toHaveText('待确认')
   await expect(overview).toContainText('1/4')
   await expect(overview).toContainText('等待前置任务：整理培训班策划初稿、核对会务人员与值班时段')
   await expect(overview).toContainText('等待上游')

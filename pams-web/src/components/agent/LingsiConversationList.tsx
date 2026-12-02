@@ -2,7 +2,7 @@ import { memo, useState } from 'react'
 import { Input, Popconfirm, Spin } from 'antd'
 import type { AgentConversationStatus, AgentConversationVO } from '@/api/agent'
 import { agentStatusLabels, conversationStatus, isCompleted, taskDateGroup } from '@/utils/agentTask'
-import { Book, Close, Plus, Search, Sparkles } from './LingsiIcons'
+import { AgentStatusIcon, Book, Close, Plus, Search, Sparkles } from './LingsiIcons'
 import { useAuthStore } from '@/stores/auth'
 import { useOrgStore } from '@/stores/org'
 
@@ -43,7 +43,7 @@ export default memo(function LingsiConversationList({list, loading, currentId, c
           return <div className={`lingsi-conv${c.id===currentId?' lingsi-conv-active':''}`} key={c.id}>
             <button type="button" className="lingsi-conv-select" aria-current={c.id===currentId?'page':undefined} onClick={() => navigate(c.id)}>
               <span className="lingsi-conv-title" title={c.title}>{c.title || '未命名任务'}</span>
-              <span className="lingsi-conv-sub"><span className={`lingsi-task-dot status-${status}`}/>{agentStatusLabels[status]}<time dateTime={c.updatedAt}>{taskDateGroup(c.updatedAt)==='更早'?new Date(c.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'}):new Date(c.updatedAt).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}</time></span>
+              <span className="lingsi-conv-sub"><span className={`lingsi-task-status status-${status}`}><AgentStatusIcon status={status} /></span>{agentStatusLabels[status]}<time dateTime={c.updatedAt}>{taskDateGroup(c.updatedAt)==='更早'?new Date(c.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'}):new Date(c.updatedAt).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}</time></span>
             </button>
             <Popconfirm title="删除这个任务？" description="会话记录会被移除，已执行的操作不受影响。" onConfirm={() => onDelete(c.id)} okText="删除" cancelText="取消" disabled={deleteDisabled}>
               <button type="button" className="lingsi-conv-del lingsi-icon-btn" disabled={deleteDisabled} aria-label={`删除任务：${c.title}`}><Close size={12}/></button>

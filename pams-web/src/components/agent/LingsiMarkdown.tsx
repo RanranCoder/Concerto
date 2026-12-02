@@ -54,6 +54,7 @@ export default function LingsiMarkdown({ text, streaming, citeMax = 0, citationI
   return (
     <div
       className="lingsi-reply"
+      hidden={!text}
       onClick={(e) => {
         if (!onCite) return
         const el = (e.target as HTMLElement).closest('.lingsi-cite') as HTMLElement | null

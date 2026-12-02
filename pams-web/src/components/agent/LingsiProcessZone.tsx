@@ -5,7 +5,7 @@ import {
   hasTeamPanel,
   summarizeTimeline,
 } from '@/utils/thinking'
-import { Caret } from './LingsiIcons'
+import { Caret, Pencil, Thinking } from './LingsiIcons'
 import LingsiTimelineRow from './LingsiTimelineRow'
 
 interface Props {
@@ -72,13 +72,14 @@ export default function LingsiProcessZone({ items, active, resultStarted = false
   }, [active, hasError])
 
   const open = manual ?? (hasError || autoOpen)
+  const LiveIcon = resultStarted ? Pencil : Thinking
 
   if (!items.length) {
     if (!active) return null
     return (
       <div className="lingsi-process">
         <span className="lingsi-process-head lingsi-process-head-live" aria-live="polite">
-          <span className="lingsi-process-slot" aria-hidden="true" />
+          <LiveIcon size={13} />
           <span className="lingsi-status-sweep">{resultStarted ? '正在生成结果…' : '正在执行…'}</span>
         </span>
       </div>
@@ -105,7 +106,7 @@ export default function LingsiProcessZone({ items, active, resultStarted = false
         aria-controls={bodyId}
       >
         <Caret size={13} open={open} />
-        <span><span className="lingsi-process-label">执行过程</span> <span className={active ? 'lingsi-status-sweep' : undefined}>{summary}</span></span>
+        <span><span className="lingsi-process-label">执行过程</span> {active && <LiveIcon size={13} />} <span className={active ? 'lingsi-status-sweep' : undefined}>{summary}</span></span>
       </button>
 
       <div className="pams-collapse" data-open={open} aria-hidden={!open} {...(!open ? { inert: '' } : {})}>

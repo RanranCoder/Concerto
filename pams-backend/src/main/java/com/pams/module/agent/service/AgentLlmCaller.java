@@ -215,7 +215,7 @@ public class AgentLlmCaller {
     }
 
     /**
-     * 增量合并器：长度 + 时间双阈值。
+     * 首段立即发送，后续增量按长度和到达间隔合并。
      *
      * <p>短而快的时候攒着，长或慢就立刻发，体感延迟控制在几十毫秒内。
      */
@@ -228,6 +228,7 @@ public class AgentLlmCaller {
         private final int round;
         private final StringBuilder buf = new StringBuilder();
         private long lastFlush = System.currentTimeMillis();
+        private boolean sent;
         private boolean discarded;
 
         DeltaBatch(ToolContext ctx, String streamId, int round) {
@@ -240,12 +241,13 @@ public class AgentLlmCaller {
             if(streamId!=null && publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
             if (discarded || piece == null || piece.isEmpty()) return;
             buf.append(piece);
-            if (buf.length() >= MAX_CHARS || System.currentTimeMillis() - lastFlush >= MAX_MS) flush();
+            if (!sent || buf.length() >= MAX_CHARS || System.currentTimeMillis() - lastFlush >= MAX_MS) flush();
         }
 
         void flush() {
             if (discarded || buf.length() == 0) return;
             emit(ctx, AgentStreamEvent.messageDelta(streamId, 0, round, buf.toString()));
+            sent = true;
             buf.setLength(0);
             lastFlush = System.currentTimeMillis();
         }

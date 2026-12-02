@@ -38,6 +38,14 @@ describe('copy feedback lifecycle', () => {
 })
 
 describe('streamed Markdown', () => {
+  it('reveals a completed reply from an empty live turn', () => {
+    const view = render(<LingsiMarkdown text="" streaming />)
+    expect(view.container.querySelector('.lingsi-reply')?.hasAttribute('hidden')).toBe(true)
+    view.rerender(<LingsiMarkdown text="资料核验完成，以下是查询结果。" />)
+    expect(view.container.querySelector('.lingsi-reply')?.hasAttribute('hidden')).toBe(false)
+    expect(view.container.querySelector('.pams-stream-char')).not.toBeNull()
+  })
+
   it('keeps long and repeated incoming chunks within a bounded lag, then finishes promptly', () => {
     vi.useFakeTimers()
     let now = 100

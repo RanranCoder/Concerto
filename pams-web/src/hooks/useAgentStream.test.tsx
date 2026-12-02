@@ -2,7 +2,7 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchEventSource, type FetchEventSourceInit } from '@microsoft/fetch-event-source'
-import { useAgentStore } from '@/stores/agent'
+import { flushStreamDeltas, useAgentStore } from '@/stores/agent'
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/api/agent'
 import { useAgentStream } from './useAgentStream'
@@ -47,6 +47,34 @@ async function submit() {
 }
 
 describe('Agent SSE', () => {
+  it('renders reply deltas when the saved result is already available', async () => {
+    let connection: FetchEventSourceInit | undefined
+    vi.mocked(fetchEventSource).mockImplementation(async (_url, options) => {
+      connection = options
+      await options.onopen?.(ok())
+      await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => resolve(), { once: true }))
+    })
+    vi.mocked(api.listConversations).mockResolvedValue({ records: [], total: 0, pendingTaskCount: 0, current: 1, size: 20 })
+    vi.mocked(api.getAgentRequest).mockImplementation(async requestId => ({
+      requestId, streamId: 'st_test', conversationId: 1, status: 'SUCCESS', cancelled: false,
+      message: { id: 10, role: 'ASSISTANT', content: '第一段。第二段。' } as api.AgentMessageVO,
+    }))
+    const requestId = await submit()
+    await waitFor(() => expect(connection).toBeDefined())
+    const send = (seq: number, type: string, payload: object) => act(() => {
+      connection!.onmessage?.({
+        id: String(seq), event: type,
+        data: JSON.stringify({ seq, type, streamId: 'st_test', payload: { ...payload, requestId }, ts: 1 }),
+      })
+      flushStreamDeltas()
+    })
+    send(1, 'MESSAGE_DELTA', { round: 0, text: '第一段。' })
+    expect(useAgentStore.getState().outcomes.at(-1)).toMatchObject({ reply: '第一段。', streaming: true })
+    send(2, 'MESSAGE_DONE', { messageId: 10, reply: '第一段。第二段。' })
+    await waitFor(() => expect(useAgentStore.getState().activeRequestId).toBeNull())
+    expect(useAgentStore.getState().outcomes.at(-1)).toMatchObject({ reply: '第一段。第二段。', streaming: false })
+  })
+
   it('reconnects with the applied cursor and ignores duplicates and comment frames', async () => {
     let requestId: string
     const headers: FetchEventSourceInit['headers'][] = []

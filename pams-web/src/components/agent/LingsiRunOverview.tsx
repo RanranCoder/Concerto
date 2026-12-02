@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import type { AgentRunView } from '@/api/agent'
 import type { TimelineItem } from '@/stores/agent'
 import { hasTeamPanel } from '@/utils/thinking'
-import { Caret, Check, Cross, Thinking } from './LingsiIcons'
+import { AgentStatusIcon, Caret } from './LingsiIcons'
 
 export const runStatusLabels: Record<string, string> = {
   QUEUED: '等待执行', RUNNING: '执行中', WAITING_INPUT: '待补充信息', WAITING_CONFIRM: '待确认',
@@ -46,7 +46,7 @@ export default function LingsiRunOverview({ run, items = [], active, onInspect }
     <header>
       <button type="button" className="lingsi-run-toggle" aria-expanded={open} aria-controls={id} onClick={() => setExpanded(!open)}>
         <Caret size={14} open={open} /><strong>协作进展</strong>
-        <span className={`lingsi-run-state is-${statusTone(status)}`}>{runStatusLabels[status] ?? (run ? status : '等待状态同步')}</span>
+        <span className={`lingsi-run-state is-${statusTone(status)}`}><AgentStatusIcon status={status} />{runStatusLabels[status] ?? (run ? status : '等待状态同步')}</span>
       </button>
       {run && onInspect && <button type="button" className="lingsi-run-inspect" onClick={onInspect}>{attention ? '查看待处理事项' : '查看任务详情'}<span aria-hidden="true"> →</span></button>}
     </header>
@@ -61,7 +61,7 @@ export default function LingsiRunOverview({ run, items = [], active, onInspect }
           const dependencies = n.dependsOn.map(id => nodes.find(other => other.id === id))
           const ready = dependencies.every(dep => dep?.status === 'SUCCESS')
           return <li key={n.workItemId}>
-            <span className={`lingsi-run-marker is-${statusTone(n.status)}`} aria-hidden="true">{n.status === 'SUCCESS' ? <Check size={14} /> : n.status === 'FAILED' ? <Cross size={14} /> : <Thinking size={14} />}</span>
+            <span className={`lingsi-run-marker is-${statusTone(n.status)}`}><AgentStatusIcon status={n.status} /></span>
             <div className="lingsi-run-task"><strong>{n.task.split('\n')[0]}</strong>
               <small>{specialistNames[n.agent] ?? n.agent}</small>
               {n.dependsOn.length > 0 && <small className="lingsi-run-dependency">{ready ? '前置任务已完成' : '等待前置任务'}：{dependencies.map((dep, i) => dep?.task.split('\n')[0] || `步骤 ${n.dependsOn[i]}`).join('、')}</small>}

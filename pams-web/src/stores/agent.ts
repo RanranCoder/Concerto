@@ -378,7 +378,7 @@ interface AgentState {
   applyTaskDone: (payload: Record<string, unknown>) => void
   applyArtifactEdit: (oldTaskId:number,result:{task:api.AgentTaskVO;run?:api.AgentRunView}) => void
   refreshRun: (runId: number) => Promise<void>
-  reconcileConnection: () => Promise<void>
+  reconcileConnection: (waitForStream?: boolean) => Promise<void>
 
   confirmPlan: (planId: number, confirmToken: string) => Promise<void>
   cancelPlan: (planId: number) => Promise<void>
@@ -838,7 +838,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       set({ outcomes, userTexts: users, userRefs, ...(active ? {
         activeRequestId: active.requestId, activeStreamId: active.streamId, thinking: true,
       } : {}) })
-      if (active) void get().reconcileConnection()
+      if (active) void get().reconcileConnection(true)
       for (const o of outcomes) if (o.run?.status === 'RUNNING') void get().refreshRun(o.run.id)
     } catch {
       // http 拦截器已提示
@@ -935,7 +935,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
           activeStreamId: s.thinking ? res.streamId : s.activeStreamId,
           outcomes: s.outcomes.map(o => o.requestId === requestId ? { ...o, streamId: res.streamId } : o),
         }))
-        void get().reconcileConnection()
+        void get().reconcileConnection(true)
         return
       }
       if (requestTimer) clearTimeout(requestTimer)
@@ -1237,7 +1237,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     } catch { /* Keep the last durable snapshot; the next event or reopening the chat can refresh it. */ }
   },
 
-  reconcileConnection: async () => {
+  reconcileConnection: async (waitForStream = false) => {
     const version = requestVersion
     if (reconcilingVersion === version) return
     reconcilingVersion = version
@@ -1266,7 +1266,14 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       const state = recoveredRun?.status ?? snapshot.status
       const generating = ['CREATED', 'RUNNING', 'STOPPING'].includes(snapshot.status)
       const message = generating ? null : snapshot.message
-      if (!stillCurrent()) return
+      const live = get()
+      if (waitForStream && message && !snapshot.cancelled && !live.stopping &&
+          live.activeStreamId === snapshot.streamId && live.activeStreamId && live.outcomes.at(-1)?.streaming) {
+        // The durable result can be visible before the SSE writer has sent its last frames.
+        // Give the stream a bounded chance to finish, then recover from the saved message.
+        requestTimer = setTimeout(() => { void get().reconcileConnection() }, 1000)
+        return
+      }
       const failed = ['FAILED', 'INTERRUPTED'].includes(snapshot.status)
       set(s => {
         const index = s.outcomes.findIndex(o => o.requestId === requestId)
@@ -1311,7 +1318,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
         }
       })
       if ((!conversation && snapshot.conversationId) || !generating) void get().fetchConversations()
-      if (generating) requestTimer = setTimeout(() => { void get().reconcileConnection() }, 2000)
+      if (generating) requestTimer = setTimeout(() => { void get().reconcileConnection(true) }, 2000)
       else if (recoveredRun && ['RUNNING', 'STOPPING'].includes(recoveredRun.status)) void get().refreshRun(recoveredRun.id)
     } catch (error) {
       if (!stillCurrent() || !requestId) return

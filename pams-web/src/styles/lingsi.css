@@ -550,10 +550,6 @@
   color: var(--brand-text);
   opacity: 1;
 }
-.lingsi-process-slot {
-  flex: 0 0 13px;
-}
-
 .lingsi-status-sweep {
   color: var(--brand-text);
   font-size: var(--fs-body);

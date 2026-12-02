@@ -4,7 +4,7 @@ import type { TimelineItem } from '@/stores/agent'
 import { agentColorOf, agentShortOf } from '@/styles/categoryColors'
 import { formatDuration } from '@/utils/thinking'
 import { useStreamReveal } from '@/hooks/useStreamReveal'
-import { Thinking, Tool, Check, Cross, Plan, Aborted, Sparkles } from './LingsiIcons'
+import { AgentStatusIcon, Thinking, Tool, Check, Cross, Plan, Aborted, Sparkles } from './LingsiIcons'
 
 interface Props {
   item: TimelineItem
@@ -40,7 +40,7 @@ function icon(item: TimelineItem) {
     case 'collab':
       return <Sparkles />
     case 'agent':
-      return item.completed ? <Check /> : <Tool />
+      return <AgentStatusIcon status={item.status ?? (item.completed ? 'UNKNOWN' : 'RUNNING')} size={16} />
     case 'review':
       return item.verdict === 'PASS' ? <Check /> : <Cross />
     default:

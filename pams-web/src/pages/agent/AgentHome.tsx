@@ -15,7 +15,7 @@ import LingsiScrollToBottom from '@/components/agent/LingsiScrollToBottom'
 import LingsiToolDrawer from '@/components/agent/LingsiToolDrawer'
 import LingsiMemoryDrawer from '@/components/agent/LingsiMemoryDrawer'
 import LingsiEntityPanel from '@/components/agent/LingsiEntityPanel'
-import { Memory, Menu, PanelRight } from '@/components/agent/LingsiIcons'
+import { AgentStatusIcon, Memory, Menu, PanelRight } from '@/components/agent/LingsiIcons'
 import { agentStatusLabels, conversationStatus } from '@/utils/agentTask'
 import type { AgentConversationStatus, AgentMode } from '@/api/agent'
 import { getAgentModelStatus, type AgentModelStatus } from '@/api/agentProviders'
@@ -119,17 +119,17 @@ export default function AgentHome() {
   const currentStatus: AgentConversationStatus = stopping || lastOutcome?.executionState==='STOPPING' ? 'STOPPING'
     : lastOutcome?.executionState==='NEEDS_RECONCILE' ? 'NEEDS_RECONCILE'
     : lastOutcome?.executionState==='REVIEW_REQUIRED' ? 'REVIEW_REQUIRED'
-    : thinking ? 'RUNNING'
-    : outcomes.some(o => o.run?.actions.some(a => a.status === 'WAITING_INPUT') || (!o.run && o.form)) ? 'WAITING_INPUT'
-    : outcomes.some(o => o.run?.actions.some(a => a.status === 'PENDING_CONFIRM') || (!o.run && o.plan)) ? 'PENDING_CONFIRM'
+    : lastOutcome?.streaming ? 'RUNNING'
+    : lastOutcome?.run?.status === 'WAITING_INPUT' || outcomes.some(o => o.run?.actions.some(a => a.status === 'WAITING_INPUT') || (!o.run && o.form)) ? 'WAITING_INPUT'
+    : lastOutcome?.run?.status === 'WAITING_CONFIRM' || outcomes.some(o => o.run?.actions.some(a => a.status === 'PENDING_CONFIRM') || (!o.run && o.plan)) ? 'PENDING_CONFIRM'
     : lastOutcome?.run?.status === 'RUNNING' ? 'RUNNING'
     : lastOutcome?.executionState === 'FAILED' ? 'FAILED'
     : lastOutcome?.executionState === 'PARTIAL' ? 'PARTIAL'
-    : lastOutcome?.executionState === 'CANCELLED' ? 'STOPPED'
+    : lastOutcome?.status === 'stopped' ? 'STOPPED'
+    : lastOutcome?.executionState === 'CANCELLED' ? (lastOutcome.run ? 'STOPPED' : 'CANCELLED')
     : lastOutcome?.notice?.level === 'failed' ? 'FAILED'
     : lastOutcome?.notice?.level === 'partial' ? 'PARTIAL'
     : lastOutcome?.notice?.level === 'info' ? 'CANCELLED'
-    : lastOutcome?.status === 'stopped' ? 'STOPPED'
     : lastOutcome?.status === 'failed' ? 'FAILED'
     : lastOutcome?.timeline.some(t => t.kind === 'error') ? 'FAILED'
     : outcomes.length > 0 ? 'COMPLETED'
@@ -393,7 +393,7 @@ export default function AgentHome() {
                 <span>长期记忆</span>
               </button>
             </Tooltip>
-            {currentConversationId && <button type="button" className={`lingsi-status-chip status-${currentStatus}`} onClick={() => scrollRef.current?.querySelector('.lingsi-plan, .lingsi-form')?.scrollIntoView({ behavior:'smooth', block:'center' })}>{agentStatusLabels[currentStatus]}</button>}
+            {(currentConversationId || lastOutcome) && <button type="button" className={`lingsi-status-chip status-${currentStatus}`} onClick={() => scrollRef.current?.querySelector('.lingsi-plan, .lingsi-form')?.scrollIntoView({ behavior:'smooth', block:'center' })}><AgentStatusIcon status={currentStatus} />{agentStatusLabels[currentStatus]}</button>}
             {showPanelToggle && (
               <Tooltip title={panelCollapsed ? '展开产物面板' : '收起产物面板'}>
                 <button

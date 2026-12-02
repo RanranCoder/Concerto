@@ -1,3 +1,5 @@
+import type { AgentConversationStatus } from '@/api/agent'
+
 /**
  * 灵思自绘图标集。
  *
@@ -171,6 +173,45 @@ export function Warn({ size = 16 }: IconProps) {
       <path d="M8 6.4v3.1M8 11.2v.1" />
     </svg>
   )
+}
+
+function Clock({ size = 16 }: IconProps) {
+  return <svg {...base(size)} aria-hidden><circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.4 1.4"/></svg>
+}
+
+function Ask({ size = 16 }: IconProps) {
+  return <svg {...base(size)} aria-hidden><path d="M13.6 3H2.4v8h3.2l2.4 2.4V11h5.6zM5 7h.1M8 7h.1M11 7h.1"/></svg>
+}
+
+function Partial({ size = 16 }: IconProps) {
+  return <svg {...base(size)} aria-hidden><circle cx="8" cy="8" r="5.8"/><path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor" stroke="none"/></svg>
+}
+
+function Stopping({ size = 16 }: IconProps) {
+  return <svg {...base(size)} aria-hidden><path d="M8 2.2A5.8 5.8 0 1 0 13.8 8"/><rect x="6" y="6" width="4" height="4" rx=".6"/></svg>
+}
+
+const statusIcons = {
+  READY: ArrowRight,
+  RUNNING: Thinking,
+  STOPPING: Stopping,
+  STOPPED: Stop,
+  WAITING_INPUT: Ask,
+  PENDING_CONFIRM: Plan,
+  REVIEW_REQUIRED: Pencil,
+  NEEDS_RECONCILE: Search,
+  COMPLETED: Check,
+  SUCCESS: Check,
+  FAILED: Cross,
+  PARTIAL: Partial,
+  CANCELLED: Aborted,
+  QUEUED: Clock,
+  WAITING_CONFIRM: Plan,
+} satisfies Record<AgentConversationStatus | 'QUEUED' | 'WAITING_CONFIRM', typeof Check>
+
+export function AgentStatusIcon({ status, size = 14 }: IconProps & { status: string }) {
+  const Icon = Object.hasOwn(statusIcons, status) ? statusIcons[status as keyof typeof statusIcons] : Warn
+  return <Icon size={size}/>
 }
 
 /** 规则模式（降级标识） */
