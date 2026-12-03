@@ -11,7 +11,7 @@ import { normalizePrimaryColor } from '@/styles/tokens'
 import LoginOrganization from '@/components/auth/LoginOrganization'
 import AuthLayout from '@/components/auth/AuthLayout'
 import DemoAccountPicker from '@/components/auth/DemoAccountPicker'
-import type { DemoAccount } from '@/components/auth/demoAccounts'
+import { loadDemoCatalog, LOCAL_DEMO_CATALOG, type DemoAccount } from '@/components/auth/demoAccounts'
 
 const ORG_KEY = 'pams.login.orgId'
 
@@ -30,6 +30,7 @@ export default function Login() {
   const [form] = Form.useForm<{ username: string; password: string }>()
   const [orgs, setOrgs] = useState<PublicOrg[]>([])
   const [orgStatus, setOrgStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [demoCatalog, setDemoCatalog] = useState(LOCAL_DEMO_CATALOG)
   const [orgId, setOrgId] = useState<number | null>(() => {
     const raw = Number(localStorage.getItem(ORG_KEY))
     return created?.orgId ?? (Number.isFinite(raw) && raw > 0 ? raw : null)
@@ -44,12 +45,26 @@ export default function Login() {
       .catch(() => setOrgStatus('error'))
   }
   useEffect(loadOrgs, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    loadDemoCatalog(controller.signal).then((catalog) => {
+      if (catalog && !controller.signal.aborted) setDemoCatalog(catalog)
+    }).catch(() => { /* A site without demo configuration uses its local seed data, if available. */ })
+    return () => controller.abort()
+  }, [])
 
   const selected = useMemo(() => orgs.find((o) => o.id === orgId) ?? orgs[0] ?? null, [orgs, orgId])
+  const demoOrg = orgs.find((o) => o.name === demoCatalog.orgName)
   const brand = selected ? orgPrimaryColor(selected.themeJson) : DEFAULT_PRIMARY_COLOR
   const orgLabel = selected ? selected.shortName || selected.name : '你的组织工作台'
 
+  const selectOrg = (id: number) => {
+    setOrgId(id)
+    localStorage.setItem(ORG_KEY, String(id))
+  }
+
   const fillDemoAccount = (account: DemoAccount) => {
+    if (demoOrg) selectOrg(demoOrg.id)
     form.setFieldsValue({ username: account.username, password: account.password })
     form.setFields([
       { name: 'username', errors: [] },
@@ -86,7 +101,7 @@ export default function Login() {
     <AuthLayout
       brand={brand}
       brandVariant="blue"
-      floating={<DemoAccountPicker brand={brand} disabled={loading} onPick={fillDemoAccount} />}
+      floating={demoOrg && <DemoAccountPicker brand={brand} catalog={demoCatalog} disabled={loading} onPick={fillDemoAccount} />}
       aside={<>
         <div className="welcome-copy"><h1>把每一份热爱，<br />汇成共同的成果。</h1><p>从一次活动到一届传承，<br />让组织里的协作，在这里有序发生。</p></div>
         <div className="collaboration-map" aria-hidden="true">
@@ -102,12 +117,11 @@ export default function Login() {
         {created?.orgName && <div className="onboarding-notice" role="status">「{created.orgName}」已创建，使用管理员账号登录即可开始。</div>}
         {orgStatus === 'loading' && <p className="onboarding-hint" role="status">正在获取组织信息…</p>}
         {orgStatus === 'error' && <div className="onboarding-hint">组织信息暂时未加载，仍可使用账号登录。<button type="button" onClick={loadOrgs}>重新加载</button></div>}
-        {selected && <LoginOrganization selected={selected} orgs={orgs}
-          onSelect={(id) => { setOrgId(id); localStorage.setItem(ORG_KEY, String(id)) }} />}
+        {selected && <LoginOrganization selected={selected} orgs={orgs} onSelect={selectOrg} />}
         <p className="onboarding-hint login-account-hint">账号由组织管理员分配，登录后自动进入所属组织。</p>
         <Form form={form} name="login" layout="vertical" requiredMark={false} onFinish={onFinish} initialValues={{ username: created?.adminUsername }} disabled={loading}>
           <Form.Item label="用户名" name="username" rules={[{ required: true, whitespace: true, message: '请输入用户名' }]}>
-            <Input prefix={<UserOutlined />} placeholder="请输入用户名 / 学号" autoComplete="username" autoFocus={!created?.adminUsername} />
+            <Input prefix={<UserOutlined />} placeholder="请输入用户名 / 学号" autoComplete="username" autoCorrect="off" autoCapitalize="none" spellCheck={false} autoFocus={!created?.adminUsername} />
           </Form.Item>
           <Form.Item label="密码" name="password" rules={[{ required: true, message: '请输入密码' }]}>
             <Input.Password prefix={<LockOutlined />} placeholder="请输入密码" autoComplete="current-password" autoFocus={!!created?.adminUsername} />

@@ -9,16 +9,15 @@ export type DemoAccount = {
   role: string
 }
 
-export const DEMO_PASSWORD = "123456"
+export type DemoCatalog = {
+  orgName: string
+  password: string
+  accounts: DemoAccount[]
+}
 
-export const DEMO_DEPARTMENTS = [
-  "主任",
-  "宣传部",
-  "组织部",
-  "秘书处",
-] as const
+const DEMO_PASSWORD = "123456"
 
-export const DEMO_ACCOUNTS: DemoAccount[] = [
+const DEMO_ACCOUNTS: DemoAccount[] = [
   {
     username: "admin",
     password: DEMO_PASSWORD,
@@ -148,3 +147,32 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     role: "干事",
   },
 ]
+
+export const LOCAL_DEMO_CATALOG: DemoCatalog = {
+  orgName: '协奏演示组织',
+  password: DEMO_PASSWORD,
+  accounts: DEMO_ACCOUNTS,
+}
+
+export async function loadDemoCatalog(signal: AbortSignal): Promise<DemoCatalog | null> {
+  const response = await fetch('/demo-accounts.json', { cache: 'no-store', redirect: 'error', signal })
+  if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return null
+
+  type AccountData = Omit<DemoAccount, 'password'>
+  const value: { orgName?: unknown; password?: unknown; accounts?: unknown } | null = await response.json()
+  if (!value || typeof value.orgName !== 'string' || !value.orgName.trim()
+    || typeof value.password !== 'string' || !value.password || !Array.isArray(value.accounts)
+    || !value.accounts.length || !value.accounts.every((account): account is AccountData =>
+      account !== null && typeof account === 'object'
+      && ['username', 'name', 'dept', 'position', 'role'].every((key) =>
+        typeof account[key] === 'string' && account[key].trim().length > 0))) return null
+
+  const { orgName, password, accounts } = value
+  return {
+    orgName,
+    password,
+    accounts: accounts.map(({ username, name, dept, position, role }) => ({
+      username, name, dept, position, role, password,
+    })),
+  }
+}

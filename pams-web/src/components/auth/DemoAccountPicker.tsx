@@ -7,11 +7,12 @@ import {
   SearchOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { DEMO_ACCOUNTS, DEMO_DEPARTMENTS, DEMO_PASSWORD, type DemoAccount } from './demoAccounts'
+import type { DemoAccount, DemoCatalog } from './demoAccounts'
 import '@/styles/demo-accounts.css'
 
 type DemoAccountPickerProps = {
   brand: string
+  catalog: DemoCatalog
   disabled?: boolean
   onPick: (account: DemoAccount) => void
 }
@@ -21,18 +22,18 @@ type DemoAccountListProps = DemoAccountPickerProps & {
   onClose?: () => void
 }
 
-function DemoAccountList({ brand, disabled, onPick, showClose, onClose }: DemoAccountListProps) {
+function DemoAccountList({ brand, catalog, disabled, onPick, showClose, onClose }: DemoAccountListProps) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [picked, setPicked] = useState<DemoAccount | null>(null)
 
   const keyword = query.trim().toLowerCase()
-  const groups = useMemo(() => DEMO_DEPARTMENTS.map((dept) => ({
+  const groups = useMemo(() => [...new Set(catalog.accounts.map(({ dept }) => dept))].map((dept) => ({
     dept,
-    accounts: DEMO_ACCOUNTS.filter((account) => account.dept === dept
+    accounts: catalog.accounts.filter((account) => account.dept === dept
       && (!keyword || [account.name, account.username, account.dept, account.position, account.role]
         .some((value) => value.toLowerCase().includes(keyword)))),
-  })).filter((group) => group.accounts.length > 0), [keyword])
+  })).filter((group) => group.accounts.length > 0), [catalog, keyword])
 
   const total = groups.reduce((sum, group) => sum + group.accounts.length, 0)
   const isCollapsed = (dept: string) => !keyword && collapsed.includes(dept)
@@ -55,9 +56,9 @@ function DemoAccountList({ brand, disabled, onPick, showClose, onClose }: DemoAc
         <span className="demo-accounts-icon" aria-hidden="true"><ThunderboltOutlined /></span>
         <div className="demo-accounts-heading">
           <strong>演示账号</strong>
-          <small>点击账号自动填充用户名和密码</small>
+          <small>{catalog.orgName}</small>
         </div>
-        <span className="demo-accounts-count">{DEMO_ACCOUNTS.length}</span>
+        <span className="demo-accounts-count">{catalog.accounts.length}</span>
         {showClose && (
           <button type="button" className="demo-accounts-close" onClick={onClose} aria-label="关闭演示账号列表">
             <CloseOutlined />
@@ -66,7 +67,7 @@ function DemoAccountList({ brand, disabled, onPick, showClose, onClose }: DemoAc
       </div>
 
       <div className="demo-accounts-meta">
-        统一密码 <code>{DEMO_PASSWORD}</code>
+        统一密码 <code>{catalog.password}</code>
         <span>仅演示环境</span>
       </div>
 
@@ -136,13 +137,13 @@ function DemoAccountList({ brand, disabled, onPick, showClose, onClose }: DemoAc
   )
 }
 
-export default function DemoAccountPicker({ brand, disabled, onPick }: DemoAccountPickerProps) {
+export default function DemoAccountPicker({ brand, catalog, disabled, onPick }: DemoAccountPickerProps) {
   const [open, setOpen] = useState(false)
 
   return (
     <>
       <aside className="demo-accounts-panel" aria-label="演示账号列表">
-        <DemoAccountList brand={brand} disabled={disabled} onPick={onPick} />
+        <DemoAccountList brand={brand} catalog={catalog} disabled={disabled} onPick={onPick} />
       </aside>
 
       <button
@@ -155,7 +156,7 @@ export default function DemoAccountPicker({ brand, disabled, onPick }: DemoAccou
       >
         <ThunderboltOutlined aria-hidden="true" />
         <span>演示账号</span>
-        <b>{DEMO_ACCOUNTS.length}</b>
+        <b>{catalog.accounts.length}</b>
       </button>
 
       <Drawer
@@ -169,6 +170,7 @@ export default function DemoAccountPicker({ brand, disabled, onPick }: DemoAccou
       >
         <DemoAccountList
           brand={brand}
+          catalog={catalog}
           disabled={disabled}
           onPick={(account) => { onPick(account); setOpen(false) }}
           showClose
