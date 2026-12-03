@@ -27,6 +27,7 @@ import SignInGroupList from '@/components/signin/SignInGroupList'
 import SigninFieldConfig from '@/components/signin/SigninFieldConfig'
 import { signInGroupSummary } from '@/api/signinGroup'
 import { useAuthStore } from '@/stores/auth'
+import { downloadCsv } from '@/utils/routine'
 import {
   countSignins,
   createSignin,
@@ -41,36 +42,18 @@ import {
 const SIGN_TYPE_TEXT: Record<string, string> = { MANUAL: '手动', SCAN: '扫码', SELF: '本人打卡' }
 const IDENTITY_OPTIONS = ['党建干事', '发展对象', '预备党员', '入党积极分子']
 
-/** CSV 字段转义：含逗号/引号/换行的字段加引号包裹并转义内部引号 */
-function csvCell(v: string | null | undefined): string {
-  const s = v ?? ''
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`
-  return s
-}
-
-/** 把签到列表转为 CSV（带中文表头与 BOM），并通过 Blob + a.download 下载 */
 function exportCsv(rows: SigninVO[]) {
-  const header = ['序号', '姓名', '学号', '班级', '身份', '签到时间']
-  const lines = rows.map((r, i) =>
-    [
-      String(i + 1),
-      csvCell(r.name),
-      csvCell(r.studentNo),
-      csvCell(r.className),
-      csvCell(r.identityType),
+  downloadCsv(`签到名单_${dayjs().format('YYYYMMDD_HHmmss')}`, [
+    ['序号', '姓名', '学号', '班级', '身份', '签到时间'],
+    ...rows.map((r, i) => [
+      i + 1,
+      r.name,
+      r.studentNo,
+      r.className,
+      r.identityType,
       r.signTime ? dayjs(r.signTime).format('YYYY-MM-DD HH:mm') : '',
-    ].join(','),
-  )
-  const csv = '﻿' + [header.join(','), ...lines].join('\r\n')
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `签到名单_${dayjs().format('YYYYMMDD_HHmmss')}.csv`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+    ]),
+  ])
 }
 
 export default function SigninPanel({

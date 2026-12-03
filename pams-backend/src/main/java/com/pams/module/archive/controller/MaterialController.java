@@ -20,6 +20,7 @@ public class MaterialController {
     private final MaterialService service;
     public MaterialController(MaterialService service) { this.service = service; }
 
+    @PreAuthorize("hasAuthority('material:view')")
     @GetMapping
     public Result<PageResult<Map<String, Object>>> page(
             @RequestParam(required = false) String keyword,
@@ -31,11 +32,13 @@ public class MaterialController {
         return Result.ok(service.page(keyword, bizType, activityId, deptId, page, size));
     }
 
+    @PreAuthorize("hasAuthority('material:view')")
     @GetMapping("/{id}")
     public Result<Map<String,Object>> detail(@PathVariable Long id) {
         return Result.ok(service.detail(id));
     }
 
+    @PreAuthorize("hasAuthority('material:view')")
     @GetMapping("/tree")
     public Result<List<Map<String, Object>>> tree(@RequestParam(required = false) Long activityId) {
         return Result.ok(service.tree(activityId));

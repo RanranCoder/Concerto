@@ -52,10 +52,10 @@ class PlanAccessServiceTest {
         assertThat(source.canAccess(ctx(30,2),1L)).isFalse();
     }
     @Test void attachmentsFollowEveryReferencingVersionAndUnboundUploadsAreDistinct() {
-        when(plans.referencingFile("%/api/files/7/%")).thenReturn(List.of(current));
+        when(plans.legacyPlansReferencingFile("%/api/files/7/%")).thenReturn(List.of(current));
         assertThat(access.canReadAttachment(7L,ctx(30,1))).isFalse();
         assertThat(access.canReadAttachment(7L,ctx(20,1))).isTrue();
-        when(plans.referencingFile("%/api/files/7/%")).thenReturn(List.of(current,history));
+        when(plans.legacyPlansReferencingFile("%/api/files/7/%")).thenReturn(List.of(current,history));
         assertThat(access.canReadAttachment(7L,ctx(30,1))).isTrue();
         assertThat(access.canReadAttachment(8L,ctx(30,1))).isNull();
     }

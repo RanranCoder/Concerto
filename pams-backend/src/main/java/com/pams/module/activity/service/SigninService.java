@@ -2,6 +2,7 @@ package com.pams.module.activity.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
+import com.pams.common.OrgContext;
 import com.pams.module.activity.dto.SigninRequest;
 import com.pams.module.activity.dto.SigninSummaryVO;
 import com.pams.module.activity.dto.SigninTokenDTO;
@@ -17,6 +18,7 @@ import com.pams.module.routine.service.AttendanceWindow;
 import com.pams.module.routine.repository.SchedulePersonRepository;
 import com.pams.module.routine.repository.ScheduleRepository;
 import com.pams.repository.UserRepository;
+import com.pams.security.LoginUser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -159,9 +162,35 @@ public class SigninService {
 
     @Transactional
     public Signin scanSignin(String token, String name, String studentNo, Map<String, String> fields) {
+        return scanSignin(token, name, studentNo, fields, null);
+    }
+
+    @Transactional
+    public Signin scanSignin(String token, String name, String studentNo, Map<String, String> fields, LoginUser current) {
         Long activityId = validateAndResolveActivity(token);
+        List<Schedule> schedules = activitySchedules(activityId);
         LocalDateTime st = AttendanceWindow.now();
         Signin s = new Signin();
+        if (!schedules.isEmpty()) {
+            long orgId = OrgContext.getOrDefault();
+            if (current == null || !Objects.equals(current.getOrgId(), orgId))
+                throw new BizException(2307, "请登录活动所属组织的账号后签到");
+            var account = userRepository.findById(current.getId())
+                    .filter(u -> Objects.equals(u.getOrgId(), orgId)
+                            && Integer.valueOf(1).equals(u.getStatus())
+                            && !Integer.valueOf(1).equals(u.getDeleted()))
+                    .orElseThrow(() -> new BizException(2307, "请登录活动所属组织的账号后签到"));
+            s.setPersonId(account.getId());
+            name = account.getRealName() == null ? null : account.getRealName().trim();
+            studentNo = account.getStudentNo();
+            fields = fields == null ? new HashMap<>() : new HashMap<>(fields);
+            fields.put("姓名", name);
+            if (studentNo == null || studentNo.isBlank()) fields.remove("学号");
+            else fields.put("学号", studentNo);
+        }
+        if (name == null || name.isBlank()) throw new BizException(400, "签到码或姓名不能为空");
+        name = name.trim();
+        if (name.length() > 50) throw new BizException(400, "姓名长度不能超过50个字符");
         s.setActivityId(activityId);
         s.setName(name);
         s.setStudentNo(studentNo);
@@ -185,7 +214,7 @@ public class SigninService {
             s.setRemark("（应签名单）");
         }
 
-        bindScan(s, st);
+        if (!schedules.isEmpty()) bindScan(s, st, schedules);
 
         Signin saved = repository.save(s);
         maybeNotifyCompleted(activityId);
@@ -194,9 +223,7 @@ public class SigninService {
 
     private record Assignment(Schedule schedule, SchedulePerson person) {}
 
-    private void bindScan(Signin signin, LocalDateTime now) {
-        List<Schedule> schedules = activitySchedules(signin.getActivityId());
-        if (schedules.isEmpty()) return; // Activities without a published roster still accept general sign-ins.
+    private void bindScan(Signin signin, LocalDateTime now, List<Schedule> schedules) {
         List<Assignment> matches = assignments(schedules.stream().filter(s -> AttendanceWindow.isOpen(s, now)).toList(), signin);
         List<Assignment> started = matches.stream().filter(a ->
                 !now.isBefore(a.schedule().getScheduleDate().atTime(a.schedule().getStartTime()))).toList();
@@ -219,6 +246,10 @@ public class SigninService {
         if (scheduleRepository == null) return List.of();
         return scheduleRepository.findByScheduleTypeAndActivityId(Schedule.TYPE_ACTIVITY, activityId).stream()
                 .filter(s -> !Schedule.STATUS_DRAFT.equals(s.getStatus())).toList();
+    }
+
+    public boolean scanRequiresAccount(Long activityId) {
+        return !activitySchedules(activityId).isEmpty();
     }
 
     private List<Assignment> assignments(List<Schedule> schedules, Signin signin) {

@@ -1,13 +1,29 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import dayjs from 'dayjs'
 import type { ScheduleVO } from '@/api/schedule'
 import {
   FALLBACK_PERIODS,
+  downloadCsv,
   freeInWeek,
   inCalendarWeek,
   monday,
   periodFor,
 } from './routine'
+
+it('exports formula-like text as text and keeps numeric cells intact', async () => {
+  const link = { click: vi.fn(), remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => link, body: { appendChild: vi.fn() } })
+  const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:csv-test')
+  try {
+    downloadCsv('签到名单', [[ '姓名', '班级', '序号' ], [ '张"三', '  ＠班级', -2 ]])
+    const [blob] = url.mock.calls[0]
+    expect(blob instanceof Blob && await blob.text()).toBe('"姓名","班级","序号"\r\n"张""三","\'  ＠班级","-2"')
+    expect(link.click).toHaveBeenCalledOnce()
+  } finally {
+    url.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 describe('routine calendar and availability', () => {
   it('keeps explicit lesson ranges separate from clock times', () => {

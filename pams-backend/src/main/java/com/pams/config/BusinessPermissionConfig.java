@@ -28,8 +28,12 @@ public class BusinessPermissionConfig implements WebMvcConfigurer {
                   HttpServletRequest req, HttpServletResponse res, Object handler) {
                 var a = SecurityContextHolder.getContext().getAuthentication();
                 if (a == null || !(a.getPrincipal() instanceof LoginUser u)) return true;
-                String[] parts = req.getRequestURI().split("/");
-                if (parts.length < 3 || !req.getMethod().equals("GET")) return true;
+                if (!req.getMethod().equals("GET") && !req.getMethod().equals("HEAD")) return true;
+                // Match the same route Spring resolved for the controller.
+                if (!(req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE)
+                    instanceof String path)) return true;
+                String[] parts = path.split("/");
+                if (parts.length < 3) return true;
                 if (parts[2].startsWith("party")
                     && !auth.business(u.getId()).contains("party:view"))
                   throw new BizException(403, "没有党务查看权限");
@@ -49,14 +53,13 @@ public class BusinessPermissionConfig implements WebMvcConfigurer {
                               "free-schedules",
                               "no-class-schedules" ->
                           "schedule:view";
-                      case "materials" -> "material:view";
                       case "templates" -> "template:view";
                       case "credits" -> "quality:view";
                       case "group-chats", "chat" -> "chat:view";
                       case "announcements" -> "notice:view";
                       default -> null;
                     };
-                if (req.getRequestURI().equals("/api/schedules/my")) permission = "schedule:self:view";
+                if (path.equals("/api/schedules/my")) permission = "schedule:self:view";
                 if (permission != null && !auth.business(u.getId()).contains(permission))
                   throw new BizException(403, "没有操作权限：" + permission);
                 return true;

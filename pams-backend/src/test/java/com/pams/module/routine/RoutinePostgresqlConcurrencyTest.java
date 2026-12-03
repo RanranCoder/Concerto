@@ -8,6 +8,7 @@ import com.pams.module.routine.service.ActivityScheduleService;
 import com.pams.module.routine.service.AttendanceAutoJob;
 import com.pams.module.routine.service.AttendanceManageService;
 import com.pams.module.routine.service.AttendanceWindow;
+import com.pams.security.LoginUser;
 import com.pams.support.PostgresqlAcceptanceDatabase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,7 +59,7 @@ class RoutinePostgresqlConcurrencyTest {
         assertThat(db.queryForObject("SELECT current_database()", String.class)).startsWith("pams_acceptance_");
     }
 
-    private record Shift(long activity, long schedule, long attendance, String token, LocalDateTime end) {}
+    private record Shift(long activity, long schedule, long attendance, String token, LocalDateTime end, long member) {}
 
     private Shift shift(LocalDateTime end) {
         String name = "考勤并发-" + UUID.randomUUID();
@@ -69,13 +70,14 @@ class RoutinePostgresqlConcurrencyTest {
                 VALUES ('ACTIVITY',?,?,?,?,'PUBLISHED',1)
                 """, activity, end.toLocalDate(), java.time.LocalTime.of(0, 0, 1), end.toLocalTime());
         long schedule = db.queryForObject("SELECT id FROM schedule WHERE activity_id=?", Long.class, activity);
-        db.update("INSERT INTO schedule_person(schedule_id,user_id,person_name,org_id) VALUES (?,733,'回归成员',1)", schedule);
+        long member = db.queryForObject("SELECT MIN(id) FROM sys_user WHERE org_id=1 AND status=1 AND deleted=0", Long.class);
+        db.update("INSERT INTO schedule_person(schedule_id,user_id,person_name,org_id) VALUES (?,?,'回归成员',1)", schedule, member);
         db.update("""
                 INSERT INTO attendance(schedule_id,person_id,person_name,status,status_source,org_id)
-                VALUES (?,733,'回归成员','PENDING','AUTO',1)
-                """, schedule);
+                VALUES (?,?,'回归成员','PENDING','AUTO',1)
+                """, schedule, member);
         long row = db.queryForObject("SELECT id FROM attendance WHERE schedule_id=?", Long.class, schedule);
-        return new Shift(activity, schedule, row, signins.generateToken(activity).getToken(), end);
+        return new Shift(activity, schedule, row, signins.generateToken(activity).getToken(), end, member);
     }
 
     @Test
@@ -204,7 +206,8 @@ class RoutinePostgresqlConcurrencyTest {
     private int scan(Shift shift) throws Exception {
         return inOrg(() -> {
             try {
-                signins.scanSignin(shift.token(), "回归成员", null, Map.of());
+                var account = new LoginUser(shift.member(), "member", "回归成员", "STAFF", 1, null, null, 1L);
+                signins.scanSignin(shift.token(), null, null, Map.of(), account);
                 return 200;
             } catch (BizException e) {
                 return e.getCode();

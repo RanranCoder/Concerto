@@ -33,9 +33,9 @@ it.each([
     addListener: vi.fn(),
     removeListener: vi.fn(),
   })))
-  vi.mocked(getScanConfig).mockResolvedValue({ activityId: 7, fields })
+  vi.mocked(getScanConfig).mockResolvedValue({ activityId: 7, accountRequired: false, fields })
   render(
-    <MemoryRouter initialEntries={['/signin/activity-token']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={['/signin/activity-token']}>
       <Routes>
         <Route path="/signin/:token" element={<App><SigninScan /></App>} />
       </Routes>

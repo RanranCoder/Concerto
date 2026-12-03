@@ -50,17 +50,18 @@ export const countSignins = (activityId: number) =>
   get<number>(`/signins/${activityId}/count`)
 export const generateSigninToken = (activityId: number) =>
   post<SigninToken>('/signins/token', { activityId })
-/** 扫码签到（免登录）：无效/过期 token 由后端返回业务错误，http 拦截层统一提示。signTime 为浏览器时间，用于自动判时 */
+/** 普通活动支持公开扫码。排班考勤以登录账号和服务端时间为准。 */
 export const scanSignin = (data: {
   token: string
   name?: string
   studentNo?: string
   fields?: Record<string, string>
-  signTime?: string
 }) => post<SigninVO>('/signins/scan', data)
 
 export interface ScanConfigVO {
   activityId: number
+  orgId?: number
+  accountRequired: boolean
   fields: SigninFieldConfigVO[]
 }
 
@@ -69,11 +70,17 @@ export interface ScanConfigVO {
  * 活动未配置核验字段时 fields 为空数组，前端据此回退默认「姓名+学号」表单。
  */
 export const getScanConfig = async (token: string): Promise<ScanConfigVO> => {
-  const data = await get<{ activityId: number; fields: Array<SigninFieldConfigVO & { required?: boolean | number }> }>(
+  const data = await get<Omit<ScanConfigVO, 'fields'> & {
+    fields: Array<Omit<SigninFieldConfigVO, 'required'> & { required?: boolean | number }>
+  }>(
     '/signins/scan-config',
     { token },
   )
-  return { activityId: data.activityId, fields: (data.fields ?? []).map((f) => ({ ...f, required: !!f.required })) }
+  return {
+    ...data,
+    accountRequired: data.accountRequired === true,
+    fields: (data.fields ?? []).map((f) => ({ ...f, required: !!f.required })),
+  }
 }
 
 // ==================== 应签名单 ====================

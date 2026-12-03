@@ -7,10 +7,12 @@ import com.pams.module.activity.entity.Signin;
 import com.pams.module.activity.entity.SigninFieldConfig;
 import com.pams.module.activity.service.SigninRosterService;
 import com.pams.module.activity.service.SigninService;
+import com.pams.security.LoginUser;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -87,13 +89,14 @@ public class SigninController {
     }
 
     /**
-     * 扫码签到（公开接口，免登录）。兼容两种 body：
+     * 普通活动可公开扫码，排班考勤使用已登录账号。兼容两种 body：
      *   旧格式：{token, name, studentNo}
      *   新格式：{token, fields: {姓名, 学号, 手机号, 班级, 身份}}
      * 签到日期和时间由服务端判定。
      */
     @PostMapping("/scan")
-    public Result<Signin> scan(@RequestBody Map<String, Object> body) {
+    public Result<Signin> scan(@RequestBody Map<String, Object> body,
+                               @AuthenticationPrincipal LoginUser current) {
         String token = asString(body.get("token"));
         if (token == null || token.isBlank()) {
             throw new BizException(400, "签到码不能为空");
@@ -110,17 +113,10 @@ public class SigninController {
         }
         String name = nonNullString(fields.get("姓名"), asString(body.get("name")));
         String studentNo = nonNullString(fields.get("学号"), asString(body.get("studentNo")));
-        if (name == null || name.isBlank()) {
-            throw new BizException(400, "签到码或姓名不能为空");
-        }
-        String trimmed = name.trim();
-        if (trimmed.length() > 50) {
-            throw new BizException(400, "姓名长度不能超过50个字符");
-        }
         Long previous=com.pams.common.OrgContext.get();
         try {
             com.pams.common.OrgContext.set(service.resolveOrgByToken(token));
-            return Result.ok(service.scanSignin(token, trimmed, studentNo, fields));
+            return Result.ok(service.scanSignin(token, name, studentNo, fields, current));
         } finally {
             if(previous==null)com.pams.common.OrgContext.clear();else com.pams.common.OrgContext.set(previous);
         }
@@ -137,12 +133,15 @@ public class SigninController {
     public Result<Map<String, Object>> scanConfig(@RequestParam String token) {
         Long previous=com.pams.common.OrgContext.get();
         try {
-            com.pams.common.OrgContext.set(service.resolveOrgByToken(token));
+            Long orgId = service.resolveOrgByToken(token);
+            com.pams.common.OrgContext.set(orgId);
             Long activityId = service.resolveActivityByToken(token);
             if (rosterService == null) throw new BizException(500, "服务不可用");
             List<SigninFieldConfig> fields = rosterService.getFields(activityId);
             Map<String, Object> resp = new HashMap<>();
             resp.put("activityId", activityId);
+            resp.put("orgId", orgId);
+            resp.put("accountRequired", service.scanRequiresAccount(activityId));
             resp.put("fields", fields);
             return Result.ok(resp);
         } finally {

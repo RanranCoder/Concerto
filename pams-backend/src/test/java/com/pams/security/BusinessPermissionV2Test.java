@@ -145,6 +145,20 @@ class BusinessPermissionV2Test {
   }
 
   @Test
+  void materialReadsRequireTheirOwnCapability() throws Exception {
+    long reader = role("material:view");
+    user(role("activity:view"));
+    for (String path : List.of("/api/materials", "/api/materials/tree", "/api/materials/1")) {
+      call("GET", path, null, 403);
+      mvc.perform(head(path).header("Authorization", "Bearer " + token))
+          .andExpect(status().isForbidden());
+    }
+    user(reader);
+    call("GET", "/api/materials", null, 200);
+    call("GET", "/api/materials/tree", null, 200);
+  }
+
+  @Test
   void publishedRosterEditsAndPersistedQrAgreeWithAttendanceAndSummary() throws Exception {
     long first = db.queryForObject("SELECT id FROM sys_user WHERE username='teacher'", Long.class);
     long second = db.queryForObject("SELECT id FROM sys_user WHERE username='staff'", Long.class);
@@ -172,8 +186,18 @@ class BusinessPermissionV2Test {
     entities.flush();
     entities.clear();
     assertThat(call("GET", "/api/signins/" + activity + "/token", null, 200).path("token").asText()).isEqualTo(qr);
-    var scan = call("POST", "/api/signins/scan", Map.of("token", qr, "name", name), 200);
+    assertThat(call("GET", "/api/signins/scan-config?token=" + qr, null, 200).path("accountRequired").asBoolean())
+        .isTrue();
+    mvc.perform(post("/api/signins/scan").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("token", qr))))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value(2307));
+    String teacherToken = token;
+    token = login("staff");
+    var scan = call("POST", "/api/signins/scan", Map.of("token", qr), 200);
+    token = teacherToken;
     assertThat(scan.path("scheduleId").asLong()).isEqualTo(id);
+    assertThat(scan.path("personId").asLong()).isEqualTo(second);
     var recorded = call("GET", "/api/attendances?activityId=" + activity, null, 200);
     assertThat(recorded).anyMatch(row -> row.path("scheduleId").asLong() == id
         && List.of("NORMAL", "LATE").contains(row.path("status").asText())

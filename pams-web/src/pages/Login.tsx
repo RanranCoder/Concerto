@@ -25,7 +25,7 @@ function orgPrimaryColor(themeJson: string | null): string {
 export default function Login() {
   const navigate = useNavigate()
   const location = useLocation()
-  const created = location.state as { adminUsername?: string; orgId?: number; orgName?: string } | null
+  const created = location.state as { adminUsername?: string; orgId?: number; orgName?: string; signinToken?: string } | null
   const setLogin = useAuthStore((s) => s.setLogin)
   const [form] = Form.useForm<{ username: string; password: string }>()
   const [orgs, setOrgs] = useState<PublicOrg[]>([])
@@ -68,6 +68,10 @@ export default function Login() {
     try {
       const data = await loginApi({ ...values, username: values.username.trim() })
       setLogin(data)
+      if (typeof created?.signinToken === 'string' && /^[a-f0-9]{32}$/i.test(created.signinToken)) {
+        navigate(`/signin/${created.signinToken}`, { replace: true })
+        return
+      }
       const canManageStructure = data.user.permissions?.includes('org:manage') || data.user.permissions?.includes('org:structure:manage')
       const continueSetup = created?.orgId === data.user.orgId && created?.adminUsername === data.user.username && canManageStructure
       navigate(continueSetup ? '/org/structure' : '/', { replace: true, state: continueSetup ? { orgCreated: data.user.orgId } : null })

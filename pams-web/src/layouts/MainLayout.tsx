@@ -156,7 +156,7 @@ export default function MainLayout() {
       message.success('密码已修改，请重新登录')
       setPwdOpen(false)
       logout()
-      startTransition(() => navigate('/login', { replace: true }))
+      startTransition(() => { void navigate('/login', { replace: true }) })
     } catch {
       /* http 拦截已提示 */
     } finally {
@@ -517,7 +517,7 @@ export default function MainLayout() {
                     setPwdOpen(true)
                   } else if (key === 'logout') {
                     logout()
-                    startTransition(() => navigate('/login', { replace: true }))
+                    startTransition(() => { void navigate('/login', { replace: true }) })
                   }
                 },
               }}

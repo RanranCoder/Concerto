@@ -45,6 +45,21 @@ class SigninTokenTest {
     }
 
     @Test
+    void publicSigninValidatesTheNameBeforeSaving() {
+        var token = service.generateToken(1L).getToken();
+        when(activityRepo.existsById(1L)).thenReturn(true);
+        for (String name : java.util.List.of("   ", "甲".repeat(51))) {
+            assertThatThrownBy(() -> service.scanSignin(token, name, null))
+                    .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+        }
+        verifyNoInteractions(repo);
+
+        when(repo.save(any(Signin.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        String limit = "乙".repeat(50);
+        assertThat(service.scanSignin(token, limit, null).getName()).isEqualTo(limit);
+    }
+
+    @Test
     void scanSignin_invalidToken_throws() {
         assertThatThrownBy(() -> service.scanSignin("bad-token", "张三", "2025001"))
                 .isInstanceOf(BizException.class);

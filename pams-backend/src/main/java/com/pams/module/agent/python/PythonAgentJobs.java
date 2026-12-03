@@ -260,7 +260,9 @@ public class PythonAgentJobs {
         if (!ready(job, authority) || !leaseLive(id)) return false;
         int first = db.update("UPDATE agent_python_job SET progress_sent = true WHERE id = ? AND NOT progress_sent", id);
         if (first == 1) afterCommit(() -> events.publish(authority.username(),
-                AgentStreamEvent.thinking(job.stream(), 0, "正在由 Python 执行本轮请求…")));
+                AgentStreamEvent.thinking(job.stream(), 0, job.model()
+                        ? "Python Worker 正在处理，完成后显示完整答复。"
+                        : "正在由 Python 执行本轮请求…")));
         return true;
     }
 

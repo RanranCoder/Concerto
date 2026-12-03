@@ -1,6 +1,8 @@
 package com.pams.module.activity;
 
 import com.fasterxml.jackson.databind.*;
+import com.pams.module.activity.entity.ActivityPlan;
+import com.pams.module.activity.repository.ActivityPlanRepository;
 import com.pams.repository.UserRepository;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PlanServiceTest {
     @Autowired MockMvc mvc;
     @Autowired UserRepository users;
+    @Autowired ActivityPlanRepository plans;
     final ObjectMapper json=new ObjectMapper();
     String author, outsider;
     long activity, plan, authorId;
@@ -104,6 +107,19 @@ class PlanServiceTest {
         var saved=read("/api/plans/"+plan,author);
         assertThat(saved.path("documentFileId").asLong()).isEqualTo(file);
         assertThat(saved.path("documentText").asText()).isEqualTo("正式保存的原文");
+    }
+
+    @Test void nativeSearchIndexIsExcludedFromLegacyAttachmentLookup() throws Exception {
+        String text = "策划书检索校验 " + UUID.randomUUID();
+        write("PUT", "/api/plans/" + plan, author, Map.of("activityId", activity, "content", text), 200);
+        assertThat(plans.legacyPlansReferencingFile("%" + text + "%"))
+                .extracting(ActivityPlan::getId).containsExactly(plan);
+
+        long file = document(author, text);
+        write("PUT", "/api/plans/" + plan, author, Map.of("activityId", activity, "documentFileId", file), 200);
+        assertThat(read("/api/plans/" + plan, author).path("content").asText()).contains(text);
+        assertThat(plans.legacyPlansReferencingFile("%" + text + "%")).isEmpty();
+        assertThat(plans.findByDocumentFileId(file)).extracting(ActivityPlan::getId).containsExactly(plan);
     }
     @Test void nativeDocxUpdateStillRejectsStaleBrowserSaves() throws Exception {
         long revision=read("/api/plans/"+plan,author).path("revision").asLong();

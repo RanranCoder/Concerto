@@ -363,8 +363,8 @@ Controller：`ActivityController`、`ActivityDetailController`、`AgendaControll
 | GET | `/api/signins` | 签到记录含姓名/学号等个人信息：查看需 checkin:view（V7 种子：全体角色含干事） | @Query activityId: Long, @Query keyword: String | `Result<List<Signin>>` | `checkin:view` |
 | **POST** | `/api/signins` | 手动补签/登记：checkin:manage | @Body req: SigninRequest | `Result<Signin>` | `checkin:manage` |
 | GET | `/api/signins/export` | signins/export · 导出（export） **†** | @Query activityId: Long, @Query keyword: String | `Result<List<Signin>>` | `checkin:export` |
-| **POST** | `/api/signins/scan` | 扫码签到（公开接口，免登录） | @Body body: Map<String, Object> | `Result<Signin>` | **公开** |
-| GET | `/api/signins/scan-config` | 扫码落地页配置（公开、免登录）：按 token 查活动 + 返回该活动核验字段配置 | @Query token: String | `Result<Map<String, Object>>` | **公开** |
+| **POST** | `/api/signins/scan` | 普通活动支持公开扫码。排班考勤以登录账号为准 | @Body body: Map<String, Object> | `Result<Signin>` | 普通活动公开，排班考勤需本组织账号 |
+| GET | `/api/signins/scan-config` | 返回活动、所属组织、核验字段和 `accountRequired` | @Query token: String | `Result<Map<String, Object>>` | **公开** |
 | **POST** | `/api/signins/token` | 生成活动唯一扫码签到码：checkin:manage（刷新即作新旧码） | @Body body: Map<String, Long> | `Result<Map<String, Object>>` | `checkin:manage` |
 | **POST** | `/api/signins/{activityId}/close` | 关闭签到：使该活动当前码作废（停止扫码） | @Path activityId: Long | `Result<Void>` | `checkin:manage` |
 | GET | `/api/signins/{activityId}/count` | signins/{activityId}/count · 查询（count） **†** | @Path activityId: Long | `Result<Long>` | `checkin:view` |
@@ -484,11 +484,11 @@ Controller：`AnnouncementController`、`CreditController`、`FileController`、
 | **POST** | `/api/files/upload` | files/upload · 上传（upload） **†** | @Part file: MultipartFile, @Query bizType: String | `Result<FileRecord>` | — |
 | GET | `/api/files/{id}/download` | 下载需材料或党务任一查看权限（名单类文件可能被两侧引用），上传保持登录即可 | @Path id: Long | `ResponseEntity<Resource>` | `material:view` + `party:view` |
 | GET | `/uploads/{*path}` | uploads/{*path} · 下载（download） **†** | @Path path: String | `ResponseEntity<Void>` | — |
-| GET | `/api/materials` | materials · 分页查询（page） **†** | @Query keyword: String, @Query bizType: String, @Query activityId: Long, @Query deptId: Long, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | — |
+| GET | `/api/materials` | materials · 分页查询（page） **†** | @Query keyword: String, @Query bizType: String, @Query activityId: Long, @Query deptId: Long, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | `material:view` |
 | **POST** | `/api/materials` | 材料上传需 material:upload（V7 种子：干事亦可上传材料） | @Body req: MaterialRequest | `Result<Material>` | `material:upload` |
-| GET | `/api/materials/tree` | materials/tree · 查询（tree） **†** | @Query activityId: Long | `Result<List<Map<String, Object>>>` | — |
+| GET | `/api/materials/tree` | materials/tree · 查询（tree） **†** | @Query activityId: Long | `Result<List<Map<String, Object>>>` | `material:view` |
 | **DELETE** | `/api/materials/{id}` | 删除材料为高破坏性操作：material:delete（V7 种子：仅 TEACHER/DIRECTOR） | @Path id: Long | `Result<Void>` | `material:delete` |
-| GET | `/api/materials/{id}` | materials/{id} · 详情查询（detail） **†** | @Path id: Long | `Result<Map<String,Object>>` | — |
+| GET | `/api/materials/{id}` | materials/{id} · 详情查询（detail） **†** | @Path id: Long | `Result<Map<String,Object>>` | `material:view` |
 | **PUT** | `/api/materials/{id}` | 材料元数据改动：material:upload（与上传同权） | @Path id: Long, @Body req: MaterialRequest | `Result<Void>` | `material:upload` |
 | GET | `/api/templates` | templates · 列表查询（list） **†** | @Query category: String | `Result<List<Map<String, Object>>>` | — |
 | **POST** | `/api/templates` | 模板资产的增删改：template:manage（V7 种子：仅 TEACHER/DIRECTOR | @Body req: TemplateRequest | `Result<TemplateAsset>` | `template:manage` |

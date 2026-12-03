@@ -147,6 +147,39 @@ test('login prevents duplicate requests and shows recoverable API errors', async
   expect(count).toBe(1)
 })
 
+test('scheduled check-in returns to the QR page after login and uses the account', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockPublicOrgs(page)
+  const token = 'a'.repeat(32)
+  const signinPath = `/signin/${token}`
+  await page.route('**/api/signins/scan-config*', (route) => route.fulfill({
+    json: { code: 200, data: { activityId: 7, orgId: 1, accountRequired: true, fields: [] } },
+  }))
+  await page.route('**/api/auth/login', (route) => route.fulfill({
+    json: { code: 200, data: {
+      token: 'test-session',
+      user: { id: 5, username: 'shift-member', realName: '值班成员', orgId: 1, permissions: [] },
+    } },
+  }))
+  await page.route('**/api/signins/scan', async (route) => {
+    expect(route.request().headers().authorization).toBe('Bearer test-session')
+    expect(route.request().postDataJSON()).toEqual({ token, fields: {} })
+    await route.fulfill({ json: { code: 200, data: {} } })
+  })
+
+  await page.goto(signinPath)
+  await page.getByRole('button', { name: '登录后签到' }).click()
+  await page.getByLabel('用户名', { exact: true }).fill('shift-member')
+  await page.getByLabel('密码', { exact: true }).fill('test-password')
+  await page.getByRole('button', { name: '登录工作台' }).click()
+
+  await expect(page).toHaveURL(signinPath)
+  await expect(page.getByText('以 值班成员 的账号签到')).toBeVisible()
+  await expect(page.getByLabel('姓名')).toHaveCount(0)
+  await page.getByRole('button', { name: /^签\s*到$/ }).click()
+  await expect(page.locator('.login-card').getByRole('status')).toContainText('签到成功')
+})
+
 for (const mode of ['light', 'dark']) {
   test('mobile ' + mode + ' registration and nested editor fit the viewport', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })

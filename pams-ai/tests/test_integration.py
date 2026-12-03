@@ -605,6 +605,7 @@ ssl_options.fail_if_no_peer_cert = false
                     assert facts["tool_results"][0]["tool"] == "queryActivityOverview"
                     frames = public.get(f"agent/streams/{next_job['streamId']}/events").text
                     assert "event:MESSAGE_DONE" in frames and "137****5678" in frames and "13712345678" not in frames
+                    assert "Python Worker 正在处理，完成后显示完整答复。" in frames
 
                 if worker_grpc:
                     assert check_health(collab_target, cert, collab_token, COLLABORATION_SERVICE)

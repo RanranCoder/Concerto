@@ -6,6 +6,7 @@ import com.pams.module.activity.entity.Signin;
 import com.pams.module.activity.entity.SigninFieldConfig;
 import com.pams.module.activity.service.SigninRosterService;
 import com.pams.module.activity.service.SigninService;
+import com.pams.security.LoginUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -39,50 +40,46 @@ class SigninControllerTest {
     }
 
     @Test
-    void scan_nameTooLong_throws400() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("token", "some-token");
-        body.put("name", "甲".repeat(51));
-        assertThatThrownBy(() -> controller.scan(body))
+    void scan_missingToken_throws400() {
+        assertThatThrownBy(() -> controller.scan(Map.of(), null))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(400));
-        verify(service, never()).scanSignin(any(), any(), any(), anyMap());
+        verifyNoInteractions(service);
     }
 
     @Test
     void scan_nameExactly50_ok() {
         Signin saved = new Signin();
         saved.setName("乙".repeat(50));
-        when(service.scanSignin(eq("some-token"), eq("乙".repeat(50)), eq("2025001"), anyMap()))
+        when(service.scanSignin(eq("some-token"), eq("乙".repeat(50)), eq("2025001"), anyMap(), isNull()))
                 .thenReturn(saved);
         Map<String, Object> body = new HashMap<>();
         body.put("token", "some-token");
         body.put("name", "乙".repeat(50));
         body.put("studentNo", "2025001");
-        var result = controller.scan(body);
+        var result = controller.scan(body, null);
         assertThat(result.getCode()).isEqualTo(200);
         assertThat(result.getData().getName()).isEqualTo("乙".repeat(50));
     }
 
     @Test
-    void scan_blankName_throws400() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("token", "some-token");
-        body.put("name", "   ");
-        assertThatThrownBy(() -> controller.scan(body))
-                .isInstanceOf(BizException.class)
-                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(400));
-        verify(service, never()).scanSignin(any(), any(), any(), anyMap());
+    void scan_forwardsTheAuthenticatedAccountWithoutRequiringASubmittedName() {
+        var account = new LoginUser(5L, "member", "成员", "STAFF", 1, null, null, 2L);
+        when(service.resolveOrgByToken("t")).thenReturn(2L);
+        when(service.scanSignin("t", null, null, Map.of(), account)).thenReturn(new Signin());
+
+        assertThat(controller.scan(Map.of("token", "t"), account).getCode()).isEqualTo(200);
+        verify(service).scanSignin("t", null, null, Map.of(), account);
     }
 
     @Test
     void scan_trimsWhitespaceBeforeService() {
-        when(service.scanSignin(eq("t"), eq("张三"), isNull(), anyMap())).thenReturn(new Signin());
+        when(service.scanSignin(eq("t"), eq("张三"), isNull(), anyMap(), isNull())).thenReturn(new Signin());
         Map<String, Object> body = new HashMap<>();
         body.put("token", "t");
         body.put("name", "  张三  ");
-        controller.scan(body);
-        verify(service).scanSignin(eq("t"), eq("张三"), isNull(), anyMap());
+        controller.scan(body, null);
+        verify(service).scanSignin(eq("t"), eq("张三"), isNull(), anyMap(), isNull());
     }
 
     @Test
@@ -105,9 +102,9 @@ class SigninControllerTest {
         saved.setClassName("一班");
         saved.setIdentityType("党员");
         saved.setRemark("（应签名单）");
-        when(service.scanSignin(eq("t"), eq("张三"), eq("2025001"), anyMap())).thenReturn(saved);
+        when(service.scanSignin(eq("t"), eq("张三"), eq("2025001"), anyMap(), isNull())).thenReturn(saved);
 
-        var result = controller.scan(body);
+        var result = controller.scan(body, null);
         assertThat(result.getCode()).isEqualTo(200);
         assertThat(result.getData().getName()).isEqualTo("张三");
         assertThat(result.getData().getStudentNo()).isEqualTo("2025001");
@@ -116,7 +113,7 @@ class SigninControllerTest {
         assertThat(result.getData().getIdentityType()).isEqualTo("党员");
         // 宽松匹配命中名单 → remark 含"应签名单"
         assertThat(result.getData().getRemark()).isEqualTo("（应签名单）");
-        verify(service).scanSignin(eq("t"), eq("张三"), eq("2025001"), argThat(fields::equals));
+        verify(service).scanSignin(eq("t"), eq("张三"), eq("2025001"), argThat(fields::equals), isNull());
     }
 
     @Test
@@ -130,9 +127,9 @@ class SigninControllerTest {
 
         Signin saved = new Signin();
         saved.setName("李四");
-        when(service.scanSignin(eq("t"), eq("李四"), isNull(), anyMap())).thenReturn(saved);
+        when(service.scanSignin(eq("t"), eq("李四"), isNull(), anyMap(), isNull())).thenReturn(saved);
 
-        var result = controller.scan(body);
+        var result = controller.scan(body, null);
         assertThat(result.getCode()).isEqualTo(200);
         assertThat(result.getData().getName()).isEqualTo("李四");
     }
@@ -150,33 +147,21 @@ class SigninControllerTest {
         Signin saved = new Signin();
         saved.setName("王五");
         saved.setStudentNo("9999999");
-        when(service.scanSignin(eq("t"), eq("王五"), eq("9999999"), anyMap())).thenReturn(saved);
+        when(service.scanSignin(eq("t"), eq("王五"), eq("9999999"), anyMap(), isNull())).thenReturn(saved);
 
-        var result = controller.scan(body);
+        var result = controller.scan(body, null);
         assertThat(result.getCode()).isEqualTo(200);
         assertThat(result.getData().getName()).isEqualTo("王五");
         assertThat(result.getData().getRemark()).isNull();
-    }
-
-    @Test
-    void scan_withFields_blankName_throws400() {
-        // 新格式 fields 缺"姓名"：controller 在进入 service 前拦截
-        Map<String, Object> body = new HashMap<>();
-        body.put("token", "t");
-        Map<String, String> fields = new HashMap<>();
-        fields.put("学号", "2025001");
-        body.put("fields", fields);
-        assertThatThrownBy(() -> controller.scan(body))
-                .isInstanceOf(BizException.class)
-                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(400));
-        verify(service, never()).scanSignin(any(), any(), any(), anyMap());
     }
 
     // ==================== scan-config（扫码落地页公开配置接口） ====================
 
     @Test
     void scanConfig_withConfiguredFields_returnsActivityAndFields() {
+        when(service.resolveOrgByToken("tok-1")).thenReturn(2L);
         when(service.resolveActivityByToken("tok-1")).thenReturn(10L);
+        when(service.scanRequiresAccount(10L)).thenReturn(true);
         SigninFieldConfig f1 = new SigninFieldConfig();
         f1.setId(1L); f1.setActivityId(10L); f1.setFieldName("姓名"); f1.setFieldKey("name");
         f1.setRequired(1); f1.setFieldType("TEXT"); f1.setSortOrder(1);
@@ -190,6 +175,8 @@ class SigninControllerTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> data = (Map<String, Object>) result.getData();
         assertThat(data.get("activityId")).isEqualTo(10L);
+        assertThat(data.get("orgId")).isEqualTo(2L);
+        assertThat(data.get("accountRequired")).isEqualTo(true);
         @SuppressWarnings("unchecked")
         List<SigninFieldConfig> fields = (List<SigninFieldConfig>) data.get("fields");
         assertThat(fields).hasSize(2);

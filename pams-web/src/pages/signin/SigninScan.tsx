@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, App, Button, Form, Input, InputNumber, Typography } from 'antd'
-import { useParams } from 'react-router-dom'
-import { getScanConfig, scanSignin, type SigninFieldConfigVO } from '@/api/signin'
+import { isAxiosError } from 'axios'
+import { useNavigate, useParams } from 'react-router-dom'
+import { getScanConfig, scanSignin, type ScanConfigVO } from '@/api/signin'
+import { useAuthStore } from '@/stores/auth'
 
 interface ScanFormValues {
   fields?: Array<{ value?: string | number | null }>
@@ -13,51 +15,39 @@ const DEFAULT_FIELDS: Array<{ fieldName: string; fieldKey: string; required: boo
   { fieldName: '学号', fieldKey: 'studentNo', required: false, fieldType: 'TEXT' },
 ]
 
-/** 字段名是否精确为「姓名」（后端 scan 以 fields.get("姓名") 精确取键落库，缺姓名时签到必 400） */
-function hasNameField(configs: Array<{ fieldName: string }>): boolean {
-  return configs.some((f) => f?.fieldName === '姓名')
+export default function SigninScan() {
+  const { token } = useParams()
+  return <SigninForm key={token} token={token} />
 }
 
-/** 构造浏览器本地时间 ISO（LocalDateTime 可解析，无时区偏置），用于自动判时 */
-
-
-/**
- * 免登录扫码签到落地页（/signin/:token）。
- * 复用 login-page / login-card 的毛玻璃样式；扫码链接为未登录的普通成员/同学打开。
- * 加载 scan-config（公开接口）→ 活动配置了核验字段则按配置动态生成表单
- * （fieldName 标签 + required 必填 + 类型 TEXT→Input / NUMBER→InputNumber / PHONE→Input），
- * 未配置则回退默认「姓名+学号」。提交 {token, fields:{字段名:值}} 走 scan 新格式。
- * 无效/过期 token 由后端返回业务错误，http 拦截层统一 message 提示（本页无需额外错误态）。
- */
-export default function SigninScan() {
+function SigninForm({ token }: { token?: string }) {
   const { message } = App.useApp()
-  const { token } = useParams()
+  const navigate = useNavigate()
+  const account = useAuthStore((s) => s.token ? s.user : null)
   const [done, setDone] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [configured, setConfigured] = useState<SigninFieldConfigVO[] | null>(null)
-  // 活动配置了核验字段但缺「姓名」时置 true：避免可渲染但提交必 400，改为表单顶部明确提示 + 提交前 message.error 拦截
-  const [noNameField, setNoNameField] = useState(false)
+  const [config, setConfig] = useState<ScanConfigVO | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loginRequired, setLoginRequired] = useState(false)
   const [form] = Form.useForm<ScanFormValues>()
 
-  // 是否按配置动态渲染：未加载完成时为 null → 渲染加载态；加载完成且配置了字段 → true
-  const useConfigured = configured !== null && configured.length > 0
-  const fieldConfigs = useConfigured ? configured : DEFAULT_FIELDS
+  const accountRequired = config?.accountRequired === true
+  const needsLogin = loginRequired || (accountRequired && (!account || account.orgId !== config?.orgId))
+  const configured = config?.fields.length ? config.fields : DEFAULT_FIELDS
+  const fieldConfigs = accountRequired
+    ? configured.filter(({ fieldName }) => fieldName !== '姓名' && fieldName !== '学号')
+    : configured
+  const noNameField = !accountRequired && !fieldConfigs.some(({ fieldName }) => fieldName === '姓名')
 
   useEffect(() => {
     if (!token) return
     let cancelled = false
     getScanConfig(token)
       .then((cfg) => {
-        if (cancelled) return
-        setConfigured(cfg.fields ?? [])
-        // 空配置回退默认表单（含姓名），不提示不拦截；仅当配置了字段但缺「姓名」时才提示拦截
-        setNoNameField((cfg.fields ?? []).length > 0 && !hasNameField(cfg.fields ?? []))
+        if (!cancelled) setConfig(cfg)
       })
       .catch(() => {
-        if (cancelled) return
-        // 无效/过期 token：http 拦截已提示；回退默认表单，提交时后端仍会拦截
-        setConfigured([])
-        setNoNameField(false)
+        if (!cancelled) setLoadFailed(true)
       })
     return () => {
       cancelled = true
@@ -65,8 +55,7 @@ export default function SigninScan() {
   }, [token])
 
   const handleSubmit = async (values: ScanFormValues) => {
-    if (!token) return
-    // 字段配置缺「姓名」时提交必 400：提前明确提示，避免用户填写半天后才发现无法签到
+    if (!token || !config || needsLogin || saving) return
     if (noNameField) {
       message.error('活动核验字段配置缺少「姓名」字段，请联系管理员在签到页的核验字段配置中补上「姓名」')
       return
@@ -83,8 +72,10 @@ export default function SigninScan() {
       await scanSignin({ token, fields })
       setDone(true)
       message.success('签到成功')
-    } catch {
-      /* http 拦截已提示（无效/过期码） */
+    } catch (error) {
+      if (isAxiosError<{ code?: number }>(error) && error.response?.data?.code === 2307) {
+        setLoginRequired(true)
+      }
     } finally {
       setSaving(false)
     }
@@ -102,19 +93,6 @@ export default function SigninScan() {
     }
   }
 
-  // 动态表单：Form.Item name 用数组路径 ['fields', i, 'value'] 收集输入，提交后 values.fields[i].value
-  const formItems = useMemo(
-    () =>
-      fieldConfigs.map((f, i) => ({
-        name: ['fields', i, 'value'],
-        label: f.fieldName,
-        rules: f.required ? [{ required: true, message: `请输入${f.fieldName}` }] : [],
-        control: renderControl(f.fieldType || 'TEXT'),
-      })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [configured, token],
-  )
-
   return (
     <div className="login-page">
       <div className="glass-card login-card">
@@ -126,13 +104,25 @@ export default function SigninScan() {
         </Typography.Paragraph>
         {done ? (
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 'var(--fs-symbol)', color: 'var(--brand-text)', marginBottom: 8 }}>✓ 签到成功</div>
+            <div role="status" style={{ fontSize: 'var(--fs-symbol)', color: 'var(--brand-text)', marginBottom: 8 }}>✓ 签到成功</div>
             <Button onClick={() => window.location.reload()}>继续</Button>
           </div>
-        ) : configured === null ? (
-          <div style={{ textAlign: 'center', padding: '24px 0' }}>加载中…</div>
+        ) : loadFailed ? (
+          <Alert type="error" showIcon message="无法读取签到配置，请重新扫码" />
+        ) : config === null ? (
+          <div role="status" style={{ textAlign: 'center', padding: '24px 0' }}>加载中…</div>
+        ) : needsLogin ? (
+          <>
+            <Alert type="info" showIcon message="排班考勤需要登录活动所属组织的账号" style={{ marginBottom: 12 }} />
+            <Button type="primary" htmlType="button" block onClick={() =>
+              navigate('/login', { state: { signinToken: token, orgId: config.orgId } })
+            }>
+              {account ? '切换账号' : '登录后签到'}
+            </Button>
+          </>
         ) : (
           <Form form={form} layout="vertical" onFinish={handleSubmit}>
+            {accountRequired && <Typography.Paragraph>以 {account?.realName} 的账号签到</Typography.Paragraph>}
             {noNameField && (
               <Alert
                 type="warning"
@@ -142,9 +132,10 @@ export default function SigninScan() {
                 description="该活动的核验字段缺少「姓名」，当前表单无法完成签到，请联系管理员在签到页的核验字段配置中补上「姓名」。"
               />
             )}
-            {formItems.map((item) => (
-              <Form.Item key={item.name[1]} name={item.name} label={item.label} rules={item.rules}>
-                {item.control}
+            {fieldConfigs.map(({ fieldName, fieldKey, required, fieldType }, index) => (
+              <Form.Item key={fieldKey} name={['fields', index, 'value']} label={fieldName}
+                rules={required ? [{ required: true, message: `请输入${fieldName}` }] : []}>
+                {renderControl(fieldType || 'TEXT')}
               </Form.Item>
             ))}
             <Button type="primary" htmlType="submit" loading={saving} block>

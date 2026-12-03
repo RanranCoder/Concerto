@@ -157,7 +157,10 @@ export default function AiServices({ onDirty }: { onDirty: (dirty: boolean) => v
           <Form.Item name="contextWindowTokens" label="上下文窗口" extra="设置 Agent 的本地预算上限。请选择所用模型支持的档位。">
             <Select options={contextWindows} placeholder={`沿用部署配置（${windowName(data?.deploymentContextWindowTokens)}）`} />
           </Form.Item>
-          <Form.Item name="summaryEnabled" label="开启思考展示" valuePropName="checked" extra="在 Agent 执行过程中显示模型返回的推理摘要。需要模型和服务支持。"><Switch aria-label="开启思考展示" /></Form.Item>
+          <Form.Item name="summaryEnabled" label="开启思考展示" valuePropName="checked"
+            extra="适用于支持推理摘要的 Java 对话。Python Worker 完成本轮处理后显示完整答复。">
+            <Switch aria-label="开启思考展示" />
+          </Form.Item>
         </FormSection>
       </Form>
       <p className="admin-note">测试将发送少量固定内容并验证流式响应与工具调用，可能产生少量费用，不发送组织业务资料。保存后可在列表中设为默认。</p>

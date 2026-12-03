@@ -111,8 +111,10 @@ export function downloadCsv(
       row
         .map((v) => {
           const text = String(v ?? '')
-          // Treat text as a spreadsheet value, never as a formula on opening the export.
-          const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+          // Mark formula-like text even when it begins with whitespace or a full-width operator.
+          const formulaLike = typeof v === 'string' && (/^[\t\r\n]/.test(text)
+            || /^[\s\p{Cf}]*[=+\-@＝＋－＠]/u.test(text))
+          const safe = formulaLike ? `'${text}` : text
           return `"${safe.replaceAll('"', '""')}"`
         })
         .join(','),
