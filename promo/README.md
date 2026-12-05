@@ -93,3 +93,17 @@ node src-flash3/synth-flash3.mjs           # 输出 bgm-flash3.wav
 ```
 
 单帧校对：`node src-flash3/render-flash.mjs preview 19.5 43.5 70.8 113.5 119`（输出 `preview-flash/t_*.jpg`）。
+
+## 2K 60fps 版本
+
+- 成片：`协奏Concerto-协奏篇2-2K60.mp4`（2560×1440 / 60fps / 120s / H.264 + AAC）
+- 不是 1080p30 放大：按设备像素比 1.3333 重新光栅化（文字与矢量图形原生 2K），并按 60fps 逐帧重渲，共 7200 帧。
+
+```powershell
+$env:HTML='flash3.html'; $env:OUT='frames-flash3-2k'; $env:SCALE='1.3333333333333333'; $env:FPS='60'
+node src-flash3/render-flash.mjs full      # 输出 frames-flash3-2k/f_%05d.jpg（7200 帧）
+& (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 60 -i frames-flash3-2k\f_%05d.jpg -i bgm-flash3.wav `
+  -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p -r 60 -c:a aac -b:a 192k -shortest -movflags +faststart out-2k60.mp4
+```
+
+局部修正后只重渲某段帧：`node src-flash3/render-flash.mjs range <起始帧> <结束帧>`（闭区间，保留其余帧）。
