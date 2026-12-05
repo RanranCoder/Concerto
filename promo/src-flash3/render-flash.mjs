@@ -30,6 +30,26 @@ if (mode === 'preview') {
     await page.screenshot({ path: f, type: 'jpeg', quality: 92 });
     console.log(f);
   }
+} else if (mode === 'range') {
+  // 只重渲指定帧区间（闭区间），保留 OUT 目录内其余帧，用于局部修正后快速重出成片
+  const outDir = path.join(dir, OUT);
+  fs.mkdirSync(outDir, { recursive: true });
+  const info = await (async () => { const p = await newPage(); const d = await p.evaluate(() => ({ dur: window.DURATION, fps: window.FPS, n: window.SHOT_COUNT })); await p.close(); return d; })();
+  const start = Math.max(0, Number(process.argv[3] || 0));
+  const end = Math.min(Math.round(info.dur * info.fps) - 1, Number(process.argv[4] || 0));
+  const workers = Number(process.env.WORKERS || 6);
+  const pages = await Promise.all(Array.from({ length: workers }, newPage));
+  let next = start;
+  const t0 = Date.now();
+  await Promise.all(pages.map(async (page) => {
+    for (;;) {
+      const i = next++;
+      if (i > end) break;
+      await page.evaluate((x) => window.seek(x), i / info.fps);
+      await page.screenshot({ path: path.join(outDir, `f_${String(i).padStart(5, '0')}.jpg`), type: 'jpeg', quality: 95 });
+    }
+  }));
+  console.log(`rerendered frames ${start}-${end} in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 } else {
   const outDir = path.join(dir, OUT);
   fs.rmSync(outDir, { recursive: true, force: true });

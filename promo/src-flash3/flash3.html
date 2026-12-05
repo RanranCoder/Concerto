@@ -1079,12 +1079,12 @@ S(80.0, 81.5, WHITE, `
     <div class="cn h1" data-a="slam" style="font-size:132px;color:${INK}">只读与问答<br>写不进去</div>
     <div class="cn5" data-a="up" data-d="0.15" style="font-size:42px;color:${DARK};margin-top:24px">写类工具整体不可见 · 读类工具照常可用</div>
   </div>
-  <div style="flex:none;display:flex;flex-direction:column;gap:22px;width:700px">
+  <div style="flex:none;display:flex;flex-direction:column;gap:22px;width:780px">
     ${[['只读模式','只查不改',INK,'写类工具 · 不可见'],['资料问答','基于制度与文档作答',BLUE,'写类工具 · 不可见']].map((m,i)=>`
     <div data-a="pop" data-d="${0.15+i*0.12}" style="height:190px;border-radius:28px;background:${m[2]};padding:0 38px;display:flex;align-items:center;gap:28px">
       <div style="width:86px;height:86px;border-radius:43px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;flex:none">${lock(44, LIME)}</div>
-      <div><div class="cn" style="font-size:48px;color:#fff">${m[0]}</div><div class="cn5" style="font-size:28px;color:rgba(255,255,255,.8);margin-top:6px">${m[1]}</div></div>
-      <span style="margin-left:auto;height:54px;padding:0 22px;border-radius:27px;background:${LIME};color:${INK};font-size:26px;display:flex;align-items:center" class="cn7">${m[3]}</span>
+      <div style="flex:none;white-space:nowrap"><div class="cn" style="font-size:48px;color:#fff">${m[0]}</div><div class="cn5" style="font-size:28px;color:rgba(255,255,255,.8);margin-top:6px">${m[1]}</div></div>
+      <span style="margin-left:auto;flex:none;white-space:nowrap;height:54px;padding:0 22px;border-radius:27px;background:${LIME};color:${INK};font-size:26px;display:flex;align-items:center" class="cn7">${m[3]}</span>
     </div>`).join('')}
   </div>
 </div>
