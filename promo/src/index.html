@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>协奏 Concerto · 产品宣传片</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#070D1A;
+  font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;color:#EAF1FF;-webkit-font-smoothing:antialiased}
+#stage{position:relative;width:1920px;height:1080px;overflow:hidden;
+  background:radial-gradient(1200px 700px at 78% 8%,rgba(22,104,220,.34),transparent 62%),
+             radial-gradient(900px 600px at 8% 92%,rgba(199,243,107,.12),transparent 60%),
+             linear-gradient(135deg,#060B17 0%,#0C1830 52%,#080F20 100%)}
+#staff{position:absolute;left:0;top:0;width:1920px;height:1080px;opacity:.5}
+.scene{position:absolute;inset:0;opacity:0;visibility:hidden}
+
+/* ---------- 顶部品牌与阶段轨 ---------- */
+#topbar{position:absolute;left:90px;top:46px;display:flex;align-items:center;gap:14px;opacity:0}
+#topbar .mark{width:40px;height:40px}
+#topbar .name{font-size:26px;font-weight:700;letter-spacing:.5px}
+#topbar .name em{font-style:normal;color:#9DB2D6;font-weight:500;margin-left:8px;font-size:22px}
+#rail{position:absolute;right:90px;top:44px;display:flex;gap:12px;opacity:0}
+#rail .step{display:flex;align-items:center;gap:10px;padding:9px 20px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);font-size:20px;color:#9DB2D6}
+#rail .step b{font-weight:700;font-size:18px;opacity:.8}
+#rail .step.on{background:#C7F36B;color:#0B1324;border-color:#C7F36B;font-weight:700}
+#rail .step.done{color:#EAF1FF;border-color:rgba(199,243,107,.5)}
+#rail .step.done b{color:#C7F36B}
+
+/* ---------- 浏览器窗口 ---------- */
+.win{position:absolute;left:90px;top:132px;width:1340px;border-radius:18px;overflow:hidden;
+  background:#fff;box-shadow:0 40px 90px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.14)}
+.win .bar{height:46px;background:#111C33;display:flex;align-items:center;gap:10px;padding:0 18px}
+.win .bar i{width:12px;height:12px;border-radius:50%;background:#3A4A6B;display:block}
+.win .bar i:nth-child(1){background:#FF6B6B}.win .bar i:nth-child(2){background:#FFC857}.win .bar i:nth-child(3){background:#5BE38B}
+.win .bar span{margin-left:14px;font-size:16px;color:#9DB2D6;letter-spacing:.3px}
+.win .body{position:relative;height:754px;overflow:hidden;background:#fff}
+.win .inner{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.win .inner img{display:block}
+.ov{position:absolute}
+
+/* ---------- 右侧信息栏 ---------- */
+.side{position:absolute;left:1486px;top:150px;width:360px}
+.kicker{display:inline-block;font-size:22px;font-weight:700;color:#0B1324;background:#C7F36B;
+  padding:6px 16px;border-radius:999px;margin-bottom:20px}
+.h1{font-size:52px;line-height:1.22;font-weight:800;letter-spacing:1px;margin-bottom:26px}
+.mods{list-style:none;display:flex;flex-direction:column;gap:14px}
+.mods li{display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:14px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10)}
+.mods li i{width:12px;height:12px;border-radius:50%;background:#C7F36B;flex:none}
+.mods li b{font-size:24px;font-weight:700}
+.mods li span{font-size:18px;color:#9DB2D6;margin-left:auto}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:22px}
+.chip{font-size:20px;padding:8px 16px;border-radius:999px;border:1px solid rgba(255,255,255,.2);
+  background:rgba(255,255,255,.06);color:#DCE7FB}
+.chip.on{background:#1668DC;border-color:#1668DC;color:#fff;font-weight:700}
+.note{font-size:20px;line-height:1.7;color:#9DB2D6;border-left:3px solid #C7F36B;padding-left:14px}
+.experts{display:flex;flex-direction:column;gap:12px}
+.experts .row{display:flex;align-items:center;gap:12px;padding:13px 16px;border-radius:14px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);font-size:22px}
+.experts .row .dot{width:12px;height:12px;border-radius:50%;background:#5B6B8C;flex:none}
+.experts .row .st{margin-left:auto;font-size:18px;color:#9DB2D6}
+.experts .row.act{border-color:#C7F36B;background:rgba(199,243,107,.12)}
+.experts .row.act .dot{background:#C7F36B}
+.experts .row.act .st{color:#C7F36B;font-weight:700}
+.checks{display:flex;flex-direction:column;gap:12px}
+.checks .ck{display:flex;align-items:center;gap:12px;font-size:22px;padding:13px 16px;border-radius:14px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10)}
+.checks .ck u{text-decoration:none;width:26px;height:26px;border-radius:8px;background:#1668DC;color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;flex:none}
+
+/* ---------- 字幕 ---------- */
+#cap{position:absolute;left:0;right:0;top:942px;text-align:center;font-size:38px;font-weight:700;
+  letter-spacing:1px;opacity:0}
+#cap small{display:block;font-size:22px;color:#9DB2D6;font-weight:500;margin-top:10px;letter-spacing:.5px}
+
+/* ---------- 开场 ---------- */
+#intro .logo{position:absolute;left:50%;top:300px;width:220px;height:220px;margin-left:-110px}
+#intro .title{position:absolute;left:0;right:0;top:560px;text-align:center;font-size:104px;font-weight:800;letter-spacing:6px}
+#intro .title em{font-style:normal;font-weight:600;color:#9DB2D6;font-size:76px;margin-left:22px;letter-spacing:2px}
+#intro .sub{position:absolute;left:0;right:0;top:700px;text-align:center;font-size:38px;color:#C7F36B;letter-spacing:8px;font-weight:600}
+#intro .tag{position:absolute;left:0;right:0;top:790px;text-align:center;font-size:30px;color:#9DB2D6;letter-spacing:2px}
+
+/* ---------- 回执卡 ---------- */
+.receipt{position:absolute;left:60px;bottom:40px;width:1220px;background:#fff;border-radius:18px;
+  box-shadow:0 30px 70px rgba(0,0,0,.35);padding:30px 36px;color:#1F2A37}
+.receipt .ok{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:800;color:#12805C;margin-bottom:18px}
+.receipt .ok u{text-decoration:none;width:40px;height:40px;border-radius:50%;background:#12805C;color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:24px}
+.receipt .items{display:flex;gap:16px}
+.receipt .it{flex:1;border:1px solid #E3E9F2;border-radius:14px;padding:16px 20px;background:#F7FAFF}
+.receipt .it b{display:block;font-size:24px;margin-bottom:6px}
+.receipt .it span{font-size:18px;color:#5B6B8C}
+.receipt .stats{display:flex;gap:16px;margin-top:16px}
+.receipt .stats div{flex:1;display:flex;align-items:baseline;gap:10px;border:1px solid #E3E9F2;border-radius:14px;
+  padding:14px 20px;background:#F2F7FF}
+.receipt .stats b{font-size:32px;font-weight:800;color:#1668DC}
+.receipt .stats span{font-size:19px;color:#5B6B8C}
+.receipt .foot{margin-top:16px;font-size:19px;color:#5B6B8C}
+
+/* ---------- 结果蒙太奇 ---------- */
+#montage .grid{position:absolute;left:80px;top:140px;width:1760px;display:grid;
+  grid-template-columns:repeat(3,560px);gap:40px}
+#montage .card{width:560px;height:340px;border-radius:16px;overflow:hidden;background:#fff;
+  box-shadow:0 24px 60px rgba(0,0,0,.45);position:relative}
+#montage .card .shot{height:296px;background-repeat:no-repeat}
+#montage .card .lb{height:44px;display:flex;align-items:center;gap:10px;padding:0 18px;background:#0F1B33;color:#EAF1FF}
+#montage .card .lb i{width:10px;height:10px;border-radius:50%;background:#C7F36B}
+#montage .card .lb b{font-size:21px}
+#montage .card .lb span{font-size:17px;color:#9DB2D6;margin-left:auto}
+#montage .card .glow{position:absolute;inset:0;border-radius:16px;border:4px solid #C7F36B;opacity:0}
+
+/* ---------- 技术底座 ---------- */
+#tech .layers{position:absolute;left:110px;top:150px;width:1090px;display:flex;flex-direction:column;gap:26px}
+#tech .layer{position:relative;height:158px;border-radius:18px;padding:24px 30px;
+  background:linear-gradient(90deg,rgba(22,104,220,.28),rgba(22,104,220,.08));
+  border:1px solid rgba(120,170,255,.32)}
+#tech .layer .t{display:flex;align-items:baseline;gap:16px;margin-bottom:16px}
+#tech .layer .t b{font-size:32px;font-weight:800}
+#tech .layer .t span{font-size:20px;color:#9DB2D6}
+#tech .layer .tags{display:flex;gap:10px;flex-wrap:wrap}
+#tech .layer .tags em{font-style:normal;font-size:20px;padding:7px 14px;border-radius:10px;
+  background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.16)}
+#tech .layer .no{position:absolute;right:26px;top:20px;font-size:54px;font-weight:800;color:rgba(255,255,255,.14)}
+#tech .cols{position:absolute;left:1260px;top:150px;width:560px;display:flex;flex-direction:column;gap:26px}
+#tech .col{border-radius:18px;padding:24px 28px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14)}
+#tech .col h4{font-size:28px;font-weight:800;color:#C7F36B;margin-bottom:16px}
+#tech .col p{font-size:21px;line-height:1.9;color:#DCE7FB}
+#tech .col p b{color:#fff}
+
+/* ---------- 结尾 ---------- */
+#outro .phones{position:absolute;left:170px;top:130px;display:flex;gap:56px}
+#outro .phone{width:372px;height:806px;border-radius:44px;background:#0B1324;padding:12px;
+  box-shadow:0 40px 90px rgba(0,0,0,.6),0 0 0 2px rgba(255,255,255,.16);position:relative}
+#outro .phone .scr{width:348px;height:782px;border-radius:34px;overflow:hidden;background:#fff}
+#outro .phone .scr div{width:348px;height:782px;background-repeat:no-repeat}
+#outro .brand{position:absolute;left:1010px;top:250px;width:800px}
+#outro .brand .mark{width:150px;height:150px;margin-bottom:34px}
+#outro .brand .n{font-size:92px;font-weight:800;letter-spacing:4px;line-height:1.1}
+#outro .brand .n em{font-style:normal;font-size:64px;color:#9DB2D6;font-weight:600;margin-left:18px}
+#outro .brand .s{font-size:34px;color:#C7F36B;letter-spacing:6px;margin-top:18px;font-weight:600}
+#outro .brand .sl{font-size:44px;font-weight:700;margin-top:52px;line-height:1.5}
+#outro .brand .gh{margin-top:44px;display:inline-block;font-size:24px;color:#0B1324;background:#C7F36B;
+  padding:12px 26px;border-radius:999px;font-weight:700}
+
+/* ---------- 光标 ---------- */
+#cursor{position:absolute;left:0;top:0;width:34px;height:34px;opacity:0;z-index:50}
+#ripple{position:absolute;left:0;top:0;width:80px;height:80px;margin:-40px 0 0 -40px;border-radius:50%;
+  border:4px solid #C7F36B;opacity:0;z-index:49}
+#preload{position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden}
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <svg id="staff" viewBox="0 0 1920 1080" preserveAspectRatio="none">
+    <g id="staffg" fill="none" stroke="rgba(255,255,255,.10)" stroke-width="2">
+      <path d="M-200 420 C 300 360, 700 480, 1200 410 S 2000 380, 2400 430"/>
+      <path d="M-200 452 C 300 392, 700 512, 1200 442 S 2000 412, 2400 462"/>
+      <path d="M-200 484 C 300 424, 700 544, 1200 474 S 2000 444, 2400 494"/>
+      <path d="M-200 516 C 300 456, 700 576, 1200 506 S 2000 476, 2400 526"/>
+      <path d="M-200 548 C 300 488, 700 608, 1200 538 S 2000 508, 2400 558"/>
+    </g>
+    <circle id="n1" r="9" fill="#C7F36B"/><circle id="n2" r="7" fill="#4C8DFF"/>
+    <circle id="n3" r="6" fill="#C7F36B" opacity=".7"/>
+  </svg>
+
+  <!-- 顶部 -->
+  <div id="topbar">
+    <svg class="mark" viewBox="-60 -60 1374 1374"><path fill="#fff" fill-rule="evenodd" d="M342 805V503Q342 461 383 428C570 287 856 196 1030 196C1074 196 1102 217 1102 245C1102 273 1078 291 1035 297V710H968V431C780 462 562 533 409 622V825ZM409 497V551C583 456 783 389 968 354V290C780 323 562 394 409 497Z"/><ellipse fill="#fff" cx="352" cy="929" rx="215" ry="119" transform="rotate(-27 352 929)"/><ellipse fill="#C7F36B" cx="903" cy="804" rx="215" ry="119" transform="rotate(-27 903 804)"/></svg>
+    <div class="name">协奏<em>Concerto</em></div>
+  </div>
+  <div id="rail">
+    <div class="step" id="r1"><b>①</b>交互</div>
+    <div class="step" id="r2"><b>②</b>执行</div>
+    <div class="step" id="r3"><b>③</b>结果</div>
+  </div>
+
+  <!-- S1 开场 -->
+  <div class="scene" id="intro">
+    <svg class="logo" id="ilogo" viewBox="-60 -60 1374 1374"><path fill="#fff" fill-rule="evenodd" d="M342 805V503Q342 461 383 428C570 287 856 196 1030 196C1074 196 1102 217 1102 245C1102 273 1078 291 1035 297V710H968V431C780 462 562 533 409 622V825ZM409 497V551C583 456 783 389 968 354V290C780 323 562 394 409 497Z"/><ellipse fill="#fff" cx="352" cy="929" rx="215" ry="119" transform="rotate(-27 352 929)"/><ellipse fill="#C7F36B" cx="903" cy="804" rx="215" ry="119" transform="rotate(-27 903 804)"/></svg>
+    <div class="title" id="ititle">协奏<em>Concerto</em></div>
+    <div class="sub" id="isub">高校学生组织智能工作台</div>
+    <div class="tag" id="itag">活动 · 排班 · 成员 · 档案 · 宣传 —— 放进同一个工作区</div>
+  </div>
+
+  <!-- S2 工作台 -->
+  <div class="scene" id="s2">
+    <div class="win" id="w-dash"><div class="bar"><i></i><i></i><i></i><span>协奏 Concerto · 工作台</span></div>
+      <div class="body"><div class="inner"><img src="assets/dashboard.png"></div></div></div>
+    <div class="side">
+      <div class="kicker rv" data-at="5.0">一个工作区</div>
+      <div class="h1 rv" data-at="5.2">把组织的工作<br>放在一起</div>
+      <ul class="mods">
+        <li class="rv" data-at="6.0"><i></i><b>活动管理</b><span>立项 · 策划 · 签到</span></li>
+        <li class="rv" data-at="6.5"><i></i><b>排班考勤</b><span>课表 · 排班 · 考勤</span></li>
+        <li class="rv" data-at="7.0"><i></i><b>成员与权限</b><span>名册 · 角色 · 开户</span></li>
+        <li class="rv" data-at="7.5"><i></i><b>内容与档案</b><span>推文 · 材料 · 模板</span></li>
+        <li class="rv" data-at="8.0"><i></i><b>通知中心</b><span>任务 · 审核 · 截止</span></li>
+        <li class="rv" data-at="8.5"><i></i><b>知识库</b><span>制度 · 资料 · 引用</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- S3 交互 -->
+  <div class="scene" id="s3">
+    <div class="win" id="w-welcome"><div class="bar"><i></i><i></i><i></i><span>协奏 Concerto · 灵思 Agent</span></div>
+      <div class="body"><div class="inner">
+        <img src="assets/agent-welcome.png">
+        <div class="ov" id="typebg" style="left:636px;top:836px;width:800px;height:40px;background:#fff"></div>
+        <div class="ov" id="typed" style="left:648px;top:842px;font-size:17px;line-height:28px;color:#1F2A37;white-space:nowrap"></div>
+        <div class="ov" id="caret" style="left:648px;top:846px;width:2px;height:24px;background:#1668DC"></div>
+      </div></div></div>
+    <div class="side">
+      <div class="kicker rv" data-at="11.9">① 交互</div>
+      <div class="h1 rv" data-at="12.1">一句话<br>说清目标</div>
+      <div class="chips">
+        <div class="chip on rv" data-at="12.8">标准模式</div>
+        <div class="chip rv" data-at="13.1">只读模式</div>
+        <div class="chip rv" data-at="13.4">资料问答</div>
+      </div>
+      <div class="note rv" data-at="13.9">开启「自动协作」，<br>把目标交给灵思 Agent，<br>它会自己查资料、列方案。</div>
+    </div>
+  </div>
+
+  <!-- S4 执行 -->
+  <div class="scene" id="s4">
+    <div class="win" id="w-collab"><div class="bar"><i></i><i></i><i></i><span>协奏 Concerto · 灵思 Agent · 自动协作</span></div>
+      <div class="body"><div class="inner">
+        <img src="assets/agent-collab.png">
+        <div class="ov hl" id="hl1" style="left:546px;top:302px;width:754px;height:56px;border-radius:12px;border:3px solid #C7F36B;background:rgba(199,243,107,.14)"></div>
+        <div class="ov hl" id="hl2" style="left:546px;top:372px;width:754px;height:56px;border-radius:12px;border:3px solid #C7F36B;background:rgba(199,243,107,.14)"></div>
+        <div class="ov hl" id="hl3" style="left:546px;top:460px;width:754px;height:56px;border-radius:12px;border:3px solid #C7F36B;background:rgba(199,243,107,.14)"></div>
+        <div class="ov hl" id="hl4" style="left:546px;top:522px;width:754px;height:56px;border-radius:12px;border:3px solid #C7F36B;background:rgba(199,243,107,.14)"></div>
+      </div></div></div>
+    <div class="side">
+      <div class="kicker rv" data-at="20.6">② 执行</div>
+      <div class="h1 rv" data-at="20.8">多 Agent<br>自动协作</div>
+      <div class="experts">
+        <div class="row" id="ex1"><span class="dot"></span>检索专家<span class="st">排队中</span></div>
+        <div class="row" id="ex2"><span class="dot"></span>策划专家<span class="st">等待上游</span></div>
+        <div class="row" id="ex3"><span class="dot"></span>排班专家<span class="st">等待上游</span></div>
+        <div class="row" id="ex4"><span class="dot"></span>审查专家<span class="st">等待上游</span></div>
+      </div>
+      <div class="note rv" data-at="27.4" style="margin-top:24px">过程与结论实时流式返回，<br>每一步都看得见。</div>
+    </div>
+  </div>
+
+  <!-- S5 确认 -->
+  <div class="scene" id="s5">
+    <div class="win" id="w-confirm"><div class="bar"><i></i><i></i><i></i><span>协奏 Concerto · 灵思 Agent · 变更确认</span></div>
+      <div class="body"><div class="inner">
+        <img src="assets/agent-workbench.png">
+        <div class="ov" id="cf1" style="left:460px;top:408px;width:682px;height:108px;border-radius:14px;border:3px solid #1668DC;background:rgba(22,104,220,.08)"></div>
+        <div class="ov" id="cf2" style="left:460px;top:530px;width:682px;height:152px;border-radius:14px;border:3px solid #1668DC;background:rgba(22,104,220,.08)"></div>
+        <div class="ov" id="cfbtn" style="left:1093px;top:668px;width:104px;height:44px;border-radius:10px;border:3px solid #C7F36B;box-shadow:0 0 0 6px rgba(199,243,107,.25)"></div>
+      </div></div></div>
+    <div class="side">
+      <div class="kicker rv" data-at="30.8">③ 确认</div>
+      <div class="h1 rv" data-at="31.0">你确认<br>才写入</div>
+      <div class="checks">
+        <div class="ck rv" data-at="31.6"><u>1</u>变更清单逐项列出</div>
+        <div class="ck rv" data-at="32.1"><u>2</u>内容差异可对比</div>
+        <div class="ck rv" data-at="32.6"><u>3</u>参考资料可回查</div>
+        <div class="ck rv" data-at="33.1"><u>4</u>确认后才真正执行</div>
+      </div>
+      <div class="note rv" data-at="34.0" style="margin-top:24px">每一次写入，<br>都要经过你的确认。</div>
+    </div>
+  </div>
+
+  <!-- S6a 回执 -->
+  <div class="scene" id="s6">
+    <div class="win" id="w-done"><div class="bar"><i></i><i></i><i></i><span>协奏 Concerto · 灵思 Agent · 执行回执</span></div>
+      <div class="body"><div class="inner"><img src="assets/agent-done.png"></div>
+        <div class="receipt" id="rcpt">
+          <div class="ok"><u>✓</u>执行完成 · 已生成 2 项工作成果</div>
+          <div class="items">
+            <div class="it"><b>培训策划书初稿</b><span>6 个章节 · 3 份参考资料</span></div>
+            <div class="it"><b>会务准备清单</b><span>5 项准备事项 · 建议清单</span></div>
+          </div>
+          <div class="stats">
+            <div><b>1</b><span>确认执行</span></div>
+            <div><b>2</b><span>生成成果</span></div>
+            <div><b>2</b><span>业务链接</span></div>
+            <div><b>0</b><span>执行失败</span></div>
+          </div>
+          <div class="foot">回执已记录，可沿业务链接回到活动页继续审核、发布与核对。</div>
+        </div>
+      </div></div>
+    <div class="side">
+      <div class="kicker rv" data-at="38.5">④ 结果</div>
+      <div class="h1 rv" data-at="38.7">执行回执<br>清晰可查</div>
+      <div class="checks">
+        <div class="ck rv" data-at="39.2"><u>✓</u>成果与版本集中展示</div>
+        <div class="ck rv" data-at="39.6"><u>✓</u>与上一版差异对比</div>
+        <div class="ck rv" data-at="40.0"><u>✓</u>业务链接直达页面</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- S6b 结果蒙太奇 -->
+  <div class="scene" id="montage">
+    <div class="grid">
+      <div class="card" id="c1"><div class="shot" style="background-image:url(assets/gantt.png);background-size:720px auto;background-position:-120px -235px"></div>
+        <div class="lb"><i></i><b>任务甘特图</b><span>分工 · 依赖 · 进度</span></div><div class="glow"></div></div>
+      <div class="card" id="c2"><div class="shot" style="background-image:url(assets/word.png);background-size:720px auto;background-position:-120px -75px"></div>
+        <div class="lb"><i></i><b>Word 策划书</b><span>原生 DOCX 在线编辑</span></div><div class="glow"></div></div>
+      <div class="card" id="c3"><div class="shot" style="background-image:url(assets/seat.png);background-size:806px auto;background-position:-168px -235px"></div>
+        <div class="lb"><i></i><b>座位表</b><span>可视化排座 · 名单核对</span></div><div class="glow"></div></div>
+      <div class="card" id="c4"><div class="shot" style="background-image:url(assets/signin.png);background-size:720px auto;background-position:-120px -190px"></div>
+        <div class="lb"><i></i><b>扫码签到</b><span>应签名单 · 签到率</span></div><div class="glow"></div></div>
+      <div class="card" id="c5"><div class="shot" style="background-image:url(assets/schedule.png);background-size:995px auto;background-position:-435px -62px"></div>
+        <div class="lb"><i></i><b>活动排班</b><span>按无课表自动生成</span></div><div class="glow"></div></div>
+      <div class="card" id="c6"><div class="shot" style="background-image:url(assets/attendance.png);background-size:720px auto;background-position:-120px -100px"></div>
+        <div class="lb"><i></i><b>考勤中心</b><span>自动判定 · 人工修正留痕</span></div><div class="glow"></div></div>
+    </div>
+  </div>
+
+  <!-- S7 技术底座 -->
+  <div class="scene" id="tech">
+    <div class="layers">
+      <div class="layer rv" data-at="48.8"><div class="no">01</div>
+        <div class="t"><b>前端 Web</b><span>桌面与移动端自适应 · 浅色 / 深色主题</span></div>
+        <div class="tags"><em>React 18</em><em>TypeScript 5.7</em><em>Vite 7</em><em>Ant Design 5</em><em>Zustand</em></div></div>
+      <div class="layer rv" data-at="49.5"><div class="no">02</div>
+        <div class="t"><b>业务后端</b><span>业务规则 · 权限 · 事务</span></div>
+        <div class="tags"><em>Java 21</em><em>Spring Boot 4</em><em>PostgreSQL 18</em><em>Flyway 迁移</em><em>JWT 鉴权</em></div></div>
+      <div class="layer rv" data-at="50.2"><div class="no">03</div>
+        <div class="t"><b>AI 服务</b><span>Agent 任务 · 知识库 · 排班计算</span></div>
+        <div class="tags"><em>Python Worker</em><em>gRPC</em><em>知识库检索</em><em>排班计算</em><em>多模型协议</em></div></div>
+    </div>
+    <div class="cols">
+      <div class="col rv" data-at="51.0"><h4>实时</h4>
+        <p><b>SSE</b> 流式输出，Agent 过程逐段可见<br><b>WebSocket</b> 同步任务状态与权限刷新</p></div>
+      <div class="col rv" data-at="51.6"><h4>安全与治理</h4>
+        <p><b>多组织</b>数据隔离，各自独立授权<br><b>细粒度权限</b>预览后发布生效<br><b>写入需人工确认</b>，敏感内容脱敏</p></div>
+    </div>
+  </div>
+
+  <!-- S8 结尾 -->
+  <div class="scene" id="outro">
+    <div class="phones">
+      <div class="phone" id="p1"><div class="scr"><div style="background-image:url(assets/mobile.png);background-size:348px auto;background-position:0 0"></div></div></div>
+      <div class="phone" id="p2"><div class="scr"><div style="background-image:url(assets/agent-mobile.png);background-size:348px auto;background-position:0 0"></div></div></div>
+    </div>
+    <div class="brand">
+      <svg class="mark" id="omark" viewBox="-60 -60 1374 1374"><path fill="#fff" fill-rule="evenodd" d="M342 805V503Q342 461 383 428C570 287 856 196 1030 196C1074 196 1102 217 1102 245C1102 273 1078 291 1035 297V710H968V431C780 462 562 533 409 622V825ZM409 497V551C583 456 783 389 968 354V290C780 323 562 394 409 497Z"/><ellipse fill="#fff" cx="352" cy="929" rx="215" ry="119" transform="rotate(-27 352 929)"/><ellipse fill="#C7F36B" cx="903" cy="804" rx="215" ry="119" transform="rotate(-27 903 804)"/></svg>
+      <div class="n rv" data-at="56.2">协奏<em>Concerto</em></div>
+      <div class="s rv" data-at="56.5">高校学生组织智能工作台</div>
+      <div class="sl rv" data-at="57.2">让每一次组织工作，<br>像一场协奏。</div>
+      <div class="gh rv" data-at="58.0">github.com/RanranCoder/Concerto</div>
+    </div>
+  </div>
+
+  <div id="cap"></div>
+  <svg id="cursor" viewBox="0 0 24 24"><path d="M4 2 L4 19 L8.5 15 L11.5 22 L14.5 20.6 L11.6 13.8 L17.5 13.6 Z" fill="#fff" stroke="#0B1324" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <div id="ripple"></div>
+
+  <div id="preload">
+    <img src="assets/dashboard.png"><img src="assets/agent-welcome.png"><img src="assets/agent-collab.png">
+    <img src="assets/agent-confirm.png"><img src="assets/agent-workbench.png"><img src="assets/agent-done.png"><img src="assets/gantt.png">
+    <img src="assets/word.png"><img src="assets/seat.png"><img src="assets/signin.png">
+    <img src="assets/schedule.png"><img src="assets/attendance.png"><img src="assets/mobile.png">
+    <img src="assets/agent-mobile.png">
+  </div>
+</div>
+
+<script>
+const DUR = 62, FPS = 30;
+const WIN = {x:90, y:132, w:1340, h:754, bar:46};
+const cl = (x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const prog = (t,s,d)=>cl((t-s)/d);
+const out = x=>1-Math.pow(1-x,3);
+const inOut = x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const back = x=>{const c=1.5;return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
+const lerp=(a,b,p)=>a+(b-a)*p;
+const $=s=>document.querySelector(s);
+const $$=s=>[...document.querySelectorAll(s)];
+
+function setOp(el,o){el.style.opacity=o; el.style.visibility = o<=0.002?'hidden':'visible';}
+function tf(el,o){const x=o.x||0,y=o.y||0,s=o.s===undefined?1:o.s,r=o.r||0;
+  el.style.transform=`translate(${x.toFixed(2)}px,${y.toFixed(2)}px) scale(${s.toFixed(4)}) rotate(${r.toFixed(2)}deg)`;}
+
+/* 场景时间表 */
+const SC = {
+  intro:{t0:0, t1:4.7},
+  s2:{t0:4.7, t1:11.7},
+  s3:{t0:11.7, t1:20.3},
+  s4:{t0:20.3, t1:30.5},
+  s5:{t0:30.5, t1:38.3},
+  s6:{t0:38.3, t1:41.7},
+  montage:{t0:41.7, t1:48.5},
+  tech:{t0:48.5, t1:55.5},
+  outro:{t0:55.5, t1:62.0}
+};
+const CAPS = [
+  {t0:4.9, t1:11.4, html:'工作台：一周的活动、排班与任务截止，一屏看清<small>登录即进入组织自己的业务空间</small>'},
+  {t0:11.9, t1:20.0, html:'打开灵思 Agent，用一句话说清目标<small>标准模式 · 只读模式 · 资料问答，按需切换</small>'},
+  {t0:20.5, t1:30.2, html:'检索、策划、排班、审查 —— 多位专家 Agent 协同推进<small>协作进展与过程实时流式返回</small>'},
+  {t0:30.7, t1:38.0, html:'写入之前，先看清单与差异<small>你点确认，才真正执行</small>'},
+  {t0:38.5, t1:41.4, html:'执行完成，回执与成果版本清晰可查<small>确认、跳过与业务链接逐条记录</small>'},
+  {t0:41.9, t1:48.2, html:'任务、策划、座位、签到、排班、考勤 —— 结果都落在业务页面<small>从立项到归档，一条线走完</small>'},
+  {t0:48.8, t1:55.2, html:'多组织数据隔离 · 细粒度权限 · 每一次写入都要你确认<small>前端 React + 后端 Spring Boot + Python Agent 服务</small>'}
+];
+
+/* 窗口裁剪关键帧（图片坐标） */
+const CROPS = {
+  'w-dash':   [{t:4.9,  x:0,   y:0,   w:1440, h:810},{t:11.3, x:215, y:70,  w:1225, h:689}],
+  'w-welcome':[{t:11.9, x:200, y:60,  w:1400, h:788},{t:14.4, x:540, y:438, w:1000, h:562},{t:20.1, x:566, y:471, w:940, h:529}],
+  'w-collab': [{t:20.5, x:420, y:110, w:1000, h:562},{t:23.0, x:500, y:190, w:860,  h:484},{t:30.3, x:512, y:206, w:830,  h:467}],
+  'w-confirm':[{t:30.7, x:380, y:120, w:1060, h:596},{t:33.2, x:430, y:330, w:1010, h:568},{t:38.1, x:440, y:392, w:1000, h:562}],
+  'w-done':   [{t:38.5, x:400, y:96,  w:1100, h:619},{t:41.5, x:420, y:104, w:1100, h:619}]
+};
+function cropAt(keys,t){
+  if(t<=keys[0].t) return keys[0];
+  for(let i=0;i<keys.length-1;i++){
+    const a=keys[i],b=keys[i+1];
+    if(t<=b.t){const p=inOut(prog(t,a.t,b.t-a.t));
+      return {x:lerp(a.x,b.x,p),y:lerp(a.y,b.y,p),w:lerp(a.w,b.w,p),h:lerp(a.h,b.h,p)};}
+  }
+  return keys[keys.length-1];
+}
+function imgToStage(pt,c){const s=WIN.w/c.w;return {x:WIN.x+(pt.x-c.x)*s, y:WIN.y+WIN.bar+(pt.y-c.y)*s};}
+
+/* 逐帧渲染 */
+const el = {
+  intro:$('#intro'), s2:$('#s2'), s3:$('#s3'), s4:$('#s4'), s5:$('#s5'), s6:$('#s6'),
+  montage:$('#montage'), tech:$('#tech'), outro:$('#outro'),
+  topbar:$('#topbar'), rail:$('#rail'), cap:$('#cap'), cursor:$('#cursor'), ripple:$('#ripple'),
+  staffg:$('#staffg'), n1:$('#n1'), n2:$('#n2'), n3:$('#n3'),
+  r1:$('#r1'), r2:$('#r2'), r3:$('#r3'),
+  typed:$('#typed'), caret:$('#caret'), typebg:$('#typebg'),
+  hl:[$('#hl1'),$('#hl2'),$('#hl3'),$('#hl4')],
+  ex:[$('#ex1'),$('#ex2'),$('#ex3'),$('#ex4')],
+  cf1:$('#cf1'), cf2:$('#cf2'), cfbtn:$('#cfbtn'), rcpt:$('#rcpt'),
+  cards:[$('#c1'),$('#c2'),$('#c3'),$('#c4'),$('#c5'),$('#c6')],
+  p1:$('#p1'), p2:$('#p2')
+};
+const RV = $$('.rv').map(e=>({e, at:parseFloat(e.dataset.at)}));
+
+const TYPE_TEXT = '参考历史策划，为「第四十期培训班」准备策划初稿和会务清单';
+const TYPE_T0 = 14.4, TYPE_DUR = 3.0;
+
+function sceneOp(t, s, fin=0.5, fout=0.4){
+  const a = prog(t, s.t0, fin), b = 1-prog(t, s.t1-fout, fout);
+  return Math.min(a,b);
+}
+
+window.seek = function(t){
+  /* 背景五线谱 */
+  const sx = -((t*26)%400);
+  el.staffg.setAttribute('transform',`translate(${sx.toFixed(1)},0)`);
+  const wave = (base,amp,sp,ph)=>base+Math.sin(t*sp+ph)*amp;
+  el.n1.setAttribute('cx', (300+t*90)%2100-90); el.n1.setAttribute('cy', wave(470,34,1.3,0));
+  el.n2.setAttribute('cx', (900+t*60)%2100-90); el.n2.setAttribute('cy', wave(520,30,1.1,2));
+  el.n3.setAttribute('cx', (1500+t*75)%2100-90); el.n3.setAttribute('cy', wave(440,28,0.9,4));
+
+  /* 场景可见性 */
+  for(const k of Object.keys(SC)){
+    const s=SC[k], o=sceneOp(t,s);
+    setOp(el[k], o);
+    if(o>0.002){ const p=out(prog(t,s.t0,0.6)); tf(el[k],{y:(1-p)*26}); }
+  }
+
+  /* 顶部条与阶段轨 */
+  const topO = Math.min(prog(t,4.9,0.5), 1-prog(t,48.1,0.4));
+  setOp(el.topbar, topO); setOp(el.rail, topO);
+  const phase = t<11.7?0 : (t<20.3?1 : (t<38.3?2 : (t<48.5?3:0)));
+  el.r1.className='step'+(phase===1?' on':(phase>1?' done':''));
+  el.r2.className='step'+(phase===2?' on':(phase>2?' done':''));
+  el.r3.className='step'+(phase===3?' on':'');
+
+  /* 通用逐条出现 */
+  for(const r of RV){
+    const p=out(prog(t,r.at,0.55));
+    r.e.style.opacity=p; tf(r.e,{y:(1-p)*26});
+  }
+
+  /* 窗口裁剪 */
+  for(const id of Object.keys(CROPS)){
+    const w=document.getElementById(id);
+    const c=cropAt(CROPS[id],t), s=WIN.w/c.w;
+    w.querySelector('.inner').style.transform=`translate(${(-c.x*s).toFixed(2)}px,${(-c.y*s).toFixed(2)}px) scale(${s.toFixed(4)})`;
+  }
+
+  /* S3 打字 */
+  const n = Math.round(cl((t-TYPE_T0)/TYPE_DUR)*TYPE_TEXT.length);
+  el.typed.textContent = TYPE_TEXT.slice(0,n);
+  const typingDone = t>=TYPE_T0+TYPE_DUR;
+  const showTyping = t>=TYPE_T0-0.2;
+  setOp(el.typebg, showTyping?1:0);
+  const caretOn = showTyping && (typingDone ? (Math.floor(t*2)%2===0) : true);
+  setOp(el.caret, caretOn?1:0);
+  el.caret.style.left = (648 + n*17) + 'px';
+
+  /* S4 专家高亮与状态 */
+  const exT=[21.4,22.9,24.4,25.9];
+  const exSt=[['排队中','已完成'],['等待上游','待确认'],['等待上游','执行中'],['等待上游','等待上游']];
+  for(let i=0;i<4;i++){
+    const on = t>=exT[i];
+    setOp(el.hl[i], on? Math.min(prog(t,exT[i],0.35), 1-prog(t,28.2,0.5)) : 0);
+    el.ex[i].className='row'+(on?' act':'');
+    el.ex[i].querySelector('.st').textContent = on? exSt[i][1] : exSt[i][0];
+  }
+
+  /* S5 确认高亮 */
+  setOp(el.cf1, Math.min(prog(t,31.4,0.4), 1-prog(t,34.4,0.4)));
+  setOp(el.cf2, Math.min(prog(t,32.3,0.4), 1-prog(t,34.4,0.4)));
+  const btnOn = Math.min(prog(t,33.6,0.4), 1-prog(t,35.6,0.5));
+  setOp(el.cfbtn, btnOn);
+
+  /* S6 回执卡 */
+  const rp = out(prog(t,38.9,0.6));
+  el.rcpt.style.opacity = rp; tf(el.rcpt,{y:(1-rp)*40});
+
+  /* 蒙太奇 */
+  for(let i=0;i<6;i++){
+    const at = 41.9 + i*0.22;
+    const p = out(prog(t,at,0.6));
+    const c = el.cards[i];
+    c.style.opacity=p; tf(c,{y:(1-p)*46, s:0.94+0.06*p});
+    const sp0 = 42.9 + i*0.85, sp = Math.min(prog(t,sp0,0.25), 1-prog(t,sp0+0.8,0.3));
+    c.querySelector('.glow').style.opacity = sp;
+    if(sp>0){ const cur=tf; tf(c,{y:(1-p)*46 - sp*8, s:(0.94+0.06*p)*(1+0.03*sp)}); }
+  }
+
+  /* 结尾手机 */
+  const p1=out(prog(t,55.7,0.7)), p2=out(prog(t,56.0,0.7));
+  el.p1.style.opacity=p1; tf(el.p1,{y:(1-p1)*60+Math.sin(t*1.4)*6});
+  el.p2.style.opacity=p2; tf(el.p2,{y:(1-p2)*60+Math.sin(t*1.4+1.2)*6});
+
+  /* 字幕 */
+  let capHtml='', capO=0;
+  for(const c of CAPS){
+    if(t>=c.t0-0.05 && t<=c.t1+0.05){
+      capHtml=c.html;
+      capO=Math.min(prog(t,c.t0,0.45), 1-prog(t,c.t1-0.35,0.35));
+    }
+  }
+  if(capHtml && el.cap.dataset.h!==capHtml){el.cap.innerHTML=capHtml; el.cap.dataset.h=capHtml;}
+  setOp(el.cap, capO);
+  tf(el.cap,{y:(1-out(prog(t,capO>0?0:0,1)))*0});
+
+  /* 光标 */
+  let cur=null, click=null;
+  if(t>=16.6 && t<=19.6){ /* S3：移到发送按钮 */
+    const c=cropAt(CROPS['w-welcome'],t);
+    const a={x:1180,y:770}, b={x:1358,y:928};
+    const p=inOut(prog(t,16.9,1.0));
+    cur={pt:{x:lerp(a.x,b.x,p), y:lerp(a.y,b.y,p)}, c, o:Math.min(prog(t,16.6,0.3),1-prog(t,19.2,0.3))};
+    click=18.25;
+  }
+  if(t>=33.2 && t<=36.6){ /* S5：移到确认执行 */
+    const c=cropAt(CROPS['w-confirm'],t);
+    const a={x:930,y:560}, b={x:1145,y:690};
+    const p=inOut(prog(t,33.4,1.0));
+    cur={pt:{x:lerp(a.x,b.x,p), y:lerp(a.y,b.y,p)}, c, o:Math.min(prog(t,33.2,0.3),1-prog(t,36.2,0.3))};
+    click=34.7;
+  }
+  if(cur){
+    const s=imgToStage(cur.pt,cur.c);
+    const press = click && t>=click && t<click+0.18 ? 0.86 : 1;
+    setOp(el.cursor, cur.o);
+    tf(el.cursor,{x:s.x-4, y:s.y-2, s:press});
+    if(click && t>=click){
+      const rp2=prog(t,click,0.6);
+      setOp(el.ripple, (1-rp2)*cur.o);
+      tf(el.ripple,{x:s.x,y:s.y,s:0.4+rp2*1.5});
+    } else setOp(el.ripple,0);
+  } else { setOp(el.cursor,0); setOp(el.ripple,0); }
+};
+
+window.DURATION = DUR; window.FPS = FPS;
+window.ready = Promise.all([
+  document.fonts.ready,
+  ...$$('img').map(i=>i.decode().catch(()=>{}))
+]).then(()=>{ window.seek(0); return true; });
+</script>
+</body>
+</html>
