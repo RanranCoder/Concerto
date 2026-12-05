@@ -71,3 +71,25 @@ node src-flash2/synth-flash2.mjs           # 输出 bgm-flash2.wav
 & (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 30 -i frames-flash2\f_%05d.jpg -i bgm-flash2.wav `
   -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart out.mp4
 ```
+
+# 协奏 Concerto · 协奏篇 II（第四支，120 秒）
+
+- 成片：`协奏Concerto-协奏篇2.mp4`（1920×1080 / 30fps / 120s / H.264 + AAC，含原创配乐）
+- 创意：第三支的升级重制，仍按「一场协奏」编排，扩为 9 段 —— 序章·调音 → 第一乐章·散落的音符 → 第二乐章·总谱 → 第三乐章·指挥与六个声部 → 第四乐章·权限与边界 → 第五乐章·排练 → 第六乐章·演出 → 幕后·乐团编制 → 尾声。95 个镜头全部由 `src-flash3/flash3.html` 用 CSS / SVG 原生绘制，未使用任何项目截图。
+- 相比第三支新增：工作台页面全景与两级推近（今日安排 / 待处理）、排班考勤完整链路（课表导入 → 无课表 → 共同空闲 → 活动排班 → 考勤中心 → 自动结算）、权限治理（角色与权限配置 / 生效流程 / 管理身份 vs 业务角色 / 核对具体操作）与 Concerto Agent 权限治理（三层防护 / 受控执行 / 权限上限）、移动端与桌面同源数据。
+- 转场：重叠式转场引擎（pushL/R/U/D、zoom、zoomIn、pop、fade、wipe、wipeU、iris），切点前后各半个转场时长同时渲染两个镜头，内容随背景一起滑入；镜头内元素动画时间轴整体提前，避免「先切背景后出内容」。
+- 配乐：`src-flash3/synth-flash3.mjs` 纯代码合成，120 BPM，镜头切点由 `dump-cuts.mjs` 从页面导出后自动卡点。
+
+## 重新生成
+
+```powershell
+npm install playwright-core ffmpeg-static @fontsource/noto-sans-sc
+$env:HTML='flash3.html'; $env:OUT='frames-flash3'
+node src-flash3/dump-cuts.mjs              # 导出镜头切点 cuts-flash3.json
+node src-flash3/render-flash.mjs full      # 输出 frames-flash3/f_%05d.jpg（3600 帧）
+node src-flash3/synth-flash3.mjs           # 输出 bgm-flash3.wav
+& (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 30 -i frames-flash3\f_%05d.jpg -i bgm-flash3.wav `
+  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -r 30 -c:a aac -b:a 192k -shortest -movflags +faststart out.mp4
+```
+
+单帧校对：`node src-flash3/render-flash.mjs preview 19.5 43.5 70.8 113.5 119`（输出 `preview-flash/t_*.jpg`）。
