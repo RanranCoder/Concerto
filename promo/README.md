@@ -34,3 +34,22 @@ node src/synth.mjs
 
 单帧校对：`node src/render.mjs preview 26 35.2 44`（输出 `preview/t_*.jpg`）。
 配乐为 `src/synth.mjs` 纯代码合成（C 大调、96 BPM、pad + 琶音 + bass + 轻鼓 + 交互音效），无版权风险，可直接修改参数重生成。
+
+# 协奏 Concerto · 快闪宣传片（第二支）
+
+- 成片：`协奏Concerto-快闪宣传片.mp4`（1920×1080 / 30fps / 62s / H.264 + AAC，含原创配乐）
+- **不使用任何项目截图**：52 个镜头全部由 `src-flash/flash.html` 用 CSS / SVG 原生绘制（品牌蓝 `#1668DC`、青柠 `#C7F36B`、深底 `#070D1A`），快闪节奏 + 白闪转场。
+- 叙事：开场 → 产品能力（活动全流程 / Word 策划书 / 甘特图 / 座位表 / 扫码签到 / 排班考勤 / 组织树 / 知识库 / 通知中心）→ ①交互 → ②执行 → ③结果 → 技术底座 → 结尾 Slogan。
+- 配乐：`src-flash/synth-flash.mjs` 纯代码合成，120 BPM（每拍 0.5s，镜头切点全部落在拍点上），含切点卡点、段落重音、点击与完成音效。
+
+## 重新生成
+
+```powershell
+npm install playwright-core ffmpeg-static @fontsource/noto-sans-sc
+node src-flash/render-flash.mjs full        # 输出 frames-flash/f_%05d.jpg（1860 帧）
+node src-flash/synth-flash.mjs              # 输出 bgm-flash.wav
+& (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 30 -i frames-flash\f_%05d.jpg -i bgm-flash.wav `
+  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart out.mp4
+```
+
+单帧校对：`node src-flash/render-flash.mjs preview 26 35.2 44`（输出 `preview-flash/t_*.jpg`）。
