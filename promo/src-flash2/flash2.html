@@ -1,0 +1,1081 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>协奏 Concerto · 快闪宣传片 II</title>
+<style>
+@import url('./node_modules/@fontsource/noto-sans-sc/900.css');
+@import url('./node_modules/@fontsource/noto-sans-sc/700.css');
+@import url('./node_modules/@fontsource/noto-sans-sc/500.css');
+
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#000}
+#stage{position:relative;width:1920px;height:1080px;overflow:hidden;background:#070D1A}
+#shots{position:absolute;inset:0}
+.shot{position:absolute;inset:0;overflow:hidden;transform-origin:50% 50%;display:none}
+.fill{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:0 120px}
+.fill.c{align-items:center;text-align:center}
+.cn{font-family:'Noto Sans SC','Microsoft YaHei',sans-serif;font-weight:900}
+.cn7{font-family:'Noto Sans SC','Microsoft YaHei',sans-serif;font-weight:700}
+.cn5{font-family:'Noto Sans SC','Microsoft YaHei',sans-serif;font-weight:500}
+.num{font-family:'Bahnschrift','Arial Black','Noto Sans SC',sans-serif;font-weight:700;font-stretch:75%}
+.h1{line-height:1.04;letter-spacing:-.01em}
+.tag{font-size:34px;letter-spacing:.2em;font-weight:700;margin-bottom:26px}
+.sub{font-size:44px;font-weight:500;margin-top:26px}
+.chip{display:inline-flex;align-items:center;height:104px;padding:0 46px;border-radius:26px;font-size:54px;font-weight:700;border:3px solid rgba(255,255,255,.28)}
+.row{display:flex;gap:22px;flex-wrap:wrap}
+[data-a="grow"]{transform-origin:left center}
+[data-a="growy"]{transform-origin:center bottom}
+[data-a="pop"]{transform-origin:center center}
+[data-a="slam"]{transform-origin:center center}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+#fade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+#hud{position:absolute;inset:0;pointer-events:none;color:#fff}
+#hud .tl{position:absolute;left:64px;top:48px;display:flex;align-items:center;gap:16px;font-size:30px}
+#hud .tr{position:absolute;right:64px;top:44px;display:flex;gap:12px}
+#hud .pill{height:52px;padding:0 22px;border-radius:26px;display:flex;align-items:center;font-size:26px;font-weight:700;border:2px solid currentColor;opacity:.42}
+#hud .bl{position:absolute;left:64px;bottom:46px;display:flex;align-items:center;gap:20px;font-size:26px;font-weight:700;letter-spacing:.14em}
+#hud .bl .idx{opacity:.5;font-family:'Bahnschrift',sans-serif;letter-spacing:.06em}
+#hud .bar{position:absolute;left:64px;right:64px;bottom:30px;height:4px;background:rgba(128,128,128,.28);border-radius:2px;overflow:hidden}
+#hud .bar i{display:block;height:100%;width:0;background:#1668DC}
+#cursor{position:absolute;left:0;top:0;width:64px;height:64px;opacity:0;pointer-events:none}
+.ring{position:absolute;inset:0;border-radius:50%;border:5px solid #C7F36B;opacity:0}
+.node{display:flex;align-items:center;justify-content:center;height:96px;padding:0 44px;border-radius:22px;font-size:46px;font-weight:700;background:#1668DC;color:#fff}
+.phone{width:404px;height:812px;border-radius:66px;border:8px solid #fff;padding:16px;background:#0B1324;box-shadow:0 40px 90px rgba(0,0,0,.5)}
+.phone .screen{width:100%;height:100%;border-radius:50px;background:#F4F7FB;overflow:hidden;position:relative;display:flex;flex-direction:column}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="shots"></div>
+  <div id="flash"></div>
+  <div id="fade"></div>
+  <div id="hud">
+    <div class="tl"><span id="hudlogo"></span><span class="cn">协奏</span><span class="num" style="letter-spacing:.04em">Concerto</span></div>
+    <div class="tr">
+      <span class="pill cn7">序章</span><span class="pill num">I</span><span class="pill num">II</span><span class="pill num">III</span><span class="pill num">IV</span><span class="pill cn7">幕后</span><span class="pill cn7">尾声</span>
+    </div>
+    <div class="bl"><span class="cn7" id="sec">序章</span><span class="idx" id="idx">01/78</span></div>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+  <svg id="cursor" viewBox="0 0 64 64"><path d="M10 6 L10 50 L22 39 L31 58 L40 54 L31 36 L47 36 Z" fill="#fff" stroke="#0B1324" stroke-width="4" stroke-linejoin="round"/></svg>
+</div>
+
+<script>
+const DURATION = 96, FPS = 30;
+const NAVY='#070D1A', BLUE='#1668DC', LIME='#C7F36B', WHITE='#fff', INK='#0B1324', MUTE='#8FA3C0', DARK='#5A6B85', GREEN='#3DDC84', ORANGE='#FF8A5B';
+
+const note = (size, c1='#fff', c2='#C7F36B') => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+<ellipse cx="24" cy="76" rx="17" ry="12.5" transform="rotate(-18 24 76)" fill="${c1}"/>
+<rect x="35" y="20" width="7.5" height="56" fill="${c1}"/>
+<ellipse cx="68" cy="64" rx="17" ry="12.5" transform="rotate(-18 68 64)" fill="${c2}"/>
+<rect x="79" y="8" width="7.5" height="56" fill="${c1}"/>
+<path d="M35 20 L86.5 8 L86.5 24 L35 36 Z" fill="${c1}"/></svg>`;
+const noteHud = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+<ellipse cx="24" cy="76" rx="17" ry="12.5" transform="rotate(-18 24 76)" fill="currentColor"/>
+<rect x="35" y="20" width="7.5" height="56" fill="currentColor"/>
+<ellipse cx="68" cy="64" rx="17" ry="12.5" transform="rotate(-18 68 64)" fill="#1668DC"/>
+<rect x="79" y="8" width="7.5" height="56" fill="currentColor"/>
+<path d="M35 20 L86.5 8 L86.5 24 L35 36 Z" fill="currentColor"/></svg>`;
+const arrow = (size, color) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none"><path d="M12 50 H78 M56 26 L82 50 L56 74" stroke="${color}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const check = (size, color, w=12) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none"><path d="M22 54 L42 74 L80 30" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const lock = (size, color) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none"><rect x="18" y="44" width="64" height="46" rx="10" fill="${color}"/><path d="M32 44 V32 C32 20 40 12 50 12 C60 12 68 20 68 32 V44" stroke="${color}" stroke-width="11" stroke-linecap="round" fill="none"/></svg>`;
+
+const staff = (top, gap, color, d0=0.05, step=0.05, dur='.5') => `<div style="position:absolute;left:0;right:0;top:${top}px;height:${gap*4}px">
+  ${[0,1,2,3,4].map(i=>`<div data-a="grow" data-d="${d0+i*step}" data-dur="${dur}" style="position:absolute;left:0;right:0;top:${i*gap}px;height:3px;background:${color}"></div>`).join('')}
+</div>`;
+
+const qr = (n, cell, fg, bg) => {
+  let s = 7; const r = () => { s = (s*16807)%2147483647; return s/2147483647; };
+  const f = 5;
+  let h = `<div style="display:grid;grid-template-columns:repeat(${n},${cell}px);background:${bg};padding:${Math.round(cell*0.6)}px;border-radius:${Math.round(cell*0.7)}px">`;
+  for (let y=0;y<n;y++) for (let x=0;x<n;x++){
+    const inF = (x<f&&y<f)||(x>=n-f&&y<f)||(x<f&&y>=n-f);
+    let on;
+    if (inF){
+      const cx = x<f ? 2 : n-3, cy = y<f ? 2 : n-3;
+      const m = Math.max(Math.abs(x-cx), Math.abs(y-cy));
+      on = m === 2 || m === 0;
+    } else on = r() > 0.5;
+    h += `<div style="width:${cell}px;height:${cell}px;background:${on?fg:'transparent'}"></div>`;
+  }
+  return h + '</div>';
+};
+
+const SHOTS = [];
+const add = (t0, t1, bg, html, upd, opt={}) => SHOTS.push({ t0, t1, bg, html, upd, ...opt });
+
+/* 乐章标题卡 */
+const moveCard = (t0, roman, name, sub) => add(t0, t0+1.5, NAVY, `
+<div data-a="pop" data-d="0.15" style="position:absolute;right:110px;top:150px"><div style="opacity:.14">${note(400, '#fff', LIME)}</div></div>
+<div class="fill">
+  <div class="num" data-a="slam" style="font-size:150px;color:${LIME};letter-spacing:.08em;line-height:1">${roman}</div>
+  <div data-a="grow" data-d="0.1" data-dur=".4" style="width:220px;height:10px;background:${LIME};border-radius:5px;margin:26px 0 30px"></div>
+  <div class="cn h1" data-a="slam" data-d="0.12" style="font-size:184px;color:#fff">${name}</div>
+  <div class="cn5" data-a="up" data-d="0.35" style="font-size:46px;color:${MUTE};margin-top:30px;letter-spacing:.06em">${sub}</div>
+</div>`);
+
+/* ============ 序章 · 调音 (0–8) ============ */
+add(0, 1.5, NAVY, `
+${staff(300, 58, 'rgba(255,255,255,.13)')}
+<div class="cn h1" data-a="slam" style="position:absolute;left:110px;top:150px;font-size:420px;color:#fff">协奏</div>
+<div data-a="pop" data-d="0.22" style="position:absolute;right:150px;top:230px">${note(440)}</div>
+<div class="num" data-a="clip" data-d="0.45" data-dur=".5" style="position:absolute;left:130px;top:690px;font-size:104px;letter-spacing:.4em;color:${LIME}">CONCERTO</div>
+<div class="cn5" data-a="up" data-d="0.7" style="position:absolute;left:134px;top:850px;font-size:40px;letter-spacing:.3em;color:${MUTE}">PRODUCT FILM · 2026</div>
+`);
+
+add(1.5, 3.0, BLUE, `
+<div id="mq1" class="num" style="position:absolute;left:-200px;top:70px;font-size:200px;color:rgba(255,255,255,.1);white-space:nowrap">CONCERTO · 协奏 · CONCERTO · 协奏 · CONCERTO · 协奏 ·</div>
+<div id="mq2" class="num" style="position:absolute;left:-900px;top:800px;font-size:200px;color:rgba(255,255,255,.1);white-space:nowrap">CONCERTO · 协奏 · CONCERTO · 协奏 · CONCERTO · 协奏 ·</div>
+<div class="fill c">
+  <div class="num" id="bigc" style="font-size:330px;color:#fff;line-height:1">CONCERTO</div>
+  <div data-a="grow" data-d="0.2" data-dur=".45" style="width:1200px;height:22px;background:${LIME};border-radius:11px;margin-top:36px"></div>
+  <div class="cn" data-a="up" data-d="0.35" style="font-size:64px;color:#fff;margin-top:44px;letter-spacing:.5em">协 奏</div>
+</div>
+`, (lt)=>{
+  document.getElementById('mq1').style.transform = `translateX(${-lt*180}px)`;
+  document.getElementById('mq2').style.transform = `translateX(${lt*180}px)`;
+  document.getElementById('bigc').style.letterSpacing = (0.34*(1-Math.min(1,lt/0.5)))+'em';
+});
+
+add(3.0, 4.5, WHITE, `
+<div class="fill">
+  <div class="cn h1" data-a="clip" data-dur=".45" style="font-size:178px;color:${INK}">高校学生组织</div>
+  <div style="position:relative;margin-top:10px">
+    <div data-a="grow" data-d="0.18" data-dur=".45" style="position:absolute;left:-18px;right:-18px;bottom:14px;height:96px;background:${LIME};border-radius:10px"></div>
+    <div class="cn h1" data-a="clip" data-d="0.12" data-dur=".45" style="position:relative;font-size:178px;color:${INK}">智能工作台</div>
+  </div>
+  <div class="cn5" data-a="up" data-d="0.5" style="font-size:42px;color:${DARK};margin-top:56px;letter-spacing:.06em">Student Organization Intelligent Workspace</div>
+</div>
+`);
+
+add(4.5, 5.0, LIME, `<div class="fill c"><div class="num" data-a="slam" style="font-size:520px;color:${INK};line-height:.9">1</div><div class="cn h1" data-a="slam" data-d="0.05" style="font-size:150px;color:${INK}">个工作区</div></div>`);
+add(5.0, 5.5, BLUE, `<div class="fill c"><div class="num" data-a="slam" style="font-size:520px;color:#fff;line-height:.9">6</div><div class="cn h1" data-a="slam" data-d="0.05" style="font-size:150px;color:#fff">大业务模块</div></div>`);
+add(5.5, 6.0, WHITE, `<div class="fill c"><div class="num" data-a="slam" style="font-size:520px;color:${BLUE};line-height:.9">6</div><div class="cn h1" data-a="slam" data-d="0.05" style="font-size:150px;color:${INK}">位专家 Agent</div></div>`);
+
+add(6.0, 8.0, NAVY, `
+${staff(820, 46, 'rgba(255,255,255,.14)', 0.2, 0.06)}
+${[[300,2,LIME],[560,0,'#fff'],[820,3,LIME],[1080,1,'#fff'],[1340,2,LIME],[1560,0,'#fff']].map((n,i)=>`
+<div data-a="pop" data-d="${0.5+i*0.12}" style="position:absolute;left:${n[0]}px;top:${820+n[1]*46-24}px;width:60px;height:46px;border-radius:50%;background:${n[2]};transform:rotate(-18deg)"></div>`).join('')}
+<div class="fill" style="padding-bottom:200px">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">如果组织工作，</div>
+  <div class="cn h1" data-a="slam" data-d="0.25" style="font-size:230px;color:${LIME};margin-top:10px">像一场协奏？</div>
+</div>
+`);
+
+/* ============ 第一乐章 · 散落的音符 (8–26) ============ */
+add(8.0, 9.0, WHITE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${BLUE}">散落的音符 · 01</div>
+    <div class="cn h1" data-a="slam" style="font-size:150px;color:${INK}">群聊里的通知</div>
+    <div class="cn5" data-a="up" data-d="0.15" style="font-size:44px;color:${DARK};margin-top:22px">「@所有人，明天几点集合？」</div>
+  </div>
+  <div style="width:640px;display:flex;flex-direction:column;gap:20px">
+    ${[['明天几点集合？',0],['收到，我看看',1],['最新版表格发我',0]].map((b,i)=>`
+    <div data-a="pop" data-d="${0.1+i*0.09}" style="align-self:${b[1]?'flex-end':'flex-start'};max-width:82%;padding:26px 34px;border-radius:${b[1]?'34px 34px 8px 34px':'34px 34px 34px 8px'};background:${b[1]?BLUE:'#EEF3FA'};color:${b[1]?'#fff':INK};font-size:40px" class="cn7">${b[0]}</div>`).join('')}
+  </div>
+</div>
+`);
+
+add(9.0, 10.0, NAVY, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">散落的音符 · 02</div>
+    <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">表格里的排班</div>
+    <div class="cn5" data-a="up" data-d="0.15" style="font-size:44px;color:${MUTE};margin-top:22px">改了一版，又改一版</div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(5,104px);gap:14px">
+    ${Array.from({length:20},(_,i)=>{const on=((i*5+2)%7)<3;return `<div data-a="pop" data-d="${0.06+i*0.015}" style="width:104px;height:84px;border-radius:16px;background:${on?LIME:'rgba(255,255,255,.12)'}"></div>`}).join('')}
+  </div>
+</div>
+`);
+
+add(10.0, 11.0, BLUE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">散落的音符 · 03</div>
+    <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">文档里的策划</div>
+    <div class="cn5" data-a="up" data-d="0.15" style="font-size:44px;color:rgba(255,255,255,.85);margin-top:22px">写完，还要再排版</div>
+  </div>
+  <div style="position:relative;width:420px;height:500px;border-radius:26px;background:#fff;padding:42px">
+    <div style="width:60%;height:26px;border-radius:13px;background:${INK}"></div>
+    ${[0,1,2,3,4,5,6,7].map(i=>`<div data-a="grow" data-d="${0.12+i*0.035}" style="height:18px;border-radius:9px;background:${i%3===2?'#E3EAF4':'#CBD6E6'};margin-top:${i===0?36:22}px;width:${[100,92,96,70,100,88,60,94][i]}%"></div>`).join('')}
+  </div>
+</div>
+`);
+
+add(11.0, 12.0, LIME, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${INK}">散落的音符 · 04</div>
+    <div class="cn h1" data-a="slam" style="font-size:150px;color:${INK}">二维码里的签到</div>
+    <div class="cn5" data-a="up" data-d="0.15" style="font-size:44px;color:${INK};opacity:.78;margin-top:22px">名单在群里，签到在纸上</div>
+  </div>
+  <div data-a="pop" data-d="0.1" style="flex:none">${qr(11, 38, INK, '#fff')}</div>
+</div>
+`);
+
+add(12.0, 13.0, WHITE, `
+<div class="fill c">
+  <div class="tag cn" data-a="up" style="color:${BLUE}">散落的音符 · 05</div>
+  <div class="cn h1" data-a="slam" style="font-size:190px;color:${INK}">对不上的版本</div>
+  <div class="row" style="justify-content:center;margin-top:50px">
+    ${['最终版','最终版 2','真的最终版'].map((t,i)=>`<span class="chip cn" data-a="pop" data-d="${0.12+i*0.1}" style="height:96px;font-size:46px;color:${INK};border-color:#C3D0E2">${t}</span>`).join('')}
+  </div>
+</div>
+`);
+
+add(13.0, 14.5, NAVY, `
+${[[150,170,LIME],[1780,200,'#fff'],[130,930,LIME],[1790,900,'#fff'],[820,150,LIME],[1010,960,'#fff'],[420,250,'#fff'],[1500,960,LIME]].map((d,i)=>`
+<div data-a="pop" data-d="${0.05+i*0.05}" style="position:absolute;left:${d[0]}px;top:${d[1]}px;width:56px;height:42px;border-radius:50%;background:${d[2]};opacity:.5;transform:rotate(${i*37}deg)"></div>`).join('')}
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:210px;color:#fff">工作，</div>
+  <div class="cn h1" data-a="slam" data-d="0.15" style="font-size:250px;color:${LIME};margin-top:6px">散落在各处</div>
+</div>
+`);
+
+add(14.5, 16.0, BLUE, `
+${staff(700, 56, 'rgba(255,255,255,.3)', 0.1, 0.05)}
+${[[300,3],[470,1],[640,2],[810,0],[980,2],[1150,3]].map((n,i)=>`
+<div data-a="pop" data-d="${0.35+i*0.09}" style="position:absolute;left:${n[0]}px;top:${700+n[1]*56-28}px;width:74px;height:56px;border-radius:50%;background:${i%2?LIME:'#fff'};transform:rotate(-18deg)"></div>`).join('')}
+<div class="fill" style="padding-bottom:250px">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">把它们，</div>
+  <div class="cn h1" data-a="slam" data-d="0.18" style="font-size:190px;color:${LIME};margin-top:8px">谱进同一份总谱</div>
+</div>
+`);
+
+add(16.0, 17.5, NAVY, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">活动 · 全流程</div>
+  <div class="cn h1" data-a="slam" style="font-size:156px;color:#fff">活动全流程</div>
+  <div class="row" style="margin-top:54px;max-width:1700px">
+    ${['立项','策划','送审','甘特图','议程','座位','评分','签到'].map((t,i)=>`<span class="chip cn" data-a="pop" data-d="${0.15+i*0.06}" style="color:#fff;height:98px;font-size:50px;padding:0 38px">${t}</span>`).join('')}
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.7" style="color:${MUTE}">从立项到签到，一条链路走完</div>
+</div>
+`);
+
+add(17.5, 18.5, WHITE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:90px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${BLUE}">活动 · 策划书</div>
+    <div class="cn h1" data-a="slam" style="font-size:176px;color:${INK}">Word 策划书</div>
+    <div class="sub cn5" data-a="up" data-d="0.15" style="color:${DARK}">原生 DOCX 编辑 · 写完即送审</div>
+  </div>
+  <div data-a="pop" data-d="0.1" style="position:relative;width:420px;height:520px;border-radius:26px;background:#fff;border:3px solid #D8E1EE;box-shadow:0 30px 70px rgba(11,19,36,.14);padding:44px">
+    <div style="width:60%;height:26px;border-radius:13px;background:${INK}"></div>
+    ${[0,1,2,3,4,5,6,7,8].map(i=>`<div data-a="grow" data-d="${0.2+i*0.04}" style="height:18px;border-radius:9px;background:${i%3===2?'#E3EAF4':'#CBD6E6'};margin-top:${i===0?38:22}px;width:${[100,92,96,70,100,88,60,94,48][i]}%"></div>`).join('')}
+    <div data-a="pop" data-d="0.35" style="position:absolute;right:-46px;top:-34px;height:92px;padding:0 34px;border-radius:46px;background:${LIME};color:${INK};font-size:44px;font-weight:900;display:flex;align-items:center;transform:rotate(8deg)">送审</div>
+  </div>
+</div>
+`);
+
+add(18.5, 19.5, NAVY, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">活动 · 任务协作</div>
+  <div class="cn h1" data-a="slam" style="font-size:156px;color:#fff">甘特图分工</div>
+  <div style="margin-top:44px;width:1680px;position:relative">
+    ${[['策划',4,26,BLUE],['物料',18,22,LIME],['宣传',30,30,BLUE],['场地',48,20,LIME],['签到',66,24,BLUE]].map((r,i)=>`
+    <div style="display:flex;align-items:center;height:70px">
+      <div class="cn7" style="width:190px;font-size:40px;color:${MUTE}">${r[0]}</div>
+      <div style="position:relative;flex:1;height:46px;border-radius:12px;background:rgba(255,255,255,.06)">
+        <div data-a="grow" data-d="${0.15+i*0.07}" data-dur=".45" style="position:absolute;left:${r[1]}%;width:${r[2]}%;top:0;bottom:0;border-radius:12px;background:${r[3]}"></div>
+      </div>
+    </div>`).join('')}
+    <div data-a="growy" data-d="0.1" style="position:absolute;left:722px;top:0;bottom:0;width:3px;background:${LIME};opacity:.7"></div>
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.4" style="color:${MUTE}">任务 · 负责人 · 截止时间，一图对齐</div>
+</div>
+`);
+
+add(19.5, 20.5, BLUE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">活动 · 现场组织</div>
+    <div class="cn h1" data-a="slam" style="font-size:196px;color:#fff">座位表</div>
+    <div class="sub cn5" data-a="up" data-d="0.15" style="color:rgba(255,255,255,.82)">排座 · 名单 · 现场对应</div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(8,66px);gap:16px">
+    ${Array.from({length:40},(_,i)=>{const on=((i*7+3)%11)<7;return `<div data-a="pop" data-d="${0.08+i*0.012}" style="width:66px;height:66px;border-radius:15px;background:${on?LIME:'rgba(255,255,255,.22)'}"></div>`}).join('')}
+  </div>
+</div>
+`);
+
+add(20.5, 21.5, LIME, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:90px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${INK}">活动 · 签到</div>
+    <div class="cn h1" data-a="slam" style="font-size:176px;color:${INK}">二维码签到</div>
+    <div class="sub cn5" data-a="up" data-d="0.15" style="color:${INK};opacity:.75">扫码即签 · 实时统计</div>
+  </div>
+  <div style="position:relative;flex:none">
+    ${qr(11, 40, INK, '#fff')}
+    <div id="scan" style="position:absolute;left:20px;right:20px;top:20px;height:6px;background:${BLUE};border-radius:3px;box-shadow:0 0 26px ${BLUE}"></div>
+  </div>
+</div>
+`, (lt,p,el)=>{ el.querySelector('#scan').style.transform = `translateY(${Math.sin(lt*5.2)*200+200}px)`; });
+
+add(21.5, 23.0, NAVY, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">排班考勤</div>
+  <div class="cn h1" data-a="slam" style="font-size:156px;color:#fff">排班考勤</div>
+  <div style="display:flex;align-items:center;margin-top:64px">
+    ${['课表导入','无课表','共同空闲','自动排班','考勤'].map((t,i)=>`
+      <div data-a="pop" data-d="${0.15+i*0.14}" style="display:flex;align-items:center">
+        <div style="height:150px;padding:0 40px;border-radius:28px;background:${i===4?LIME:'rgba(255,255,255,.08)'};border:3px solid ${i===4?LIME:'rgba(255,255,255,.28)'};display:flex;flex-direction:column;justify-content:center;align-items:center;min-width:210px">
+          <div class="num" style="font-size:32px;color:${i===4?INK:LIME};opacity:.85">0${i+1}</div>
+          <div class="cn" style="font-size:52px;color:${i===4?INK:'#fff'};margin-top:6px">${t}</div>
+        </div>
+        ${i<4?`<div data-a="grow" data-d="${0.25+i*0.14}" style="width:60px;height:5px;background:${LIME};margin:0 6px"></div>`:''}
+      </div>`).join('')}
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.9" style="color:${MUTE}">从课表到考勤，环环相扣</div>
+</div>
+`);
+
+add(23.0, 24.0, WHITE, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${BLUE}">成员与权限</div>
+  <div class="cn h1" data-a="slam" style="font-size:156px;color:${INK}">成员与权限</div>
+  <div style="display:flex;align-items:flex-start;gap:80px;margin-top:46px">
+    <div style="display:flex;flex-direction:column;align-items:center">
+      <div class="node cn" data-a="pop" style="height:100px;font-size:50px">党建办公室</div>
+      <div data-a="grow" data-d="0.2" style="width:760px;height:3px;background:#C3D0E2"></div>
+      <div style="display:flex;gap:44px">
+        ${['部长','成员','成员'].map((t,i)=>`<div style="display:flex;flex-direction:column;align-items:center">
+          <div data-a="growy" data-d="${0.22+i*0.05}" style="width:3px;height:40px;background:#C3D0E2"></div>
+          <div class="node cn" data-a="pop" data-d="${0.26+i*0.06}" style="height:92px;font-size:44px;background:${i===0?BLUE:'#EAF0F8'};color:${i===0?'#fff':INK}">${t}</div>
+        </div>`).join('')}
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:20px;padding-top:8px">
+      ${['组织树 · 名册','批量开户','角色权限'].map((t,i)=>`<div class="cn7" data-a="left" data-d="${0.3+i*0.08}" style="font-size:42px;color:${INK};display:flex;align-items:center;gap:18px"><span style="width:16px;height:16px;border-radius:8px;background:${BLUE}"></span>${t}</div>`).join('')}
+      <div class="cn" data-a="pop" data-d="0.6" style="margin-top:14px;height:86px;padding:0 36px;border-radius:43px;background:${LIME};color:${INK};font-size:42px;display:flex;align-items:center">预览后发布</div>
+    </div>
+  </div>
+</div>
+`);
+
+add(24.0, 25.0, BLUE, `
+<div id="m1" class="cn" style="position:absolute;left:-300px;top:90px;font-size:190px;color:rgba(255,255,255,.16);white-space:nowrap">推文 · 新闻稿 · 材料 · 模板 · 推文 · 新闻稿 · 材料 · 模板 ·</div>
+<div id="m2" class="cn" style="position:absolute;left:-1400px;top:760px;font-size:190px;color:rgba(255,255,255,.16);white-space:nowrap">素拓加分 · 公告 · 归档 · 检索 · 素拓加分 · 公告 · 归档 · 检索 ·</div>
+<div class="fill c">
+  <div class="tag cn" data-a="up" style="color:${LIME}">内容与档案</div>
+  <div class="cn h1" data-a="slam" style="font-size:210px;color:#fff">内容与档案</div>
+  <div class="sub cn5" data-a="up" data-d="0.2" style="color:rgba(255,255,255,.85)">写、存、查、归档，一个地方</div>
+</div>
+`, (lt)=>{
+  document.getElementById('m1').style.transform = `translateX(${-lt*260}px)`;
+  document.getElementById('m2').style.transform = `translateX(${lt*260}px)`;
+});
+
+add(25.0, 25.5, NAVY, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:250px;color:#fff">通知中心</div>
+  <div class="cn5" data-a="up" data-d="0.1" style="font-size:52px;color:${MUTE};margin-top:24px">任务 · 审核 · 截止，主动找到你</div>
+</div>
+`);
+add(25.5, 26.0, WHITE, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:250px;color:${INK}">知识库</div>
+  <div class="cn5" data-a="up" data-d="0.1" style="font-size:52px;color:${DARK};margin-top:24px">制度 · 资料 · 引用可回查</div>
+</div>
+`);
+
+/* ============ 第二乐章 · 指挥与六个声部 (26–50) ============ */
+moveCard(26.0, 'MOVEMENT II', '指挥与六个声部', 'Concerto Agent · 多 Agent 协作');
+
+add(27.5, 29.5, WHITE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div data-a="pop" style="flex:none">${note(330, BLUE, LIME)}</div>
+  <div>
+    <div class="tag cn" data-a="up" style="color:${BLUE}">内置 AI 助手</div>
+    <div class="num" data-a="slam" style="font-size:150px;color:${INK};line-height:1">Concerto Agent</div>
+    <div class="cn5" data-a="up" data-d="0.35" style="font-size:50px;color:${DARK};margin-top:34px">把资料、人员和安排，连成可以推进的工作</div>
+  </div>
+</div>
+`);
+
+add(29.5, 30.0, BLUE, `<div class="fill c"><div class="tag cn" data-a="up" style="color:${LIME}">模式 01</div><div class="cn h1" data-a="slam" style="font-size:230px;color:#fff">标准模式</div><div class="cn5" data-a="up" data-d="0.1" style="font-size:52px;color:rgba(255,255,255,.88);margin-top:24px">读写皆可 · 全流程推进</div></div>`);
+add(30.0, 30.5, WHITE, `<div class="fill c"><div class="tag cn" data-a="up" style="color:${BLUE}">模式 02</div><div class="cn h1" data-a="slam" style="font-size:230px;color:${INK}">只读模式</div><div class="cn5" data-a="up" data-d="0.1" style="font-size:52px;color:${DARK};margin-top:24px">只查不改 · 安全浏览</div></div>`);
+add(30.5, 31.0, LIME, `<div class="fill c"><div class="tag cn" data-a="up" style="color:${INK}">模式 03</div><div class="cn h1" data-a="slam" style="font-size:230px;color:${INK}">资料问答</div><div class="cn5" data-a="up" data-d="0.1" style="font-size:52px;color:${INK};opacity:.8;margin-top:24px">基于制度与历史文档作答</div></div>`);
+
+add(31.0, 32.5, NAVY, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">标准模式下</div>
+  <div class="cn h1" data-a="slam" data-d="0.15" style="font-size:190px;color:${LIME};margin-top:10px">自动升级为多 Agent 协作</div>
+  <div class="row" data-a="up" data-d="0.45" style="justify-content:center;margin-top:50px">
+    <span class="chip cn" style="height:92px;font-size:44px;color:${INK};background:${LIME};border-color:${LIME}">✓ 自动协作</span>
+    <span class="chip cn" style="height:92px;font-size:44px;color:#fff">无需手动指派</span>
+  </div>
+</div>
+`);
+
+add(32.5, 33.5, BLUE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:90px">
+  <div style="flex:none;text-align:center">
+    <div class="num" data-a="slam" style="font-size:380px;color:#fff;line-height:.86">1</div>
+    <div class="cn" data-a="up" data-d="0.1" style="font-size:76px;color:${LIME};margin-top:10px">位指挥</div>
+  </div>
+  <div style="flex:1">
+    <div class="cn h1" data-a="slam" data-d="0.08" style="font-size:210px;color:#fff">协调者</div>
+    <div class="cn5" data-a="up" data-d="0.25" style="font-size:50px;color:rgba(255,255,255,.9);margin-top:26px;line-height:1.5">意图理解 · 任务分解<br>选择专家 · 汇总裁决</div>
+  </div>
+</div>
+`);
+
+const EXPERTS6 = [
+  ['01','检索专家','查询业务数据与知识库'],
+  ['02','策划专家','活动策划与策划书'],
+  ['03','文书专家','推文 / 新闻稿 / 公告'],
+  ['04','排班专家','排班与任务分解'],
+  ['05','事务专家','批量事务 · 须确认门禁'],
+  ['06','审查专家','质量 / 事实 / 合规审查'],
+];
+add(33.5, 35.0, NAVY, `
+<div class="fill">
+  <div style="display:flex;align-items:flex-end;gap:40px">
+    <div class="num" data-a="slam" style="font-size:300px;color:${LIME};line-height:.86">6</div>
+    <div class="cn h1" data-a="slam" data-d="0.1" style="font-size:170px;color:#fff;line-height:1.1">位专家</div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:56px">
+    ${EXPERTS6.map((e,i)=>`
+    <div data-a="pop" data-d="${0.25+i*0.07}" style="height:150px;border-radius:26px;background:rgba(255,255,255,.08);border:3px solid rgba(255,255,255,.2);display:flex;align-items:center;gap:24px;padding:0 34px">
+      <span class="num" style="font-size:52px;color:${LIME}">${e[0]}</span>
+      <span class="cn" style="font-size:60px;color:#fff">${e[1]}</span>
+    </div>`).join('')}
+  </div>
+</div>
+`);
+
+const expertShot = (t0, i) => {
+  const e = EXPERTS6[i];
+  const bg = [BLUE, NAVY, WHITE, LIME, BLUE, NAVY][i];
+  const light = bg===WHITE || bg===LIME;
+  const fg = light ? INK : '#fff';
+  const acc = bg===LIME ? INK : (bg===WHITE ? BLUE : LIME);
+  add(t0, t0+1.0, bg, `
+  <div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+    <div style="flex:none;text-align:center">
+      <div class="num" data-a="slam" style="font-size:300px;color:${acc};line-height:.9">${e[0]}</div>
+      <div class="cn7" data-a="up" data-d="0.08" style="font-size:36px;color:${fg};opacity:.7;letter-spacing:.3em;margin-top:10px">声部</div>
+    </div>
+    <div style="flex:1">
+      <div class="cn h1" data-a="slam" data-d="0.04" style="font-size:230px;color:${fg}">${e[1]}</div>
+      <div class="cn5" data-a="up" data-d="0.16" style="font-size:54px;color:${fg};opacity:.82;margin-top:20px">${e[2]}</div>
+    </div>
+    <div data-a="pop" data-d="0.08" style="flex:none">${note(250, acc, acc)}</div>
+  </div>`);
+};
+for (let i=0;i<6;i++) expertShot(35.0+i, i);
+
+add(41.0, 42.5, WHITE, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:160px;color:${INK}">按任务需要</div>
+  <div class="cn h1" data-a="slam" data-d="0.15" style="font-size:220px;color:${BLUE};margin-top:8px">自动调度专家</div>
+  <div class="cn5" data-a="up" data-d="0.45" style="font-size:46px;color:${DARK};margin-top:40px">不是六个孤立的助手，而是一支乐团</div>
+</div>
+`);
+
+add(42.5, 44.0, BLUE, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">协作 · 编排</div>
+  <div class="cn h1" data-a="slam" style="font-size:128px;color:#fff">指挥 → 声部 → 成果</div>
+  <div style="display:flex;align-items:center;gap:26px;margin-top:60px">
+    <div data-a="pop" style="flex:none;width:300px;height:250px;border-radius:30px;background:#fff;display:flex;flex-direction:column;justify-content:center;align-items:center">
+      <div class="cn" style="font-size:60px;color:${INK}">协调者</div>
+      <div class="cn5" style="font-size:30px;color:${DARK};margin-top:10px">分解 · 调度</div>
+    </div>
+    <div data-a="grow" data-d="0.15" data-dur=".35" style="flex:none;width:70px;height:6px;background:${LIME};border-radius:3px"></div>
+    <div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:18px">
+      ${EXPERTS6.map((e,i)=>`
+      <div data-a="pop" data-d="${0.2+i*0.06}" style="height:116px;border-radius:22px;background:${INK};display:flex;align-items:center;justify-content:center">
+        <span class="cn" style="font-size:44px;color:#fff">${e[1]}</span>
+      </div>`).join('')}
+    </div>
+    <div data-a="grow" data-d="0.55" data-dur=".35" style="flex:none;width:70px;height:6px;background:${LIME};border-radius:3px"></div>
+    <div data-a="pop" data-d="0.6" style="flex:none;width:300px;height:250px;border-radius:30px;background:${LIME};display:flex;flex-direction:column;justify-content:center;align-items:center">
+      <div class="cn" style="font-size:60px;color:${INK}">成果</div>
+      <div class="cn5" style="font-size:30px;color:${INK};opacity:.75;margin-top:10px">汇总 · 回执</div>
+    </div>
+  </div>
+</div>
+`);
+
+add(44.0, 45.5, WHITE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div data-a="slam" style="flex:none">${`<svg width="300" height="240" viewBox="0 0 330 260" fill="none">
+    <path d="M10 260 C10 130 60 40 150 10 L166 62 C110 86 92 130 92 168 L160 168 L160 260 Z" fill="${LIME}"/>
+    <path d="M180 260 C180 130 230 40 320 10 L336 62 C280 86 262 130 262 168 L330 168 L330 260 Z" fill="${LIME}"/></svg>`}</div>
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${BLUE}">知识库 · 引用</div>
+    <div class="cn h1" data-a="slam" style="font-size:190px;color:${INK}">引用可回查</div>
+    <div class="row" style="margin-top:40px">
+      ${['制度','策划书','公告','归档材料'].map((t,i)=>`<span class="chip cn" data-a="pop" data-d="${0.2+i*0.07}" style="height:88px;font-size:42px;color:${INK};border-color:#C3D0E2">${t}</span>`).join('')}
+    </div>
+  </div>
+</div>
+`);
+
+add(45.5, 47.0, NAVY, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">长期记忆</div>
+    <div class="cn h1" data-a="slam" style="font-size:190px;color:#fff">越用越懂你</div>
+    <div class="cn5" data-a="up" data-d="0.2" style="font-size:46px;color:${MUTE};margin-top:26px">个人长期记忆 · 在 Concerto Agent 中管理</div>
+  </div>
+  <div style="flex:none;display:flex;flex-direction:column;gap:22px;width:620px">
+    ${['你的偏好','常用口径','历史决定'].map((t,i)=>`
+    <div data-a="right" data-d="${0.12+i*0.1}" style="height:128px;border-radius:26px;background:rgba(255,255,255,.08);border:3px solid rgba(255,255,255,.2);display:flex;align-items:center;gap:26px;padding:0 36px">
+      <span style="width:22px;height:22px;border-radius:11px;background:${LIME}"></span>
+      <span class="cn" style="font-size:50px;color:#fff">${t}</span>
+    </div>`).join('')}
+  </div>
+</div>
+`);
+
+add(47.0, 48.5, BLUE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:80px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">过程区</div>
+    <div class="cn h1" data-a="slam" style="font-size:180px;color:#fff">过程可见</div>
+    <div class="cn5" data-a="up" data-d="0.15" style="font-size:46px;color:rgba(255,255,255,.85);margin-top:24px">每一步都在对话里</div>
+  </div>
+  <div style="flex:none;width:760px;display:flex;flex-direction:column;gap:20px">
+    ${[['思维链','#fff'],['执行步骤',LIME],['专家进度','#fff'],['审查结论',LIME]].map((t,i)=>`
+    <div data-a="left" data-d="${0.12+i*0.1}" style="height:112px;border-radius:24px;background:${INK};display:flex;align-items:center;gap:26px;padding:0 36px">
+      <span class="num" style="font-size:34px;color:${LIME}">0${i+1}</span>
+      <span class="cn" style="font-size:50px;color:${t[1]}">${t[0]}</span>
+    </div>`).join('')}
+  </div>
+</div>
+`);
+
+add(48.5, 50.0, LIME, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:180px;color:${INK}">能力清单</div>
+  <div class="cn h1" data-a="slam" data-d="0.14" style="font-size:150px;color:${INK};margin-top:10px">按你的权限开放</div>
+  <div data-a="pop" data-d="0.35" style="margin-top:44px;width:120px;height:120px;border-radius:60px;background:${INK};display:flex;align-items:center;justify-content:center">${lock(64, LIME)}</div>
+</div>
+`);
+
+/* ============ 第三乐章 · 排练 (50–70) ============ */
+moveCard(50.0, 'MOVEMENT III', '排练', '一句话 → 一场协作 → 一次确认');
+
+const TYPE_TEXT = '帮我准备第四十期培训班：策划、分工、排班';
+add(51.5, 54.5, NAVY, `
+<div class="fill c">
+  <div class="tag cn" data-a="up" style="color:${LIME}">CONCERTO AGENT</div>
+  <div class="row" data-a="up" data-d="0.1" style="justify-content:center;margin-bottom:40px">
+    <span class="chip cn" style="height:88px;font-size:42px;color:${INK};background:${LIME};border-color:${LIME}">标准模式</span>
+    <span class="chip cn" style="height:88px;font-size:42px;color:#fff">只读模式</span>
+    <span class="chip cn" style="height:88px;font-size:42px;color:#fff">资料问答</span>
+    <span class="chip cn" style="height:88px;font-size:42px;color:#fff;border-color:${LIME}">✓ 自动协作</span>
+  </div>
+  <div data-a="pop" data-d="0.2" style="width:1620px;height:220px;border-radius:40px;background:#fff;display:flex;align-items:center;padding:0 60px;box-shadow:0 34px 90px rgba(0,0,0,.45)">
+    <div class="cn7" id="typed" style="font-size:64px;color:${INK}"></div>
+    <div id="caret" style="width:7px;height:78px;background:${BLUE};margin-left:10px;border-radius:3px"></div>
+    <div style="margin-left:auto;width:124px;height:124px;border-radius:50%;background:${BLUE};display:flex;align-items:center;justify-content:center;flex:none">${arrow(70,'#fff')}</div>
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.5" style="color:${MUTE};font-size:36px">Enter 发送 · Shift+Enter 换行</div>
+</div>
+`, (lt,p,el)=>{
+  const n = Math.round(TYPE_TEXT.length * Math.max(0, Math.min(1, (lt-0.45)/1.9)));
+  el.querySelector('#typed').textContent = TYPE_TEXT.slice(0,n);
+  el.querySelector('#caret').style.opacity = (Math.floor(lt*3)%2===0 || (lt>0.45 && lt<2.35)) ? 1 : 0;
+});
+
+add(54.5, 55.0, BLUE, `
+<div class="fill c">
+  <div style="position:relative;width:420px;height:420px">
+    <div class="ring" id="r1"></div><div class="ring" id="r2"></div>
+    <div id="btn" style="position:absolute;inset:60px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center">${arrow(150,BLUE)}</div>
+  </div>
+  <div class="cn h1" data-a="slam" data-d="0.08" style="font-size:104px;color:#fff;margin-top:110px">发送</div>
+</div>
+`, (lt,p,el)=>{
+  const press = lt>0.12 && lt<0.26 ? 0.9 : 1;
+  el.querySelector('#btn').style.transform = `scale(${press})`;
+  ['#r1','#r2'].forEach((id,i)=>{
+    const q = Math.max(0, Math.min(1, (lt-0.1-i*0.09)/0.4));
+    const e = el.querySelector(id);
+    e.style.transform = `scale(${1+q*0.32})`;
+    e.style.opacity = q>0 && q<1 ? 1-q : 0;
+  });
+  setCursor(1180 - 220*Math.min(1,lt/0.2), 880 - 400*Math.min(1,lt/0.2), 1, 1);
+});
+
+add(55.0, 56.5, WHITE, `
+<div class="fill c">
+  <div class="tag cn" data-a="up" style="color:${BLUE}">协调者 · 任务分解</div>
+  <div class="cn h1" data-a="slam" style="font-size:180px;color:${INK}">需求被拆解</div>
+  <div class="row" style="justify-content:center;margin-top:56px;max-width:1640px">
+    ${['查资料','写策划','分任务','排班次','审一致性'].map((t,i)=>`<span class="chip cn" data-a="pop" data-d="${0.15+i*0.07}" style="height:98px;font-size:48px;padding:0 36px;color:${i===4?'#fff':INK};background:${i===4?BLUE:'#fff'};border-color:${i===4?BLUE:'#C3D0E2'}">${t}</span>`).join('')}
+  </div>
+  <div class="cn5" data-a="up" data-d="0.5" style="font-size:44px;color:${DARK};margin-top:46px">意图理解 · 任务分解 · 选择专家</div>
+</div>
+`);
+
+const RUN = [
+  ['检索专家','已完成','查资料与依据',GREEN],
+  ['策划专家','执行中','起草策划初稿',LIME],
+  ['文书专家','执行中','推文与公告',LIME],
+  ['排班专家','待确认','核对班次人员',ORANGE],
+  ['事务专家','待确认','批量事务清单',ORANGE],
+  ['审查专家','等待上游','核查一致合规',MUTE],
+];
+add(56.5, 59.0, NAVY, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">多 AGENT 协作</div>
+  <div class="cn h1" data-a="slam" style="font-size:132px;color:#fff">六位专家，各就各位</div>
+  <div style="display:flex;align-items:stretch;gap:24px;margin-top:52px">
+    ${RUN.map((e,i)=>`
+    <div data-a="up" data-d="${0.15+i*0.1}" style="flex:1;height:410px;border-radius:30px;background:rgba(255,255,255,.07);border:3px solid rgba(255,255,255,.18);padding:30px;display:flex;flex-direction:column">
+      <div style="width:66px;height:66px;border-radius:33px;background:${e[3]};display:flex;align-items:center;justify-content:center;flex:none">${note(40, INK, INK)}</div>
+      <div class="cn" style="font-size:46px;color:#fff;margin-top:22px">${e[0]}</div>
+      <div class="cn5" style="font-size:26px;color:${MUTE};margin-top:14px;line-height:1.4">${e[2]}</div>
+      <div style="margin-top:auto">
+        <div class="cn7" style="font-size:28px;color:${e[3]};margin-bottom:12px">${e[1]}</div>
+        <div style="height:12px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden">
+          <div data-a="grow" data-d="${0.5+i*0.12}" data-dur=".9" style="height:100%;background:${e[3]};border-radius:6px"></div>
+        </div>
+      </div>
+    </div>`).join('')}
+  </div>
+</div>
+`);
+
+add(59.0, 60.5, BLUE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:70px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">过程可见</div>
+    <div class="cn h1" data-a="slam" style="font-size:128px;color:#fff;white-space:nowrap">实时流式返回</div>
+    <div class="sub cn5" data-a="up" data-d="0.15" style="color:rgba(255,255,255,.85)">协作进展与过程，同步到屏幕</div>
+  </div>
+  <div style="width:700px;border-radius:28px;background:${INK};padding:44px 48px;box-shadow:0 30px 80px rgba(0,0,0,.35)">
+    ${['已记录 / 推理 1 段','调用 1 项能力','耗时 120 ms','协作进展已同步'].map((t,i)=>`
+    <div data-a="up" data-d="${0.15+i*0.14}" style="display:flex;align-items:center;gap:22px;height:76px;font-size:40px" class="cn7">
+      <span style="color:${LIME}">›</span><span style="color:#E8EEF8">${t}</span>
+    </div>`).join('')}
+    <div style="height:10px;margin-top:22px;border-radius:5px;background:rgba(255,255,255,.1);overflow:hidden">
+      <div data-a="grow" data-d="0.3" data-dur="1.2" style="height:100%;background:${LIME};border-radius:5px"></div>
+    </div>
+  </div>
+</div>
+`);
+
+add(60.5, 62.0, WHITE, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${BLUE}">执行前</div>
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:${INK}">请核对变更</div>
+  <div style="margin-top:48px;width:1500px">
+    ${[['新增','活动议程与分工',LIME],['修改','排班时段与负责人',BLUE],['保留','策划框架与归档要求','#C3D0E2']].map((t,i)=>`
+    <div data-a="left" data-d="${0.15+i*0.12}" style="display:flex;align-items:center;gap:30px;height:118px;border-bottom:3px solid #E4EAF3">
+      <div data-a="pop" data-d="${0.3+i*0.12}" style="width:66px;height:66px;border-radius:18px;background:${t[2]};display:flex;align-items:center;justify-content:center;flex:none">${check(44, i===2?'#5A6B85':INK, 14)}</div>
+      <div class="cn7" style="font-size:40px;color:${DARK};width:130px">${t[0]}</div>
+      <div class="cn" style="font-size:54px;color:${INK}">${t[1]}</div>
+    </div>`).join('')}
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.6" style="color:${DARK}">写入之前，先给你一份待确认清单</div>
+</div>
+`);
+
+add(62.0, 63.5, NAVY, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">差异预览</div>
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">与第 1 版对比</div>
+  <div style="display:flex;gap:32px;margin-top:48px">
+    ${[['保留',GREEN,[100,80,64]],['移除','#FF6B6B',[46,30]],['新增',LIME,[90,72,58,40]]].map((c,i)=>`
+    <div data-a="up" data-d="${0.15+i*0.12}" style="flex:1;height:360px;border-radius:28px;background:rgba(255,255,255,.06);border:3px solid ${c[1]};padding:34px">
+      <div class="cn" style="font-size:56px;color:${c[1]}">${c[0]}</div>
+      <div style="margin-top:26px;display:flex;flex-direction:column;gap:18px">
+        ${c[2].map((w,j)=>`<div data-a="grow" data-d="${0.35+i*0.1+j*0.07}" data-dur=".4" style="height:26px;border-radius:13px;background:${c[1]};opacity:.85;width:${w}%"></div>`).join('')}
+      </div>
+    </div>`).join('')}
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.6" style="color:${MUTE}">变更范围，一目了然</div>
+</div>
+`);
+
+add(63.5, 64.0, LIME, `
+<div class="fill c">
+  <div style="position:relative;width:900px;height:280px">
+    <div class="ring" id="r1" style="inset:20px"></div><div class="ring" id="r2" style="inset:20px;border-color:${INK}"></div>
+    <div id="btn" style="position:absolute;inset:20px;border-radius:140px;background:${INK};color:#fff;display:flex;align-items:center;justify-content:center;font-size:96px" class="cn">保存业务草稿</div>
+  </div>
+</div>
+`, (lt,p,el)=>{
+  const press = lt>0.1 && lt<0.22 ? 0.93 : 1;
+  el.querySelector('#btn').style.transform = `scale(${press})`;
+  ['#r1','#r2'].forEach((id,i)=>{
+    const q = Math.max(0, Math.min(1, (lt-0.08-i*0.08)/0.4));
+    const e = el.querySelector(id);
+    e.style.transform = `scale(${1+q*0.35})`;
+    e.style.opacity = q>0 && q<1 ? 1-q : 0;
+  });
+  setCursor(1250 - 200*Math.min(1,lt/0.18), 860 - 300*Math.min(1,lt/0.18), 1, 1);
+});
+
+add(64.0, 65.5, NAVY, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:140px;color:#fff">写入类操作</div>
+  <div class="cn h1" data-a="slam" data-d="0.14" style="font-size:230px;color:${LIME};margin-top:6px">必须由你确认</div>
+  <div data-a="pop" data-d="0.35" style="margin-top:44px;width:110px;height:110px;border-radius:55px;background:${LIME};display:flex;align-items:center;justify-content:center">${check(64, INK, 14)}</div>
+</div>
+`);
+
+add(65.5, 67.0, BLUE, `
+<div class="fill c">
+  <div style="display:flex;align-items:center;gap:26px;white-space:nowrap">
+    ${['先准备','再确认','接着推进'].map((t,i)=>`<div style="display:flex;align-items:center;gap:26px">
+      <div class="cn h1" data-a="slam" data-d="${i*0.3}" style="font-size:126px;color:${i===1?LIME:'#fff'};white-space:nowrap">${t}</div>
+      ${i<2?`<div data-a="pop" data-d="${i*0.3+0.2}" style="width:22px;height:22px;border-radius:11px;background:${LIME};flex:none"></div>`:''}
+    </div>`).join('')}
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.8" style="color:rgba(255,255,255,.88)">AI 提议，人来拍板</div>
+</div>
+`);
+
+add(67.0, 68.5, WHITE, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:${INK}">确认之后</div>
+  <div class="cn h1" data-a="slam" data-d="0.14" style="font-size:220px;color:${BLUE};margin-top:8px">自动续跑</div>
+  <div class="cn5" data-a="up" data-d="0.4" style="font-size:46px;color:${DARK};margin-top:40px">同一个任务，接着把它做完</div>
+</div>
+`);
+
+add(68.5, 70.0, LIME, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:${INK}">没执行的事</div>
+  <div class="cn h1" data-a="slam" data-d="0.14" style="font-size:210px;color:${INK};margin-top:8px">不会说已完成</div>
+  <div class="cn5" data-a="up" data-d="0.4" style="font-size:46px;color:${INK};opacity:.75;margin-top:40px">不夸大 · 不越权</div>
+</div>
+`);
+
+/* ============ 第四乐章 · 演出 (70–84) ============ */
+moveCard(70.0, 'MOVEMENT IV', '演出', '从一句话，到可交付的成果');
+
+add(71.5, 73.5, WHITE, `
+<div class="fill c">
+  <div data-a="pop" style="width:1240px;border-radius:40px;background:#fff;border:3px solid #E2E9F3;box-shadow:0 40px 100px rgba(11,19,36,.16);padding:56px 64px;text-align:left">
+    <div style="display:flex;align-items:center;gap:34px">
+      <div style="width:118px;height:118px;border-radius:59px;background:${GREEN};display:flex;align-items:center;justify-content:center;flex:none">${check(72,'#fff',14)}</div>
+      <div>
+        <div class="cn h1" style="font-size:98px;color:${INK}">执行完成</div>
+        <div class="cn5" style="font-size:38px;color:${DARK};margin-top:6px">策划草稿已保存 · 可在业务页面继续编辑</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:24px;margin-top:48px">
+      ${[['确认执行','2',INK],['生成成果','2',BLUE],['业务链接','2',BLUE],['执行失败','0',GREEN]].map((t,i)=>`
+      <div data-a="up" data-d="${0.25+i*0.09}" style="flex:1;height:170px;border-radius:26px;background:#F4F7FB;display:flex;flex-direction:column;justify-content:center;padding:0 32px">
+        <div class="num" style="font-size:78px;color:${t[2]};line-height:1">${t[1]}</div>
+        <div class="cn7" style="font-size:34px;color:${DARK};margin-top:10px">${t[0]}</div>
+      </div>`).join('')}
+    </div>
+  </div>
+</div>
+`);
+
+const RESULT = [['任务甘特图',NAVY,'#fff',LIME],['Word 策划书',BLUE,'#fff',LIME],['座位表',WHITE,INK,BLUE],['扫码签到',LIME,INK,INK],['活动排班',NAVY,'#fff',LIME],['考勤中心',BLUE,'#fff',LIME]];
+RESULT.forEach((r,i)=>{
+  add(73.5+i/3, 73.5+(i+1)/3, r[1], `
+<div class="fill" style="flex-direction:row;align-items:center;gap:70px">
+  <div class="num" data-a="slam" style="font-size:340px;color:${r[3]};line-height:.9">0${i+1}</div>
+  <div>
+    <div class="cn h1" data-a="slam" data-d="0.04" style="font-size:200px;color:${r[2]}">${r[0]}</div>
+    <div class="cn5" data-a="up" data-d="0.1" style="font-size:44px;color:${r[2]};opacity:.7;margin-top:14px">成果已生成 · 可直接使用</div>
+  </div>
+</div>`);
+});
+
+add(75.5, 77.0, BLUE, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">从一句话</div>
+  <div data-a="grow" data-d="0.25" data-dur=".4" style="width:900px;height:10px;background:${LIME};border-radius:5px;margin:34px 0"></div>
+  <div class="cn h1" data-a="slam" data-d="0.4" style="font-size:210px;color:${LIME}">到可交付的成果</div>
+</div>
+`);
+
+add(77.0, 79.0, NAVY, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:70px">
+  <div style="flex:1">
+    <div class="tag cn" data-a="up" style="color:${LIME}">移动端</div>
+    <div class="cn h1" data-a="slam" style="font-size:170px;color:#fff">随时随地</div>
+    <div class="cn h1" data-a="slam" data-d="0.1" style="font-size:170px;color:${LIME}">推进工作</div>
+  </div>
+  <div data-a="up" data-d="0.15" class="phone">
+    <div class="screen" style="padding:26px">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div class="cn" style="font-size:30px;color:${INK}">工作台</div>
+        <div style="height:40px;padding:0 18px;border-radius:20px;background:${BLUE};color:#fff;font-size:20px;display:flex;align-items:center" class="cn7">+ 新建活动</div>
+      </div>
+      <div style="margin-top:20px;border-radius:22px;background:${BLUE};padding:22px;color:#fff">
+        <div class="num" style="font-size:52px;line-height:1">14</div>
+        <div class="cn7" style="font-size:22px;margin-top:8px">今天的安排</div>
+        <div class="cn5" style="font-size:20px;opacity:.85;margin-top:8px">09:00 办公室值班 · 19:00 主题党日</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px">
+        ${[['6','活动总数'],['2','进行中'],['3','本周排班'],['3','我的待办']].map(t=>`<div style="border-radius:18px;background:#fff;padding:18px"><div class="num" style="font-size:38px;color:${INK};line-height:1">${t[0]}</div><div class="cn5" style="font-size:19px;color:${DARK};margin-top:6px">${t[1]}</div></div>`).join('')}
+      </div>
+      <div style="margin-top:16px;border-radius:18px;background:#fff;padding:18px">
+        <div class="cn7" style="font-size:22px;color:${INK}">本周安排</div>
+        ${[0,1,2].map(i=>`<div style="display:flex;align-items:center;gap:12px;margin-top:14px"><span style="width:10px;height:34px;border-radius:5px;background:${i===1?LIME:BLUE}"></span><div style="height:14px;border-radius:7px;background:#DDE5F0;flex:1"></div></div>`).join('')}
+      </div>
+    </div>
+  </div>
+  <div data-a="up" data-d="0.28" class="phone">
+    <div class="screen" style="padding:26px">
+      <div class="num" style="font-size:28px;color:${INK}">Concerto Agent</div>
+      <div style="margin-top:22px;display:flex;flex-direction:column;gap:16px">
+        <div style="align-self:flex-end;max-width:76%;border-radius:22px 22px 6px 22px;background:${BLUE};color:#fff;padding:18px 22px;font-size:22px" class="cn7">帮我准备第四十期培训班</div>
+        <div style="align-self:flex-start;max-width:86%;border-radius:22px 22px 22px 6px;background:#fff;color:${INK};padding:20px 22px;font-size:21px;line-height:1.5" class="cn5">已整理策划初稿、分工与排班，请核对变更后保存。</div>
+        <div style="align-self:flex-start;border-radius:22px 22px 22px 6px;background:#fff;padding:18px 22px;display:flex;gap:12px">
+          ${['议程','分工','排班'].map(t=>`<span style="height:38px;padding:0 16px;border-radius:19px;background:#EEF3FA;color:${INK};font-size:20px;display:flex;align-items:center" class="cn7">${t}</span>`).join('')}
+        </div>
+        <div style="align-self:flex-start;border-radius:22px 22px 22px 6px;background:${LIME};padding:16px 22px;display:flex;align-items:center;gap:10px">
+          <span style="width:26px;height:26px;border-radius:13px;background:${INK};display:flex;align-items:center;justify-content:center">${check(16, LIME, 16)}</span>
+          <span style="font-size:21px;color:${INK}" class="cn7">已保存业务草稿</span>
+        </div>
+      </div>
+      <div style="margin-top:auto;height:62px;border-radius:31px;background:#fff;border:2px solid #D8E1EE;display:flex;align-items:center;padding:0 20px">
+        <div class="cn5" style="font-size:20px;color:#9AA9BF">说说你想准备什么…</div>
+        <div style="margin-left:auto;width:42px;height:42px;border-radius:21px;background:${BLUE};display:flex;align-items:center;justify-content:center">${arrow(24,'#fff')}</div>
+      </div>
+    </div>
+  </div>
+</div>
+`);
+
+add(79.0, 80.5, WHITE, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:190px;color:${INK}">桌面 · 移动</div>
+  <div class="cn h1" data-a="slam" data-d="0.12" style="font-size:150px;color:${BLUE};margin-top:10px">同一套业务数据</div>
+  <div class="row" data-a="up" data-d="0.35" style="justify-content:center;margin-top:50px">
+    <span class="chip cn" style="height:90px;font-size:42px;color:${INK};border-color:#C3D0E2">实时同步</span>
+    <span class="chip cn" style="height:90px;font-size:42px;color:${INK};border-color:#C3D0E2">权限一致</span>
+    <span class="chip cn" style="height:90px;font-size:42px;color:${INK};border-color:#C3D0E2">随时接续</span>
+  </div>
+</div>
+`);
+
+add(80.5, 82.0, LIME, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:210px;color:${INK}">一屏看清</div>
+  <div style="display:flex;gap:26px;margin-top:56px">
+    ${[['活动','3'],['排班','1'],['考勤','4'],['档案','12']].map((t,i)=>`
+    <div data-a="up" data-d="${0.15+i*0.08}" style="width:330px;height:230px;border-radius:30px;background:${INK};display:flex;flex-direction:column;justify-content:center;align-items:center">
+      <div class="num" data-a="count" data-to="${t[1]}" data-d="${0.2+i*0.08}" data-dur=".7" style="font-size:120px;color:${LIME};line-height:1">0</div>
+      <div class="cn" style="font-size:46px;color:#fff;margin-top:8px">${t[0]}</div>
+    </div>`).join('')}
+  </div>
+</div>
+`);
+
+add(82.0, 83.0, BLUE, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">登录即进入</div>
+  <div class="cn h1" data-a="slam" data-d="0.1" style="font-size:186px;color:${LIME};margin-top:14px">组织自己的业务空间</div>
+  <div class="row" data-a="up" data-d="0.3" style="justify-content:center;margin-top:56px">
+    <span class="chip cn" style="color:#fff;height:92px;font-size:44px">信息与智能工程学院</span>
+    <span class="chip cn" style="color:${INK};background:${LIME};border-color:${LIME};height:92px;font-size:44px">党建办公室</span>
+  </div>
+</div>
+`);
+
+add(83.0, 84.0, NAVY, `
+<div class="fill c">
+  <div class="cn h1" data-a="slam" style="font-size:150px;color:#fff">任务与成果</div>
+  <div class="cn h1" data-a="slam" data-d="0.1" style="font-size:190px;color:${LIME};margin-top:10px">历史会话随时接续</div>
+</div>
+`);
+
+/* ============ 幕后 · 乐团编制 (84–90) ============ */
+const LAYERS = [['前端',BLUE,'#fff','React 18 · TypeScript · Vite · Ant Design · SuperDoc'],
+                ['后端','#fff',INK,'Java 21 · Spring Boot 4 · PostgreSQL 18 · Flyway · Redis'],
+                ['智能',LIME,INK,'Python · gRPC · AMQP · 多模型协议']];
+add(84.0, 86.5, NAVY, `
+<div class="fill">
+  <div class="tag cn" data-a="up" style="color:${LIME}">技术底座</div>
+  <div class="cn h1" data-a="slam" style="font-size:140px;color:#fff">三层架构，各司其职</div>
+  <div style="display:flex;flex-direction:column;gap:24px;margin-top:46px">
+    ${LAYERS.map((l,i)=>`
+    <div data-a="left" data-d="${0.18+i*0.22}" style="width:1680px;height:150px;border-radius:30px;background:${l[1]};display:flex;align-items:center;padding:0 52px">
+      <div class="cn" style="font-size:66px;color:${l[2]};width:210px">${l[0]}</div>
+      <div class="cn7" style="font-size:42px;color:${l[2]};opacity:.92">${l[3]}</div>
+    </div>`).join('')}
+  </div>
+</div>
+`);
+
+add(86.5, 88.0, BLUE, `
+<div class="fill" style="flex-direction:row;align-items:center;gap:40px">
+  ${[['实时','SSE 流式返回','WebSocket 状态推送'],['安全','JWT 身份认证','角色权限 · 预览后发布']].map((c,i)=>`
+  <div data-a="up" data-d="${0.1+i*0.15}" style="flex:1;height:600px;border-radius:36px;background:${i===0?INK:'#fff'};padding:56px;display:flex;flex-direction:column">
+    <div class="cn h1" style="font-size:130px;color:${i===0?LIME:INK}">${c[0]}</div>
+    <div style="margin-top:34px;height:170px;display:flex;align-items:flex-end;gap:20px">
+      ${i===0
+        ? [50,96,140,110,170,120,80].map((h,j)=>`<div data-a="growy" data-d="${0.3+j*0.06}" data-dur=".4" style="width:46px;height:${h}px;border-radius:14px;background:${j%2===0?LIME:'rgba(255,255,255,.3)'}"></div>`).join('')
+        : `<svg width="170" height="176" viewBox="0 0 150 170" fill="none"><path d="M75 8 L138 30 V82 C138 122 108 150 75 162 C42 150 12 122 12 82 V30 Z" stroke="${INK}" stroke-width="10" fill="none"/><path d="M46 84 L67 105 L105 62" stroke="${BLUE}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`}
+    </div>
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:18px">
+      ${[c[1],c[2]].map(t=>`<div class="cn7" style="font-size:46px;color:${i===0?'#fff':INK};display:flex;align-items:center;gap:18px"><span style="width:16px;height:16px;border-radius:8px;background:${i===0?LIME:BLUE}"></span>${t}</div>`).join('')}
+    </div>
+  </div>`).join('')}
+</div>
+`);
+
+add(88.0, 89.5, WHITE, `
+<div class="fill c">
+  <div class="tag cn" data-a="up" style="color:${BLUE}">部署</div>
+  <div class="cn h1" data-a="slam" style="font-size:190px;color:${INK}">容器化部署</div>
+  <div style="display:flex;align-items:center;gap:26px;margin-top:56px">
+    ${[['Web','Nginx'],['API','Spring Boot'],['数据','PostgreSQL · Redis']].map((t,i)=>`
+    <div style="display:flex;align-items:center;gap:26px">
+      <div data-a="pop" data-d="${0.15+i*0.12}" style="height:150px;padding:0 48px;border-radius:28px;background:${i===1?BLUE:'#F1F5FA'};display:flex;flex-direction:column;justify-content:center;align-items:center">
+        <div class="cn" style="font-size:52px;color:${i===1?'#fff':INK}">${t[0]}</div>
+        <div class="cn5" style="font-size:30px;color:${i===1?'rgba(255,255,255,.85)':DARK};margin-top:4px">${t[1]}</div>
+      </div>
+      ${i<2?`<div data-a="grow" data-d="${0.3+i*0.12}" style="width:70px;height:5px;background:${BLUE}"></div>`:''}
+    </div>`).join('')}
+  </div>
+  <div class="sub cn5" data-a="up" data-d="0.5" style="color:${DARK}">Docker Compose 编排 · 一套配置跑起来</div>
+</div>
+`);
+
+add(89.5, 90.0, LIME, `<div class="fill c"><div class="cn h1" data-a="slam" style="font-size:190px;color:${INK}">为高校学生组织而建</div></div>`);
+
+/* ============ 尾声 (90–96) ============ */
+add(90.0, 92.5, NAVY, `
+${staff(700, 62, 'rgba(255,255,255,.2)', 0.1, 0.06, '.6')}
+${[[360,2,LIME],[620,0,'#fff'],[900,3,LIME],[1180,1,'#fff'],[1440,2,LIME]].map((n,i)=>`
+<div data-a="pop" data-d="${0.4+i*0.14}" style="position:absolute;left:${n[0]}px;top:${700+n[1]*62-26}px;width:66px;height:50px;border-radius:50%;background:${n[2]};transform:rotate(-18deg)"></div>`).join('')}
+<div class="fill" style="padding-bottom:240px">
+  <div class="cn h1" data-a="slam" style="font-size:128px;color:#fff">让每一次组织工作，</div>
+  <div class="cn h1" data-a="slam" data-d="0.22" style="font-size:230px;color:${LIME};margin-top:10px">像一场协奏。</div>
+</div>
+`);
+
+add(92.5, 94.5, NAVY, `
+<div class="fill c">
+  <div style="display:flex;align-items:center;gap:50px">
+    <div data-a="pop">${note(300)}</div>
+    <div style="text-align:left">
+      <div class="cn h1" data-a="slam" style="font-size:230px;color:#fff;line-height:1">协奏</div>
+      <div class="num" data-a="clip" data-d="0.2" style="font-size:104px;letter-spacing:.08em;color:${LIME};line-height:1.1">Concerto</div>
+    </div>
+  </div>
+  <div class="cn" data-a="up" data-d="0.45" style="font-size:62px;color:#fff;margin-top:56px;letter-spacing:.08em">高校学生组织智能工作台</div>
+</div>
+`);
+
+add(94.5, 96.0, NAVY, `
+<div class="fill c">
+  <div class="num" data-a="up" style="font-size:76px;color:#fff;letter-spacing:.04em">github.com/RanranCoder/Concerto</div>
+  <div class="cn5" data-a="up" data-d="0.15" style="font-size:38px;color:${MUTE};margin-top:28px;letter-spacing:.2em">协奏 CONCERTO · PRODUCT FILM</div>
+</div>
+`, null, { fadeOut:true });
+
+/* ================= 引擎 ================= */
+const shotsEl = document.getElementById('shots');
+SHOTS.forEach((s,i)=>{ const d=document.createElement('section'); d.className='shot'; d.style.background=s.bg; d.innerHTML=s.html; shotsEl.appendChild(d); s.el=d; s.i=i; });
+
+const ease = {
+  outCubic:x=>1-Math.pow(1-x,3),
+  outExpo:x=>x>=1?1:1-Math.pow(2,-10*x),
+  outBack:x=>{const c1=1.70158,c3=c1+1;return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2);}
+};
+const DEF = { up:.42, down:.42, left:.42, right:.42, slam:.3, pop:.34, clip:.45, clipup:.45, fade:.3, blur:.4, grow:.45, growy:.4, spin:.4, drop:.5, count:.7 };
+
+function applyAnim(el, lt){
+  const a = el.dataset.a; if(!a) return;
+  const d = parseFloat(el.dataset.d||'0');
+  const dur = parseFloat(el.dataset.dur||DEF[a]||0.4);
+  const e = lt - d;
+  if(e<=0){ el.style.opacity=0; el.style.transform='none'; el.style.clipPath='none'; el.style.filter='none'; return; }
+  const k = Math.min(1, e/dur);
+  let op=1, tf='none', clip='none', filt='none';
+  switch(a){
+    case 'up': tf=`translateY(${(1-ease.outCubic(k))*90}px)`; op=Math.min(1,k*2.4); break;
+    case 'down': tf=`translateY(${(1-ease.outCubic(k))*-90}px)`; op=Math.min(1,k*2.4); break;
+    case 'left': tf=`translateX(${(1-ease.outCubic(k))*-110}px)`; op=Math.min(1,k*2.4); break;
+    case 'right': tf=`translateX(${(1-ease.outCubic(k))*110}px)`; op=Math.min(1,k*2.4); break;
+    case 'slam': tf=`scale(${1+(1-ease.outExpo(k))*0.85})`; op=Math.min(1,k*3.2); break;
+    case 'pop': tf=`scale(${0.35+0.65*ease.outBack(k)})`; op=Math.min(1,k*3.2); break;
+    case 'clip': clip=`inset(0 ${(1-ease.outCubic(k))*100}% 0 0)`; break;
+    case 'clipup': clip=`inset(${(1-ease.outCubic(k))*100}% 0 0 0)`; break;
+    case 'fade': op=k; break;
+    case 'blur': filt=`blur(${(1-ease.outCubic(k))*24}px)`; op=k; break;
+    case 'grow': tf=`scaleX(${ease.outCubic(k)})`; break;
+    case 'growy': tf=`scaleY(${ease.outCubic(k)})`; break;
+    case 'spin': tf=`rotate(${(1-ease.outCubic(k))*-14}deg) scale(${0.8+0.2*ease.outCubic(k)})`; op=Math.min(1,k*2.6); break;
+    case 'drop': tf=`translateY(${(1-ease.outBack(k))*-150}px)`; op=Math.min(1,k*3); break;
+    case 'count': { const to=parseFloat(el.dataset.to||'0'); el.textContent = Math.round(to*ease.outCubic(k)); break; }
+  }
+  el.style.opacity=op; el.style.transform=tf; el.style.clipPath=clip; el.style.filter=filt;
+}
+
+const cursorEl = document.getElementById('cursor');
+function setCursor(x,y,scale,op){
+  cursorEl.style.opacity = op;
+  cursorEl.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+}
+
+const MOVES = [
+  [0, 8, 0, '序章 · 调音'],
+  [8, 26, 1, '第一乐章 · 散落的音符'],
+  [26, 50, 2, '第二乐章 · 指挥与六个声部'],
+  [50, 70, 3, '第三乐章 · 排练'],
+  [70, 84, 4, '第四乐章 · 演出'],
+  [84, 90, 5, '幕后 · 乐团编制'],
+  [90, 96, 6, '尾声 · 协奏 Concerto'],
+];
+const flashEl = document.getElementById('flash'), fadeEl = document.getElementById('fade');
+const hud = document.getElementById('hud');
+document.getElementById('hudlogo').innerHTML = noteHud(42);
+const pills = [...document.querySelectorAll('#hud .pill')];
+
+function isLight(bg){ return bg===WHITE || bg===LIME; }
+
+window.seek = function(t){
+  t = Math.max(0, Math.min(DURATION-1e-4, t));
+  let s = SHOTS[SHOTS.length-1];
+  for(const x of SHOTS){ if(t>=x.t0 && t<x.t1){ s=x; break; } }
+  SHOTS.forEach(x=>{ x.el.style.display = x===s ? 'block':'none'; });
+  const lt = t - s.t0, dur = s.t1 - s.t0, p = lt/dur;
+  cursorEl.style.opacity = 0;
+  s.el.querySelectorAll('[data-a]').forEach(el=>applyAnim(el, lt));
+  if(s.upd) s.upd(lt, p, s.el, t);
+  const punch = 1 + 0.055*(1-ease.outCubic(Math.min(1,lt/0.32))) + 0.022*p;
+  s.el.style.transform = `scale(${punch})`;
+  flashEl.style.opacity = (s.i>0 && lt<0.085) ? 0.55*(1-lt/0.085) : 0;
+  fadeEl.style.opacity = s.i===0 ? Math.max(0, 1-lt/0.25) : (s.fadeOut ? Math.max(0,(lt-(dur-0.4))/0.4) : 0);
+
+  const light = isLight(s.bg);
+  hud.style.color = light ? INK : '#fff';
+  let mv = MOVES[0];
+  for(const m of MOVES){ if(t>=m[0]) mv = m; }
+  pills.forEach((pl,i)=>{
+    const on = i===mv[2];
+    const bg = (on && s.bg===LIME) ? INK : (on ? LIME : 'transparent');
+    const fg = (on && s.bg===LIME) ? LIME : (on ? INK : 'currentColor');
+    pl.style.background = bg; pl.style.color = fg; pl.style.borderColor = on ? bg : 'currentColor';
+    pl.style.opacity = on ? 1 : 0.42;
+  });
+  document.getElementById('sec').textContent = mv[3];
+  document.getElementById('idx').textContent = String(s.i+1).padStart(2,'0') + '/' + SHOTS.length;
+  document.getElementById('bar').style.width = (t/DURATION*100) + '%';
+  document.getElementById('bar').style.background = light ? BLUE : LIME;
+};
+
+window.DURATION = DURATION; window.FPS = FPS; window.SHOT_COUNT = SHOTS.length;
+window.ready = (async ()=>{
+  const txt = document.body.innerText;
+  await Promise.all([900,700,500].map(w=>document.fonts.load(`${w} 40px "Noto Sans SC"`, txt)));
+  await document.fonts.ready;
+  window.seek(0);
+  return true;
+})();
+</script>
+</body>
+</html>

@@ -53,3 +53,21 @@ node src-flash/synth-flash.mjs              # 输出 bgm-flash.wav
 ```
 
 单帧校对：`node src-flash/render-flash.mjs preview 26 35.2 44`（输出 `preview-flash/t_*.jpg`）。
+
+# 协奏 Concerto · 协奏篇（第三支，96 秒）
+
+- 成片：`协奏Concerto-协奏篇.mp4`（1920×1080 / 30fps / 96s / H.264 + AAC，含原创配乐）
+- 创意：整支片子按「一场协奏」编排 —— 序章·调音 → 第一乐章·散落的音符 → 第二乐章·指挥与六个声部 → 第三乐章·排练 → 第四乐章·演出 → 幕后·乐团编制 → 尾声。78 个镜头全部由 `src-flash2/flash2.html` 用 CSS / SVG 原生绘制，未使用任何项目截图。
+- 专家 Agent 以代码为准（`AgentCatalog`）：检索 / 策划 / 文书 / 排班 / 事务 / 审查共 6 位专家，外加协调者（指挥）。
+- 配乐：`src-flash2/synth-flash2.mjs` 纯代码合成，120 BPM，镜头切点全部落在拍点上。
+
+## 重新生成
+
+```powershell
+npm install playwright-core ffmpeg-static @fontsource/noto-sans-sc
+$env:HTML='flash2.html'; $env:OUT='frames-flash2'
+node src-flash2/render-flash.mjs full      # 输出 frames-flash2/f_%05d.jpg（2880 帧）
+node src-flash2/synth-flash2.mjs           # 输出 bgm-flash2.wav
+& (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 30 -i frames-flash2\f_%05d.jpg -i bgm-flash2.wav `
+  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart out.mp4
+```
