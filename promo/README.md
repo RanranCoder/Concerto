@@ -107,3 +107,53 @@ node src-flash3/render-flash.mjs full      # 输出 frames-flash3-2k/f_%05d.jpg�
 ```
 
 局部修正后只重渲某段帧：`node src-flash3/render-flash.mjs range <起始帧> <结束帧>`（闭区间，保留其余帧）。
+
+# 协奏 Concerto · 协奏篇 III（第五支，180 秒）
+
+- 成片：`协奏Concerto-协奏篇3.mp4`（1920×1080 / 30fps / 180s / H.264 + AAC，含原创配乐）
+- 2K60：`协奏Concerto-协奏篇3-2K60.mp4`（2560×1440 / 60fps / 180s，按设备像素比 1.3333 重新光栅化后逐帧重渲，共 10800 帧）
+- 创意：从「快闪罗列」改为**真实产品走查** —— 应用界面按真实 1440×810 设计稿原生重建，配色 / 圆角 / 阴影 / 字体栈取自 `pams-web/src/styles/tokens.css`，侧边栏 30 个导航入口按 `MainLayout.tsx` 的真实信息架构排布；外壳稳定，仅内容区交叉淡入 + 位移，镜头之间用 depth / sheet / drawer / zoomIn 等转场。36 个镜头、6 个乐章、26 处关键点击定格。
+- **未使用任何项目截图**：全部画面由 `src-flash4/flash4.html` + `ui4.js` / `pages4.js` / `pages4b.js` / `pages4c.js` / `shots4.js` / `engine4.js` 用 CSS / SVG 原生绘制。
+- 口径：「灵思」统一称 **Concerto Agent**；专家 6 位（检索 / 策划 / 写作 / 排班 / 事务 / 审查）；结尾 GitHub 为 `RanranCoder/Concerto` +「通用学生组织智能工作台」。
+- 配乐：`src-flash4/synth-flash4.mjs` 纯代码合成，120 BPM、90 小节，Am–F–C–G；配器为弦乐群、钢琴、竖琴、圆号、定音鼓、钟琴、弦乐断奏 + 鼓组，六个乐章各换主奏乐器（钢琴 → 钢琴+断奏 → 钟琴 → 圆号 → 圆号+定音鼓 → 钢琴+钟琴）。26 处定格由 `dump-cuts4.mjs` 导出的事件自动叠加「吸入 + 点击 + 低频 + 钟琴」强调音，并在定格期间把音乐压低 3 dB。
+
+## 分镜（180 秒）
+
+| 时间 | 镜头 | 内容 |
+| --- | --- | --- |
+| 0–5s | 序 | 品牌卡：协奏 Concerto · 众智协奏，事事闭环 |
+| 5–13s | 痛点 + 登录 | 群消息与文件散落的碎片 → 登录页（学号 + 密码逐字输入、点击登录） |
+| 13–32s | 第一乐章 · 日常工作 | 工作台（今日安排 / 待处理 / 本周活动）→ 活动管理列表 → 打开活动详情 |
+| 32–64s | 第二乐章 · 活动全流程 | 策划书 → 任务计划甘特 → 座位表 → 评分 → 现场签到（二维码刷新） |
+| 64–84s | 第三乐章 · 排班考勤 | 无课表制作（批量导入课表）→ 无课表 → 用于活动排班 → 生成排班 → 考勤中心人工修正 |
+| 84–114s | 第四乐章 · 组织与资料 | 党务台账（发展历程抽屉）→ 成员管理（账号关联）→ 材料与档案 → 知识库检索 → 通知中心 → 组织架构 |
+| 114–132s | 第五乐章 · 权限治理 | 角色与权限（授权操作 → 发布权限）→ 领域包按需启用 |
+| 132–164s | 第六乐章 · Concerto Agent | 欢迎页模板 → 一句话生成任务计划（变更预览 → 确认执行）→ 执行回执 → 6 位专家 |
+| 164–180s | 尾声 | 移动端双机 → 技术底座 → 结尾 Slogan → GitHub 卡 |
+
+## 重新生成
+
+```powershell
+npm install playwright-core ffmpeg-static @fontsource/noto-sans-sc
+$env:HTML='flash4.html'; $env:OUT='frames-flash4'
+node src-flash4/check4.mjs                 # 自检：时长 / 镜头数 / 定格数 / 全程扫描报错
+node src-flash4/dump-cuts4.mjs             # 导出切点 cuts-flash4.json 与事件 holds-flash4.json
+node src-flash4/render-flash.mjs full      # 输出 frames-flash4/f_%05d.jpg（5400 帧）
+node src-flash4/synth-flash4.mjs           # 输出 bgm-flash4.wav
+& (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 30 -i frames-flash4\f_%05d.jpg -i bgm-flash4.wav `
+  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -r 30 -c:a aac -b:a 192k -shortest -movflags +faststart out.mp4
+```
+
+单帧校对：`node src-flash4/check4.mjs 19 43.5 70.8 113.5 146`（输出 `preview-flash4/t_*.jpg`）。
+
+## 2K 60fps 版本
+
+```powershell
+$env:HTML='flash4.html'; $env:OUT='frames-flash4-2k'; $env:SCALE='1.3333333333333333'; $env:FPS='60'
+node src-flash4/render-flash.mjs full      # 输出 frames-flash4-2k/f_%05d.jpg（10800 帧）
+& (node -e "process.stdout.write(require('ffmpeg-static'))") -y -framerate 60 -i frames-flash4-2k\f_%05d.jpg -i bgm-flash4.wav `
+  -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -r 60 -c:a aac -b:a 192k -shortest -movflags +faststart out-2k60.mp4
+```
+
+> 2K60 用 CRF 20（1080p30 用 CRF 17）：180 秒的 2K60 在 CRF 17 下会超过 GitHub 单文件 100 MB 上限，CRF 20 可控制在 80 MB 左右，界面类画面肉眼无差别。
+
