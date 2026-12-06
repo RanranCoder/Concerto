@@ -1,8 +1,8 @@
 package com.pams.module.activity.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
+import com.pams.module.activity.entity.Activity;
 import com.pams.module.activity.dto.SigninRequest;
 import com.pams.module.activity.dto.SigninSummaryVO;
 import com.pams.module.activity.dto.SigninTokenDTO;
@@ -23,8 +23,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.TreeMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,9 +48,11 @@ public class SigninService {
     private final SigninRosterService rosterService;
     private final ApplicationEventPublisher eventPublisher;
     private final Map<String, TokenEntry> tokenStore = new ConcurrentHashMap<>();
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    /** 已发"签到完成"通知的活动（内存去重，重启即清空） */
-    private final Set<Long> completedNotified = ConcurrentHashMap.newKeySet();
+    /** 访客到场与正式名单分别完成。该去重仍为进程内状态。 */
+    private record Completion(Long activityId, boolean formal) {}
+    private final Set<Completion> completedNotified = ConcurrentHashMap.newKeySet();
+    @Autowired(required = false)
+    private com.pams.security.SigninRateLimiter scanLimiter;
 
     private ScheduleRepository scheduleRepository;
     private SchedulePersonRepository schedulePersonRepository;
@@ -85,13 +94,15 @@ public class SigninService {
         private final Long activityId;
         private final Long orgId;
         private final LocalDateTime expiresAt;
+        private final Signin.ScanMode mode;
         public TokenEntry(Long activityId, LocalDateTime expiresAt) {
-            this(activityId,expiresAt,com.pams.common.OrgContext.getOrDefault());
+            this(activityId, expiresAt, OrgContext.getOrDefault(), Signin.ScanMode.GUEST);
         }
-        public TokenEntry(Long activityId, LocalDateTime expiresAt, Long orgId) {
+        public TokenEntry(Long activityId, LocalDateTime expiresAt, Long orgId, Signin.ScanMode mode) {
             this.activityId = activityId;
             this.expiresAt = expiresAt;
             this.orgId = orgId;
+            this.mode = mode;
         }
         public Long getOrgId() { return orgId; }
         public Long getActivityId() { return activityId; }
@@ -101,22 +112,35 @@ public class SigninService {
     /** 生成活动唯一签到令牌（24h 有效）；刷新即作废该活动旧令牌（新码生效、旧码作废） */
     @Transactional
     public SigninTokenDTO generateToken(Long activityId) {
+        return generateToken(activityId, null);
+    }
+
+    @Transactional
+    public SigninTokenDTO generateToken(Long activityId, Signin.ScanMode requested) {
         String token = UUID.randomUUID().toString().replace("-", "");
         LocalDateTime expiresAt = AttendanceWindow.now().plusHours(24).withNano(0);
+        Signin.ScanMode mode;
         if (tenantJdbc == null) {
+            mode = requested == null ? Signin.ScanMode.GUEST : requested;
             tokenStore.entrySet().removeIf(e -> e.getValue().getActivityId().equals(activityId));
-            tokenStore.put(token, new TokenEntry(activityId, expiresAt));
+            tokenStore.put(token, new TokenEntry(activityId, expiresAt, OrgContext.getOrDefault(), mode));
         } else {
             var activity = activityRepository.lockById(activityId)
                     .orElseThrow(() -> new BizException(2001, "活动不存在"));
+            boolean scheduled = !activitySchedules(activityId).isEmpty();
+            mode = requested != null ? requested : scheduled ? Signin.ScanMode.ACCOUNT
+                    : activity.getCheckinMode() != null ? activity.getCheckinMode()
+                    : activity.getCheckinToken() != null ? Signin.ScanMode.GUEST : Signin.ScanMode.ACCOUNT;
             activity.setCheckinToken(token);
             activity.setCheckinExpiresAt(expiresAt);
+            activity.setCheckinMode(mode);
             activityRepository.save(activity);
         }
         SigninTokenDTO dto = new SigninTokenDTO();
         dto.setToken(token);
         dto.setActivityId(activityId);
         dto.setExpiresAt(expiresAt);
+        dto.setScanMode(mode);
         return dto;
     }
 
@@ -144,6 +168,7 @@ public class SigninService {
         dto.setActivityId(activityId);
         dto.setToken(activity.getCheckinToken());
         dto.setExpiresAt(activity.getCheckinExpiresAt());
+        dto.setScanMode(effectiveMode(activity.getCheckinMode(), !activitySchedules(activityId).isEmpty()));
         return dto;
     }
 
@@ -151,7 +176,7 @@ public class SigninService {
     public void forceExpire(String token) {
         TokenEntry e = tokenStore.get(token);
         if (e != null) {
-            tokenStore.put(token, new TokenEntry(e.getActivityId(), LocalDateTime.now().minusSeconds(1), e.getOrgId()));
+            tokenStore.put(token, new TokenEntry(e.getActivityId(), LocalDateTime.now().minusSeconds(1), e.getOrgId(), e.mode));
         }
     }
 
@@ -167,63 +192,87 @@ public class SigninService {
 
     @Transactional
     public Signin scanSignin(String token, String name, String studentNo, Map<String, String> fields, LoginUser current) {
-        Long activityId = validateAndResolveActivity(token);
+        TokenEntry entry = resolveTokenEntry(token);
+        Long activityId = entry.getActivityId();
+        Signin.ScanMode configuredMode = entry.mode;
+        if (tenantJdbc == null) {
+            if (!activityRepository.existsById(activityId)) throw new BizException(2001, "活动不存在");
+        } else {
+            Activity activity = activityRepository.lockById(activityId)
+                    .filter(row -> Objects.equals(row.getOrgId(), entry.getOrgId()))
+                    .orElseThrow(() -> new BizException(2001, "活动不存在"));
+            if (!token.equals(activity.getCheckinToken())) throw new BizException(2302, "签到码无效或已失效");
+            if (activity.getCheckinExpiresAt() == null || !AttendanceWindow.now().isBefore(activity.getCheckinExpiresAt()))
+                throw new BizException(2303, "签到码已过期，请刷新");
+            configuredMode = activity.getCheckinMode();
+        }
         List<Schedule> schedules = activitySchedules(activityId);
+        boolean formal = effectiveMode(configuredMode, !schedules.isEmpty()) == Signin.ScanMode.ACCOUNT;
         LocalDateTime st = AttendanceWindow.now();
         Signin s = new Signin();
-        if (!schedules.isEmpty()) {
+        if (formal) {
             long orgId = OrgContext.getOrDefault();
             if (current == null || !Objects.equals(current.getOrgId(), orgId))
                 throw new BizException(2307, "请登录活动所属组织的账号后签到");
             var account = userRepository.findById(current.getId())
                     .filter(u -> Objects.equals(u.getOrgId(), orgId)
                             && Integer.valueOf(1).equals(u.getStatus())
-                            && !Integer.valueOf(1).equals(u.getDeleted()))
+                            && !Long.valueOf(1).equals(u.getDeleted()))
                     .orElseThrow(() -> new BizException(2307, "请登录活动所属组织的账号后签到"));
             s.setPersonId(account.getId());
             name = account.getRealName() == null ? null : account.getRealName().trim();
             studentNo = account.getStudentNo();
-            fields = fields == null ? new HashMap<>() : new HashMap<>(fields);
-            fields.put("姓名", name);
-            if (studentNo == null || studentNo.isBlank()) fields.remove("学号");
-            else fields.put("学号", studentNo);
         }
-        if (name == null || name.isBlank()) throw new BizException(400, "签到码或姓名不能为空");
-        name = name.trim();
+        name = SigninFields.normalized(name);
+        if (name == null) throw new BizException(400, "签到码或姓名不能为空");
         if (name.length() > 50) throw new BizException(400, "姓名长度不能超过50个字符");
         s.setActivityId(activityId);
-        s.setName(name);
-        s.setStudentNo(studentNo);
-        if (fields != null) {
-            s.setPhone(fields.get("手机号"));
-            s.setClassName(fields.get("班级"));
-            s.setIdentityType(fields.get("身份"));
-            // 自定义字段值整体落库，供签到记录回显
-            if (!fields.isEmpty()) {
-                try {
-                    s.setFieldsJson(objectMapper.writeValueAsString(fields));
-                } catch (Exception ignored) {
-                    // 序列化失败仅丢失扩展字段值，不影响签到
-                }
-            }
-        }
+        var submission = SigninFields.apply(s, fields, name, studentNo);
+        if (tooLong(s.getStudentNo(), 20) || tooLong(s.getPhone(), 20)
+                || tooLong(s.getClassName(), 100) || tooLong(s.getIdentityType(), 30))
+            throw new BizException(400, "学号、手机号、班级或身份超过长度限制");
+        s.setScanVerification(formal ? Signin.ScanVerification.ACCOUNT : Signin.ScanVerification.SELF_REPORTED);
+        String key = formal ? "account:" + s.getPersonId() : "guest:" + fingerprint(submission);
+        if (scanLimiter != null) scanLimiter.identity(activityId, key);
         s.setSignType(Signin.SignType.SCAN);
         s.setSignTime(st);
         s.setCreatedAt(LocalDateTime.now());
-        if (rosterService != null && rosterService.isInRoster(activityId, fields)) {
+        if (rosterService != null && rosterService.isInRoster(activityId, submission)) {
             s.setRemark("（应签名单）");
         }
 
-        if (!schedules.isEmpty()) bindScan(s, st, schedules);
+        if (formal && !schedules.isEmpty()) {
+            Signin previous = bindScan(s, st, schedules);
+            if (previous != null) return previous;
+            key = "shift:" + s.getScheduleId() + ":" + s.getPersonId();
+        } else {
+            var previous = repository.findByActivityIdAndScanIdentityKey(activityId, key);
+            if (previous.isPresent()) return previous.get();
+        }
+        s.setScanIdentityKey(key);
 
         Signin saved = repository.save(s);
-        maybeNotifyCompleted(activityId);
+        if (formal || !requiresVerifiedRosterEvidence(activityId)) maybeNotifyCompleted(activityId);
         return saved;
+    }
+
+    private static boolean tooLong(String value, int limit) {
+        return value != null && value.length() > limit;
+    }
+
+    private static String fingerprint(Map<String, String> submission) {
+        try {
+            byte[] input = SigninFields.write(new TreeMap<>(submission)).getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private record Assignment(Schedule schedule, SchedulePerson person) {}
 
-    private void bindScan(Signin signin, LocalDateTime now, List<Schedule> schedules) {
+    /** Returns the original receipt when the same account retries its QR sign-in. */
+    private Signin bindScan(Signin signin, LocalDateTime now, List<Schedule> schedules) {
         List<Assignment> matches = assignments(schedules.stream().filter(s -> AttendanceWindow.isOpen(s, now)).toList(), signin);
         List<Assignment> started = matches.stream().filter(a ->
                 !now.isBefore(a.schedule().getScheduleDate().atTime(a.schedule().getStartTime()))).toList();
@@ -234,12 +283,16 @@ public class SigninService {
         Schedule slot = lockAssignment(assignment);
         if (!AttendanceWindow.isOpen(slot, now)) throw new BizException(409, "班次已变更，请重新签到");
         Attendance existing = personOfAttendance(slot.getId(), assignment.person());
-        if (existing != null && Attendance.isSigned(existing.getStatus()))
-            throw new BizException(2305, "你已完成本班次签到");
+        if (existing != null && Attendance.isSigned(existing.getStatus())) {
+            return repository.findFirstByActivityIdAndScheduleIdAndPersonIdAndSignTypeOrderByIdAsc(
+                            signin.getActivityId(), slot.getId(), assignment.person().getUserId(), Signin.SignType.SCAN)
+                    .orElseThrow(() -> new BizException(2305, "你已完成本班次签到"));
+        }
         if (existing != null && (Attendance.SOURCE_MANUAL.equals(existing.getStatusSource())
                 || !Attendance.STATUS_PENDING.equals(Attendance.normalizedStatus(existing.getStatus()))))
             throw new BizException(409, "本班次已有考勤结论，请联系管理员核对");
         applyAssignment(signin, slot, assignment.person(), existing, AttendanceWindow.status(slot, now), false);
+        return null;
     }
 
     private List<Schedule> activitySchedules(Long activityId) {
@@ -249,7 +302,17 @@ public class SigninService {
     }
 
     public boolean scanRequiresAccount(Long activityId) {
-        return !activitySchedules(activityId).isEmpty();
+        var mode = activityRepository.findById(activityId).map(Activity::getCheckinMode).orElse(null);
+        return effectiveMode(mode, !activitySchedules(activityId).isEmpty()) == Signin.ScanMode.ACCOUNT;
+    }
+
+    boolean requiresVerifiedRosterEvidence(Long activityId) {
+        return !activitySchedules(activityId).isEmpty()
+                || activityRepository.findById(activityId).map(Activity::getCheckinMode).orElse(null) == Signin.ScanMode.ACCOUNT;
+    }
+
+    private static Signin.ScanMode effectiveMode(Signin.ScanMode mode, boolean scheduled) {
+        return mode != null ? mode : scheduled ? Signin.ScanMode.ACCOUNT : Signin.ScanMode.GUEST;
     }
 
     private List<Assignment> assignments(List<Schedule> schedules, Signin signin) {
@@ -348,25 +411,27 @@ public class SigninService {
      * 签到完成后通知（链路4）：有应签名单且实到达到应签人数时，发一次 SIGNIN_COMPLETED 事件。
      * 用内存 Set 去重，避免后续超额扫码重复触发。无名单/未达人数时不发。
      */
-    private void maybeNotifyCompleted(Long activityId) {
+    void maybeNotifyCompleted(Long activityId) {
         if (eventPublisher == null || rosterService == null) {
             return;
         }
         SigninSummaryVO summary = rosterService.summary(activityId);
         long expected = summary.getExpected();
         long signed = summary.getSigned();
-        if (expected > 0 && signed >= expected && completedNotified.add(activityId)) {
-            eventPublisher.publishEvent(new SigninCompletedEvent(activityId, signed, expected));
+        if (expected == 0 || signed < expected) return;
+        boolean formal = requiresVerifiedRosterEvidence(activityId);
+        var completion = new Completion(activityId, formal);
+        if (completedNotified.add(completion)) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) completedNotified.remove(completion);
+                    }
+                });
+            }
+            eventPublisher.publishEvent(new SigninCompletedEvent(activityId, signed, expected, formal));
         }
-    }
-
-    private Long validateAndResolveActivity(String token) {
-        Long activityId = resolveActivityByToken(token);
-        if (!activityRepository.existsById(activityId)) {
-            tokenStore.remove(token);
-            throw new BizException(2001, "活动不存在");
-        }
-        return activityId;
     }
 
     /** 校验 token 有效并解析活动 id（供公开接口读取核验字段配置，不校验活动存在，返回原始值） */
@@ -381,15 +446,19 @@ public class SigninService {
 
     private TokenEntry resolveTokenEntry(String token) {
         TokenEntry entry = tenantJdbc == null ? tokenStore.get(token) : tenantJdbc.query("""
-                SELECT a.id, a.org_id, a.checkin_expires_at FROM activity a
+                SELECT a.id, a.org_id, a.checkin_expires_at, a.checkin_mode FROM activity a
                 JOIN organization o ON o.id = a.org_id
                 WHERE a.checkin_token = ? AND a.deleted = 0 AND o.status = 1 AND o.deleted = 0
                 """, (rs, n) -> new TokenEntry(rs.getLong(1), rs.getObject(3, LocalDateTime.class),
-                        rs.getLong(2)), token).stream().findFirst().orElse(null);
+                        rs.getLong(2), tokenMode(rs.getString(4))), token).stream().findFirst().orElse(null);
         if (entry == null) throw new BizException(2302, "签到码无效或已失效");
         if (entry.getExpiresAt() == null || !AttendanceWindow.now().isBefore(entry.getExpiresAt()))
             throw new BizException(2303, "签到码已过期，请刷新");
         return entry;
+    }
+
+    private static Signin.ScanMode tokenMode(String value) {
+        return value == null ? null : Signin.ScanMode.valueOf(value);
     }
 
     public List<Signin> listByActivity(Long activityId, String keyword) {

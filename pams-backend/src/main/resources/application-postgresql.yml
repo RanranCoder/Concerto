@@ -80,4 +80,4 @@ pams:
     rabbit-enabled: ${PAMS_NOTIFICATION_RABBIT_ENABLED:false}
   postgresql:
     min-schema-version: '76'
-    max-schema-version: '82'
+    max-schema-version: '83'

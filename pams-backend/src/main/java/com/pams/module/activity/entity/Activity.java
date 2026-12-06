@@ -39,4 +39,6 @@ public class Activity implements OrgScoped {
     private String checkinToken;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private LocalDateTime checkinExpiresAt;
+    @Enumerated(EnumType.STRING)
+    private Signin.ScanMode checkinMode;
 }

@@ -6,6 +6,7 @@ import com.pams.module.org.service.OrgDisplayCache;
 import com.pams.module.org.service.OrgRegisterRateLimiter;
 import com.pams.security.LoginRateLimiter;
 import com.pams.security.RedisRateLimits;
+import com.pams.security.SigninRateLimiter;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -88,6 +89,23 @@ class RedisBatchAcceptanceTest {
             assertThat(code(() -> first.authenticate("reset", Optional::empty))).isEqualTo(1001);
         }
         assertThat(code(() -> second.authenticate("RESET", Optional::empty))).isEqualTo(1003);
+    }
+
+    @Test
+    void publicSigninSharesIdentityBudgetAcrossWorkersWithoutBlockingOtherIdentities() {
+        var first = new SigninRateLimiter();
+        var second = new SigninRateLimiter();
+        var limits = new RedisRateLimits(redis, new RedisAccess(namespace));
+        ReflectionTestUtils.setField(first, "redis", limits);
+        ReflectionTestUtils.setField(second, "redis", limits);
+        for (int i = 0; i < 6; i++) {
+            first.identity(5, "account:1");
+            second.identity(5, "account:1");
+        }
+        assertThatThrownBy(() -> first.identity(5, "account:1"))
+                .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getCode()).isEqualTo(429));
+        second.identity(5, "account:2");
+        second.identity(6, "account:1");
     }
 
     @Test

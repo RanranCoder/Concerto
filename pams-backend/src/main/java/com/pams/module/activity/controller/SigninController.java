@@ -8,6 +8,7 @@ import com.pams.module.activity.entity.SigninFieldConfig;
 import com.pams.module.activity.service.SigninRosterService;
 import com.pams.module.activity.service.SigninService;
 import com.pams.security.LoginUser;
+import com.pams.security.SigninRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,8 @@ import java.util.Map;
 public class SigninController {
     private final SigninService service;
     private final SigninRosterService rosterService;
+    @Autowired
+    private SigninRateLimiter scanLimiter;
 
     public SigninController(SigninService service) { this(service, null); }
     @Autowired
@@ -56,11 +59,11 @@ public class SigninController {
     /** 生成活动唯一扫码签到码：checkin:manage（刷新即作新旧码） */
     @PreAuthorize("hasAuthority('checkin:manage')")
     @PostMapping("/token")
-    public Result<Map<String, Object>> generateToken(@RequestBody Map<String, Long> body,
+    public Result<Map<String, Object>> generateToken(@RequestBody TokenRequest body,
                                                      HttpServletRequest request) {
-        Long activityId = body.get("activityId");
+        Long activityId = body.activityId();
         if (activityId == null) throw new BizException(400, "活动ID不能为空");
-        var t = service.generateToken(activityId);
+        var t = service.generateToken(activityId, body.scanMode());
         // 依据当前请求的 scheme + Host 拼扫码 URL origin（部署在反向代理后时取 X-Forwarded-Host，回退到 Host）
         String forwardedHost = request.getHeader("X-Forwarded-Host");
         String host = (forwardedHost != null && !forwardedHost.isBlank()) ? forwardedHost : request.getHeader("Host");
@@ -70,9 +73,12 @@ public class SigninController {
         resp.put("token", t.getToken());
         resp.put("activityId", activityId);
         resp.put("expiresAt", t.getExpiresAt());
+        resp.put("scanMode", t.getScanMode());
         resp.put("qrContent", t.getQrContent());
         return Result.ok(resp);
     }
+
+    public record TokenRequest(Long activityId, Signin.ScanMode scanMode) {}
 
     @PreAuthorize("hasAuthority('checkin:manage')")
     @GetMapping("/{activityId}/token")
@@ -96,19 +102,29 @@ public class SigninController {
      */
     @PostMapping("/scan")
     public Result<Signin> scan(@RequestBody Map<String, Object> body,
-                               @AuthenticationPrincipal LoginUser current) {
+                               @AuthenticationPrincipal LoginUser current,
+                               HttpServletRequest request) {
+        scanLimiter.source(request);
+        return scan(body, current);
+    }
+
+    public Result<Signin> scan(Map<String, Object> body, LoginUser current) {
         String token = asString(body.get("token"));
-        if (token == null || token.isBlank()) {
-            throw new BizException(400, "签到码不能为空");
-        }
+        if (token == null || token.isBlank() || token.length() > 64) throw new BizException(400, "签到码无效");
         // 从 name/studentNo 或 fields 提取，统一拼成 fields Map 交给 service
         Map<String, String> fields = new HashMap<>();
         @SuppressWarnings("unchecked")
         Object rawFields = body.get("fields");
         if (rawFields instanceof Map) {
+            if (((Map<?, ?>) rawFields).size() > 50) throw new BizException(400, "签到字段过多");
             for (Map.Entry<?, ?> e : ((Map<?, ?>) rawFields).entrySet()) {
                 Object v = e.getValue();
-                if (v != null) fields.put(String.valueOf(e.getKey()), String.valueOf(v));
+                if (v == null) continue;
+                String key = String.valueOf(e.getKey());
+                String value = String.valueOf(v);
+                if (key.length() > 50 || value.length() > 200)
+                    throw new BizException(400, "签到字段过长");
+                fields.put(key, value);
             }
         }
         String name = nonNullString(fields.get("姓名"), asString(body.get("name")));
@@ -116,6 +132,7 @@ public class SigninController {
         Long previous=com.pams.common.OrgContext.get();
         try {
             com.pams.common.OrgContext.set(service.resolveOrgByToken(token));
+            if (scanLimiter != null) scanLimiter.code(token);
             return Result.ok(service.scanSignin(token, name, studentNo, fields, current));
         } finally {
             if(previous==null)com.pams.common.OrgContext.clear();else com.pams.common.OrgContext.set(previous);

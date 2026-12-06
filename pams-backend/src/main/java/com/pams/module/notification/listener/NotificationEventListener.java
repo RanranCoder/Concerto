@@ -142,7 +142,8 @@ public class NotificationEventListener {
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void handleSigninCompleted(SigninCompletedEvent event) {
         String activityName = getActivityName(event.getActivityId());
-        String content = "《" + activityName + "》签到已完成，共 " + event.getSigned() + "/" + event.getExpected() + " 人";
+        String title = event.isFormal() ? "正式考勤已完成" : "访客签到已完成";
+        String content = "《" + activityName + "》" + title + "，共 " + event.getSigned() + "/" + event.getExpected() + " 人";
         // 通知活动创建者
         activityRepo.findById(event.getActivityId())
             .map(Activity::getCreatedBy)
@@ -150,7 +151,7 @@ public class NotificationEventListener {
             .ifPresent(creatorId -> {
                 notificationService.createAndSave(
                     NotificationType.SIGNIN_COMPLETED,
-                    "签到已完成",
+                    title,
                     content,
                     "SIGNIN", event.getActivityId(), null,
                     creatorId, null, null
@@ -159,7 +160,7 @@ public class NotificationEventListener {
         // 通知各部长
         broadcastToRoles(
             NotificationType.SIGNIN_COMPLETED,
-            "签到已完成",
+            title,
             content,
             "SIGNIN", event.getActivityId(), null, DEPT_LEADER_ROLES);
         log.info("SigninCompleted 通知已发送，activityId={}", event.getActivityId());

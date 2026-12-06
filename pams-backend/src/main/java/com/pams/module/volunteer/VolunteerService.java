@@ -87,7 +87,8 @@ public class VolunteerService {
             throw new BizException(400, "服务记录状态无效");
         }
         String select = RECORD_FIELDS + ",CASE WHEN EXISTS (SELECT 1 FROM signin s WHERE s.org_id=r.org_id "
-                + "AND s.activity_id=v.activity_id AND s.student_no=r.student_no AND s.sign_time IS NOT NULL) THEN 1 ELSE 0 END AS has_signin";
+                + "AND s.activity_id=v.activity_id AND s.student_no=r.student_no AND s.sign_time IS NOT NULL "
+                + "AND s.scan_verification IS DISTINCT FROM 'SELF_REPORTED') THEN 1 ELSE 0 END AS has_signin";
         PageResult<Map<String, Object>> records = status == null ? workspace.page(select, RECORD_FROM, page, workspace.org(), id)
                 : workspace.page(select, RECORD_FROM + " AND r.status=?", page, workspace.org(), id, status);
         return Map.of("activity", activity, "records", records);
@@ -122,7 +123,8 @@ public class VolunteerService {
         requireActiveActivity(row);
         if (input.minutes() > ((Number) row.get("maxMinutes")).intValue()) throw new BizException(400, "服务时长超过该活动的核定上限");
         var signs = workspace.rows("SELECT id,sign_time FROM signin WHERE org_id=? AND activity_id=? AND student_no=? "
-                + "AND sign_time IS NOT NULL ORDER BY sign_time,id LIMIT 1 FOR UPDATE", org, row.get("activityId"), row.get("studentNo"));
+                + "AND sign_time IS NOT NULL AND scan_verification IS DISTINCT FROM 'SELF_REPORTED' "
+                + "ORDER BY sign_time,id LIMIT 1 FOR UPDATE", org, row.get("activityId"), row.get("studentNo"));
         if (signs.isEmpty()) throw new BizException(400, "未找到与报名学号匹配的签到记录");
         var sign = signs.getFirst();
         changed(db.update("UPDATE volunteer_record SET signin_id=?,signin_at=?,service_minutes=?,submitted_by=?,"
@@ -140,7 +142,8 @@ public class VolunteerService {
             workspace.one("SELECT r.id FROM volunteer_record r JOIN volunteer_activity v "
                     + "ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id JOIN signin s ON s.org_id=r.org_id "
                     + "AND s.id=r.signin_id AND s.activity_id=v.activity_id AND s.student_no=r.student_no AND s.sign_time=r.signin_at "
-                    + "WHERE r.org_id=? AND r.id=? FOR UPDATE", "核定所依据的签到已变化，请退回后重新核定", org, id);
+                    + "WHERE r.org_id=? AND r.id=? AND s.scan_verification IS DISTINCT FROM 'SELF_REPORTED' FOR UPDATE",
+                    "核定所依据的签到已变化，请退回后重新核定", org, id);
         }
         changed(db.update("UPDATE volunteer_record SET status=?,decision=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,version=version+1 "
                 + "WHERE org_id=? AND id=? AND version=? AND status='PENDING'",

@@ -1,6 +1,7 @@
 package com.pams.module.activity;
 
 import com.pams.module.activity.entity.Signin;
+import com.pams.module.activity.entity.Activity;
 import com.pams.module.activity.entity.SigninRoster;
 import com.pams.module.activity.repository.ActivityRepository;
 import com.pams.module.activity.repository.SigninFieldConfigRepository;
@@ -10,11 +11,15 @@ import com.pams.module.activity.service.SigninRosterService;
 import com.pams.module.activity.service.SigninService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -40,6 +45,7 @@ class SigninScanRosterTest {
         fieldRepo = mock(SigninFieldConfigRepository.class);
         rosterService = new SigninRosterService(rosterRepo, fieldRepo, signinRepo, activityRepo);
         service = new SigninService(signinRepo, activityRepo, rosterService);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new Activity()));
         when(signinRepo.save(any(Signin.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
@@ -84,6 +90,45 @@ class SigninScanRosterTest {
                 Map.of("姓名", "张三", "学号", "2025001"));
         assertThat(s.getSignType()).isEqualTo(Signin.SignType.SCAN);
         assertThat(s.getRemark()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"姓名", "学号", "手机号", "班级", "身份", "核验序号"})
+    void scanAndHistoryUseTheSameFixedAndCustomFieldRules(String changedField) {
+        when(activityRepo.existsById(1L)).thenReturn(true);
+        var fields = new java.util.LinkedHashMap<>(Map.of(
+                "姓名", "测试甲", "学号", "001", "手机号", "010000", "班级", "一班", "身份", "成员", "核验序号", "A-01"));
+        var roster = rosterOf(com.fasterxml.jackson.databind.json.JsonMapper.builder().build().valueToTree(fields).toString());
+        when(rosterRepo.findByActivityId(1L)).thenReturn(List.of(roster));
+        var token = service.generateToken(1L).getToken();
+        var normalized = new java.util.LinkedHashMap<>(fields);
+        normalized.put(changedField, "  " + normalized.get(changedField) + "  ");
+        var match = service.scanSignin(token, normalized.get("姓名"), normalized.get("学号"), normalized);
+        assertThat(match.getRemark()).contains("应签名单");
+        when(signinRepo.findByActivityId(1L)).thenReturn(List.of(match));
+        assertThat(rosterService.listRoster(1L, "SIGNED")).hasSize(1);
+
+        normalized.put(changedField, "不同值");
+        var mismatch = service.scanSignin(token, normalized.get("姓名"), normalized.get("学号"), normalized);
+        assertThat(mismatch.getRemark()).isNull();
+        when(signinRepo.findByActivityId(1L)).thenReturn(List.of(mismatch));
+        assertThat(rosterService.listRoster(1L, "UNSIGNED")).hasSize(1);
+    }
+
+    @Test
+    void emptyMalformedAndConflictingLegacyEvidenceCannotCountAsSigned() {
+        when(rosterRepo.findByActivityId(1L)).thenReturn(List.of(rosterOf("null"),
+                rosterOf("{\"姓名\":\"  \"}"), rosterOf("{\"姓名\":\"测试甲\",\"学号\":\"001\"}")));
+        var oldSignin = new Signin();
+        oldSignin.setName("测试甲");
+        oldSignin.setStudentNo("1");
+        oldSignin.setFieldsJson("{\"学号\":\"001\"}");
+        when(signinRepo.findByActivityId(1L)).thenReturn(List.of(oldSignin));
+        assertThat(rosterService.summary(1L).getSigned()).isZero();
+        when(rosterRepo.findById(1L)).thenReturn(Optional.of(rosterOf("{oops")));
+        assertThatThrownBy(() -> rosterService.backfill(1L, List.of(1L), 100L))
+                .isInstanceOf(com.pams.common.BizException.class).hasMessageContaining("缺少姓名");
+        verify(signinRepo, never()).save(any(Signin.class));
     }
 
     @Test

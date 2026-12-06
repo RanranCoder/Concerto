@@ -363,9 +363,9 @@ Controller：`ActivityController`、`ActivityDetailController`、`AgendaControll
 | GET | `/api/signins` | 签到记录含姓名/学号等个人信息：查看需 checkin:view（V7 种子：全体角色含干事） | @Query activityId: Long, @Query keyword: String | `Result<List<Signin>>` | `checkin:view` |
 | **POST** | `/api/signins` | 手动补签/登记：checkin:manage | @Body req: SigninRequest | `Result<Signin>` | `checkin:manage` |
 | GET | `/api/signins/export` | signins/export · 导出（export） **†** | @Query activityId: Long, @Query keyword: String | `Result<List<Signin>>` | `checkin:export` |
-| **POST** | `/api/signins/scan` | 普通活动支持公开扫码。排班考勤以登录账号为准 | @Body body: Map<String, Object> | `Result<Signin>` | 普通活动公开，排班考勤需本组织账号 |
+| **POST** | `/api/signins/scan` | 访客可自报，正式考勤需同组织账号。重复提交返回原记录 | @Body body: Map<String, Object> | `Result<Signin>`（含 `scanVerification`） | 访客公开，正式考勤需本组织账号 |
 | GET | `/api/signins/scan-config` | 返回活动、所属组织、核验字段和 `accountRequired` | @Query token: String | `Result<Map<String, Object>>` | **公开** |
-| **POST** | `/api/signins/token` | 生成活动唯一扫码签到码：checkin:manage（刷新即作新旧码） | @Body body: Map<String, Long> | `Result<Map<String, Object>>` | `checkin:manage` |
+| **POST** | `/api/signins/token` | 生成活动唯一码，刷新或切换用途时旧码失效 | @Body `{ activityId, scanMode?: ACCOUNT / GUEST }` | `Result<Map<String, Object>>` | `checkin:manage` |
 | **POST** | `/api/signins/{activityId}/close` | 关闭签到：使该活动当前码作废（停止扫码） | @Path activityId: Long | `Result<Void>` | `checkin:manage` |
 | GET | `/api/signins/{activityId}/count` | signins/{activityId}/count · 查询（count） **†** | @Path activityId: Long | `Result<Long>` | `checkin:view` |
 | **DELETE** | `/api/signins/{id}` | signins/{id} · 删除（delete） **†** | @Path id: Long | `Result<Void>` | `checkin:manage` |

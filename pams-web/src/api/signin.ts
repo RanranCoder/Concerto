@@ -1,5 +1,7 @@
 import { get, post, put, del, http } from './http'
 
+export type SigninScanMode = 'ACCOUNT' | 'GUEST'
+
 export interface SigninVO {
   id: number
   activityId: number
@@ -9,6 +11,7 @@ export interface SigninVO {
   className: string | null
   identityType: string | null
   signType: 'MANUAL' | 'SCAN' | 'SELF' | null
+  scanVerification?: 'ACCOUNT' | 'SELF_REPORTED' | null
   signTime: string | null
   location: string | null
   phone: string | null
@@ -36,6 +39,7 @@ export interface SigninToken {
   token: string
   activityId: number
   expiresAt: string
+  scanMode?: SigninScanMode
   /** 扫码 URL：{origin}/signin/{token}，由后端依据请求 origin 拼好 */
   qrContent: string
 }
@@ -48,9 +52,9 @@ export const createSignin = (data: SigninSave) => post<SigninVO>('/signins', dat
 export const deleteSignin = (id: number) => del<void>(`/signins/${id}`)
 export const countSignins = (activityId: number) =>
   get<number>(`/signins/${activityId}/count`)
-export const generateSigninToken = (activityId: number) =>
-  post<SigninToken>('/signins/token', { activityId })
-/** 普通活动支持公开扫码。排班考勤以登录账号和服务端时间为准。 */
+export const generateSigninToken = (activityId: number, scanMode?: SigninScanMode) =>
+  post<SigninToken>('/signins/token', { activityId, scanMode })
+/** 正式考勤使用组织账号，访客签到以自报字段登记。 */
 export const scanSignin = (data: {
   token: string
   name?: string
@@ -156,12 +160,7 @@ export const backfillSignins = (activityId: number, rosterIds: number[]) =>
   post<number>('/signins/backfill', { activityId, rosterIds })
 
 /** 活动级签到凭证（单码）：token 只绑定活动，刷新即作废旧码 */
-export interface ActivitySigninToken {
-  token: string
-  activityId: number
-  expiresAt: string
-  qrContent?: string
-}
+export type ActivitySigninToken = Omit<SigninToken, 'qrContent'> & { qrContent?: string }
 
 export const getActivitySigninToken = (activityId: number) =>
   get<ActivitySigninToken | null>(`/signins/${activityId}/token`, undefined, { silentError: true })
@@ -169,8 +168,8 @@ export const getActivitySigninToken = (activityId: number) =>
 export const signinTokenExpiresAt = (time: string) => Date.parse(time + '+08:00')
 
 /** 生成/刷新活动唯一签到码 */
-export const generateActivitySigninToken = (activityId: number) =>
-  post<ActivitySigninToken>('/signins/token', { activityId })
+export const generateActivitySigninToken = (activityId: number, scanMode?: SigninScanMode) =>
+  post<ActivitySigninToken>('/signins/token', { activityId, scanMode })
 
 /** 关闭活动签到：使当前码作废（停止扫码），重开即再生成新码 */
 export const closeActivitySignin = (activityId: number) => post<void>(`/signins/${activityId}/close`)

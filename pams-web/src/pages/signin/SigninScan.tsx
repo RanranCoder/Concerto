@@ -100,7 +100,7 @@ function SigninForm({ token }: { token?: string }) {
           活动签到
         </Typography.Title>
         <Typography.Paragraph style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-          扫码签到 · 信息与智能工程学院党建办公室
+          {config ? (accountRequired || loginRequired ? '正式考勤' : '访客签到 · 自报') : '扫码签到'}
         </Typography.Paragraph>
         {done ? (
           <div style={{ textAlign: 'center' }}>
@@ -113,7 +113,7 @@ function SigninForm({ token }: { token?: string }) {
           <div role="status" style={{ textAlign: 'center', padding: '24px 0' }}>加载中…</div>
         ) : needsLogin ? (
           <>
-            <Alert type="info" showIcon message="排班考勤需要登录活动所属组织的账号" style={{ marginBottom: 12 }} />
+            <Alert type="info" showIcon message="正式考勤需要登录活动所属组织的账号" style={{ marginBottom: 12 }} />
             <Button type="primary" htmlType="button" block onClick={() =>
               navigate('/login', { state: { signinToken: token, orgId: config.orgId } })
             }>

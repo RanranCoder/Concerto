@@ -516,6 +516,27 @@ test('read-only users can inspect all tabs without mutation controls', async ({
   expect(errors).toEqual([])
 })
 
+test('check-in management issues an explicitly self-reported visitor code', async ({ page }) => {
+  await setup(page)
+  await page.route('**/api/signins/7/token', route => route.fulfill({ json: { code: 200, data: null } }))
+  await page.route('**/api/signins/token', route => {
+    const body = route.request().postDataJSON()
+    return route.fulfill({ json: { code: 200, data: {
+      ...body, token: 'guest-browser-test', expiresAt: '2099-12-06T12:00:00',
+    } } })
+  })
+  await page.goto('/activities/7?tab=signin')
+  await page.getByRole('button', { name: '展示签到码' }).click()
+  const qr = page.getByRole('dialog', { name: '扫码签到' })
+  await expect(qr.getByRole('radio', { name: '正式考勤' })).toBeChecked()
+  await qr.getByRole('radio', { name: '访客签到' }).check()
+  await expect(qr.getByText('访客自填资料，记录标记为自报。')).toBeVisible()
+  const posted = page.waitForRequest(request => new URL(request.url()).pathname === '/api/signins/token')
+  await qr.getByRole('button', { name: '开启签到' }).click()
+  expect((await posted).postDataJSON()).toEqual({ activityId: 7, scanMode: 'GUEST' })
+  await expect(qr.getByText('访客签到 · 自报')).toBeVisible()
+})
+
 test('materials upload associates the actual file and activity', async ({
   page,
 }) => {

@@ -1,7 +1,5 @@
 package com.pams.module.activity.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
 import com.pams.common.ExcelGuard;
 import com.pams.module.activity.dto.GroupPersonVO;
@@ -41,7 +39,6 @@ public class SigninRosterService {
     private final SigninRepository signinRepo;
     private final ActivityRepository activityRepo;
     private final SignInGroupRepository groupRepo;
-    private final ObjectMapper objectMapper = new ObjectMapper();
     private final ApplicationEventPublisher eventPublisher;
 
     public SigninRosterService(SigninRosterRepository rosterRepo, SigninFieldConfigRepository fieldRepo,
@@ -79,7 +76,7 @@ public class SigninRosterService {
         List<SigninRoster> rosterList = rosterRepo.findByActivityId(activityId);
         if (rosterList.isEmpty()) return new ArrayList<>();
         // 从第一条记录中提取字段名作为表头
-        Map<String, String> firstRecord = parseJson(rosterList.get(0).getFieldsJson());
+        Map<String, String> firstRecord = SigninFields.read(rosterList.get(0).getFieldsJson());
         return new ArrayList<>(firstRecord.keySet());
     }
 
@@ -117,13 +114,13 @@ public class SigninRosterService {
         if (groupId != null) {
             // 分组上传：按分组已有名单的全字段键去重
             for (SigninRoster existing : rosterRepo.findByGroupId(groupId)) {
-                seen.add(rowKey(parseJson(existing.getFieldsJson())));
+                seen.add(rowKey(SigninFields.read(existing.getFieldsJson())));
             }
         } else {
             // B5 fix: 主名单上传按 (姓名, 学号) 去重（学号为空退化为姓名），
             // 跳过该活动已存在行，避免重复上传同一份 xlsx 整表重复入库
             for (SigninRoster existing : rosterRepo.findByActivityId(activityId)) {
-                seen.add(personKey(parseJson(existing.getFieldsJson())));
+                seen.add(personKey(SigninFields.read(existing.getFieldsJson())));
             }
         }
         int skipped = 0;
@@ -132,7 +129,7 @@ public class SigninRosterService {
             Row header = findHeaderRow(sheet);
             Map<String, Integer> col = new HashMap<>();
             for (int c = header.getFirstCellNum(); c < header.getLastCellNum(); c++) {
-                String name = cellStr(header.getCell(c)).trim();
+                String name = cellStr(header.getCell(c));
                 if (!name.isEmpty()) col.put(name, c);
             }
             if (col.isEmpty()) throw new BizException(2403, "Excel 表头为空");
@@ -151,7 +148,7 @@ public class SigninRosterService {
                 for (Map.Entry<String, Integer> entry : col.entrySet()) {
                     String fieldName = entry.getKey();
                     Integer ci = entry.getValue();
-                    String v = ci == null ? "" : cellStr(r.getCell(ci)).trim();
+                    String v = ci == null ? "" : cellStr(r.getCell(ci));
                     if (!v.isEmpty()) any = true;
                     values.put(fieldName, v);
                 }
@@ -162,7 +159,7 @@ public class SigninRosterService {
                 SigninRoster rr = new SigninRoster();
                 rr.setActivityId(activityId);
                 rr.setGroupId(groupId);
-                rr.setFieldsJson(toJson(values));
+                rr.setFieldsJson(SigninFields.write(values));
                 rr.setCreatedAt(LocalDateTime.now());
                 toSave.add(rr);
             }
@@ -182,26 +179,17 @@ public class SigninRosterService {
 
     private String rowKey(Map<String, String> values) {
         return values.entrySet().stream()
-                .filter(e -> !e.getValue().isEmpty())
-                .map(e -> e.getKey() + "=" + e.getValue())
+                .filter(e -> SigninFields.normalized(e.getValue()) != null)
+                .sorted(Map.Entry.comparingByKey())
+                .map(e -> e.getKey() + "=" + SigninFields.normalized(e.getValue()))
                 .reduce("", (a, b) -> a + "|" + b);
     }
 
     /** B5: 主名单去重键——按 (姓名, 学号) 判定重复，学号为空时退化为仅按姓名去重 */
     private String personKey(Map<String, String> values) {
-        String name = values.getOrDefault("姓名", "").trim();
-        String no = values.getOrDefault("学号", "").trim();
+        String name = Objects.toString(SigninFields.normalized(values.get("姓名")), "");
+        String no = Objects.toString(SigninFields.normalized(values.get("学号")), "");
         return no.isEmpty() ? name : name + "|" + no;
-    }
-
-    private String toJson(Map<String, String> m) {
-        try { return objectMapper.writeValueAsString(m); }
-        catch (Exception e) { throw new BizException(2404, "名单数据序列化失败"); }
-    }
-
-    private Map<String, String> parseJson(String s) {
-        try { return objectMapper.readValue(s, new TypeReference<Map<String, String>>() {}); }
-        catch (Exception e) { return Collections.emptyMap(); }
     }
 
     private Row findHeaderRow(Sheet sheet) {
@@ -218,16 +206,17 @@ public class SigninRosterService {
 
     private String cellStr(org.apache.poi.ss.usermodel.Cell c) {
         if (c == null) return "";
-        return new org.apache.poi.ss.usermodel.DataFormatter().formatCellValue(c).trim();
+        String value = SigninFields.normalized(new org.apache.poi.ss.usermodel.DataFormatter().formatCellValue(c));
+        return value == null ? "" : value;
     }
 
     // ===== 名单列表（含已签/未签状态）=====
     public List<SigninRosterVO> listRoster(Long activityId, String status) {
         List<SigninRoster> rows = rosterRepo.findByActivityId(activityId);
-        List<Signin> signins = signinRepo.findByActivityId(activityId);
+        var evidence = evidenceFor(activityId);
         List<SigninRosterVO> vos = rows.stream().map(r -> {
-            Map<String, String> v = parseJson(r.getFieldsJson());
-            boolean signed = signins.stream().anyMatch(s -> matches(s, v));
+            Map<String, String> v = SigninFields.read(r.getFieldsJson());
+            boolean signed = hasMatch(evidence, v);
             SigninRosterVO vo = new SigninRosterVO();
             vo.setId(r.getId());
             vo.setActivityId(activityId);
@@ -240,29 +229,6 @@ public class SigninRosterService {
         return vos;
     }
 
-    /** 匹配规则：签到记录与应签名单行的所有非空字段值相等即匹配 */
-    private boolean matches(Signin s, Map<String, String> rosterFields) {
-        for (Map.Entry<String, String> e : rosterFields.entrySet()) {
-            String expect = e.getValue();
-            if (expect == null || expect.isEmpty()) continue;
-            String actual = fieldValueOfSignin(s, e.getKey());
-            if (!expect.equals(actual)) return false;
-        }
-        return true;
-    }
-
-    /** 从签到记录取某字段的值：按字段名（姓名/学号/手机号/班级/身份）映射到 signin 实体列 */
-    private String fieldValueOfSignin(Signin s, String fieldName) {
-        return switch (fieldName) {
-            case "姓名" -> s.getName() == null ? "" : s.getName();
-            case "学号" -> s.getStudentNo() == null ? "" : s.getStudentNo();
-            case "手机号" -> s.getPhone() == null ? "" : s.getPhone();
-            case "班级" -> s.getClassName() == null ? "" : s.getClassName();
-            case "身份" -> s.getIdentityType() == null ? "" : s.getIdentityType();
-            default -> "";
-        };
-    }
-
     /**
      * 宽松匹配：扫码提供的 fields 与某应签名单行的所有非空字段值相等即视为命中。
      * 供 scan 接口使用——命中则标记（remark 加"应签名单"），不命中不拒绝仍签到。
@@ -270,16 +236,7 @@ public class SigninRosterService {
     public boolean isInRoster(Long activityId, Map<String, String> fields) {
         if (fields == null || fields.isEmpty()) return false;
         for (SigninRoster r : rosterRepo.findByActivityId(activityId)) {
-            Map<String, String> v = parseJson(r.getFieldsJson());
-            boolean anyExpect = false;
-            boolean allMatch = true;
-            for (Map.Entry<String, String> e : v.entrySet()) {
-                String expect = e.getValue();
-                if (expect == null || expect.isEmpty()) continue;
-                anyExpect = true;
-                if (!expect.equals(fields.get(e.getKey()))) { allMatch = false; break; }
-            }
-            if (anyExpect && allMatch) return true;
+            if (SigninFields.matches(SigninFields.read(r.getFieldsJson()), fields)) return true;
         }
         return false;
     }
@@ -307,39 +264,49 @@ public class SigninRosterService {
 
     // ===== 手动补签 =====
     /**
-     * 手动补签（幂等）：对每个名单行，先按姓名+学号查该活动是否已有匹配签到记录，
+     * 手动补签（幂等）：先按名单行的全部非空字段核对已有签到记录。
      * 已有则跳过，避免重复补签产生重复签到。返回实际补签条数。
      */
     @Transactional
     public int backfill(Long activityId, List<Long> rosterIds, Long operatorId) {
+        if (rosterIds.isEmpty()) return 0;
+        // Serialize backfill batches even if different roster rows represent the same person.
+        activityRepo.lockById(activityId).orElseThrow(() -> new BizException(2001, "活动不存在"));
         int n = 0;
-        List<Signin> existing = new java.util.ArrayList<>(signinRepo.findByActivityId(activityId));
+        var existing = new ArrayList<>(evidenceFor(activityId));
         for (Long id : rosterIds) {
             SigninRoster r = rosterRepo.findById(id).orElseThrow(() -> new BizException(2406, "名单行不存在"));
             if (!r.getActivityId().equals(activityId)) throw new BizException(2407, "名单行不属于该活动");
-            Map<String, String> v = parseJson(r.getFieldsJson());
-            if (existsSigninFor(existing, v)) continue; // 幂等：已有匹配签到则跳过
+            Map<String, String> v = SigninFields.read(r.getFieldsJson());
+            if (hasMatch(existing, v)) continue;
+            String name = SigninFields.normalized(v.get("姓名"));
+            if (name == null) throw new BizException(2402, "名单行缺少姓名，无法补签");
             Signin s = new Signin();
             s.setActivityId(activityId);
-            s.setName(v.getOrDefault("姓名", ""));
-            s.setStudentNo(v.getOrDefault("学号", null));
-            s.setClassName(v.getOrDefault("班级", null));
-            s.setPhone(v.getOrDefault("手机号", null));
-            s.setIdentityType(v.getOrDefault("身份", null));
+            SigninFields.apply(s, v, name, v.get("学号"));
             s.setSignType(Signin.SignType.MANUAL);
             s.setSignTime(LocalDateTime.now());
             s.setRemark("应签名单补签");
             s.setCreatedAt(LocalDateTime.now());
             Signin saved = signinService == null ? signinRepo.save(s) : signinService.saveManualRecord(s);
-            existing.add(saved == null ? s : saved);
+            existing.add(SigninFields.evidence(saved == null ? s : saved));
             n++;
         }
+        if (n > 0 && signinService != null) signinService.maybeNotifyCompleted(activityId);
         return n;
     }
 
     /** 该活动已有签到记录是否命中名单行（按名单行所有非空字段值匹配，同 matches 规则） */
-    private boolean existsSigninFor(List<Signin> signins, Map<String, String> rosterFields) {
-        return signins.stream().anyMatch(s -> matches(s, rosterFields));
+    private boolean hasMatch(List<Map<String, String>> evidence, Map<String, String> rosterFields) {
+        return evidence.stream().anyMatch(submission -> SigninFields.matches(rosterFields, submission));
+    }
+
+    private List<Map<String, String>> evidenceFor(Long activityId) {
+        boolean formal = signinService != null && signinService.requiresVerifiedRosterEvidence(activityId);
+        return signinRepo.findByActivityId(activityId).stream()
+                .filter(signin -> !formal || !signin.isSelfReported())
+                .map(SigninFields::evidence)
+                .toList();
     }
 
     // ===== 名单分组 =====
@@ -347,20 +314,20 @@ public class SigninRosterService {
     public List<SignInGroupVO> listGroups(Long activityId, String keyword) {
         if (!activityRepo.existsById(activityId)) throw new BizException(2001, "活动不存在");
         List<SignInGroup> groups = groupRepo.findByActivityIdOrderBySortOrderAsc(activityId);
-        List<Signin> signins = signinRepo.findByActivityId(activityId);
+        var evidence = evidenceFor(activityId);
         boolean kwFilter = keyword != null && !keyword.isBlank();
         String kw = kwFilter ? keyword.trim() : null;
         List<SignInGroupVO> vos = new ArrayList<>();
         for (SignInGroup g : groups) {
             List<GroupPersonVO> people = new ArrayList<>();
             for (SigninRoster r : rosterRepo.findByGroupId(g.getId())) {
-                Map<String, String> fields = parseJson(r.getFieldsJson());
+                Map<String, String> fields = SigninFields.read(r.getFieldsJson());
                 if (kwFilter && !matchesKeyword(fields, kw)) continue;
                 GroupPersonVO p = new GroupPersonVO();
                 p.setId(r.getId());
                 p.setGroupId(g.getId());
                 p.setFields(fields);
-                p.setSigned(signins.stream().anyMatch(s -> matches(s, fields)));
+                p.setSigned(hasMatch(evidence, fields));
                 people.add(p);
             }
             SignInGroupVO vo = new SignInGroupVO();
@@ -381,19 +348,19 @@ public class SigninRosterService {
 
     /** 跨分组搜索：按姓名/学号模糊匹配 */
     private boolean matchesKeyword(Map<String, String> fields, String kw) {
-        String name = fields.getOrDefault("姓名", "");
-        String no = fields.getOrDefault("学号", "");
+        String name = Objects.toString(fields.get("姓名"), "");
+        String no = Objects.toString(fields.get("学号"), "");
         return name.contains(kw) || no.contains(kw);
     }
 
     public SignInGroupSummaryVO groupSummary(Long activityId) {
         SignInGroupSummaryVO vo = new SignInGroupSummaryVO();
-        List<Signin> signins = signinRepo.findByActivityId(activityId);
+        var evidence = evidenceFor(activityId);
         long total = 0, signed = 0, groupCount = 0;
         for (SignInGroup g : groupRepo.findByActivityIdOrderBySortOrderAsc(activityId)) {
             List<SigninRoster> rows = rosterRepo.findByGroupId(g.getId());
             if (rows.isEmpty()) continue;
-            long s = rows.stream().filter(r -> signins.stream().anyMatch(sn -> matches(sn, parseJson(r.getFieldsJson())))).count();
+            long s = rows.stream().filter(r -> hasMatch(evidence, SigninFields.read(r.getFieldsJson()))).count();
             total += rows.size();
             signed += s;
             groupCount++;

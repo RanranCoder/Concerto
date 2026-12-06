@@ -80,6 +80,7 @@ public class AttendanceManageService {
 
         Map<Long, List<Signin>> signsByActivity = activityIds.isEmpty() ? Map.of()
                 : signinRepository.findByActivityIdIn(activityIds).stream()
+                    .filter(signin -> !signin.isSelfReported())
                     .collect(Collectors.groupingBy(Signin::getActivityId));
         List<AttendanceVO> out = new ArrayList<>();
         for (Attendance a : all) {

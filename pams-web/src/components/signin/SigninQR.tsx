@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Space } from 'antd'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Alert, Button, Radio, Space } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { QRCodeSVG } from 'qrcode.react'
 import {
@@ -9,6 +9,7 @@ import {
   getActivitySigninToken,
   signinTokenExpiresAt,
   type ActivitySigninToken,
+  type SigninScanMode,
 } from '@/api/signin'
 
 interface SigninQRProps {
@@ -22,6 +23,8 @@ export default function SigninQR({ activityId, onSigned, active = true }: Signin
   const [qr, setQr] = useState<ActivitySigninToken | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [mode, setMode] = useState<SigninScanMode>('ACCOUNT')
+  const modeName = useId()
   const lastCountRef = useRef(0)
   const requestVersion = useRef(0)
 
@@ -67,7 +70,7 @@ export default function SigninQR({ activityId, onSigned, active = true }: Signin
         await closeActivitySignin(activityId)
         setQr(null)
       } else {
-        setQr(await generateActivitySigninToken(activityId))
+        setQr(await generateActivitySigninToken(activityId, qr?.scanMode ?? mode))
       }
       setFailed(false)
     } catch {
@@ -105,9 +108,19 @@ export default function SigninQR({ activityId, onSigned, active = true }: Signin
           <QRCodeSVG value={window.location.origin + '/signin/' + qr.token}
             size={180} level="M" bgColor="#ffffff" fgColor="#000000" />
           <p>有效期至 {qr.expiresAt.replace('T', ' ').slice(0, 16)}</p>
+          <p>{qr.scanMode === 'GUEST' ? '访客签到 · 自报' : '正式考勤 · 组织账号'}</p>
         </>
       ) : (
-        !loading && <p>签到尚未开启</p>
+        !loading && (
+          <fieldset style={{ border: 0, padding: 0, margin: '0 0 8px' }}>
+            <legend>签到用途</legend>
+            <Radio.Group name={modeName} value={mode} onChange={event => setMode(event.target.value)}>
+              <Radio value="ACCOUNT">正式考勤</Radio>
+              <Radio value="GUEST">访客签到</Radio>
+            </Radio.Group>
+            <p>{mode === 'ACCOUNT' ? '成员使用本组织账号签到。' : '访客自填资料，记录标记为自报。'}</p>
+          </fieldset>
+        )
       )}
       <Space wrap style={{ marginTop: 8 }}>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void changeToken()}>

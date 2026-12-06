@@ -3,6 +3,7 @@ package com.pams.module.routine;
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
 import com.pams.module.activity.service.SigninService;
+import com.pams.module.activity.entity.Signin;
 import com.pams.module.routine.dto.AttendanceStatusRequest;
 import com.pams.module.routine.service.ActivityScheduleService;
 import com.pams.module.routine.service.AttendanceAutoJob;
@@ -85,14 +86,28 @@ class RoutinePostgresqlConcurrencyTest {
         var shift = shift(AttendanceWindow.now().plusMinutes(8));
         var start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> { start.await(); return scan(shift); });
-            var second = pool.submit(() -> { start.await(); return scan(shift); });
+            var first = pool.submit(() -> { start.await(); return scanReceipt(shift).getId(); });
+            var second = pool.submit(() -> { start.await(); return scanReceipt(shift).getId(); });
             start.countDown();
-            assertThat(java.util.List.of(first.get(12, TimeUnit.SECONDS), second.get(12, TimeUnit.SECONDS)))
-                    .containsExactlyInAnyOrder(200, 2305);
+            assertThat(first.get(12, TimeUnit.SECONDS)).isNotNull()
+                    .isEqualTo(second.get(12, TimeUnit.SECONDS));
         }
         assertThat(signCount(shift)).isEqualTo(1);
         assertThat(status(shift)).isEqualTo("LATE");
+    }
+
+    @Test
+    void explicitVisitorCodeCannotChangeScheduledAttendance() throws Exception {
+        var shift = shift(AttendanceWindow.now().plusMinutes(8));
+        var guest = inOrg(() -> {
+            String token = signins.generateToken(shift.activity(), Signin.ScanMode.GUEST).getToken();
+            return signins.scanSignin(token, "回归成员", "12345");
+        });
+        assertThat(guest.getScanVerification()).isEqualTo(Signin.ScanVerification.SELF_REPORTED);
+        assertThat(guest.getPersonId()).isNull();
+        assertThat(guest.getScheduleId()).isNull();
+        assertThat(status(shift)).isEqualTo("PENDING");
+        assertThat(signCount(shift)).isZero();
     }
 
     @Test
@@ -204,14 +219,18 @@ class RoutinePostgresqlConcurrencyTest {
     }
 
     private int scan(Shift shift) throws Exception {
+        try {
+            scanReceipt(shift);
+            return 200;
+        } catch (BizException e) {
+            return e.getCode();
+        }
+    }
+
+    private com.pams.module.activity.entity.Signin scanReceipt(Shift shift) throws Exception {
         return inOrg(() -> {
-            try {
-                var account = new LoginUser(shift.member(), "member", "回归成员", "STAFF", 1, null, null, 1L);
-                signins.scanSignin(shift.token(), null, null, Map.of(), account);
-                return 200;
-            } catch (BizException e) {
-                return e.getCode();
-            }
+            var account = new LoginUser(shift.member(), "member", "回归成员", "STAFF", 1, null, null, 1L);
+            return signins.scanSignin(shift.token(), null, null, Map.of(), account);
         });
     }
 

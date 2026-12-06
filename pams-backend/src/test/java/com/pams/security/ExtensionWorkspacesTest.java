@@ -98,6 +98,9 @@ class ExtensionWorkspacesTest {
         long record = call(org, "GET", path, null, 200).path("records").path("records").get(0).path("id").asLong();
         String recordPath = "/api/volunteer/records/" + record;
         call(org, "PUT", recordPath + "/submit", Map.of("version", 0, "minutes", 120), 400);
+        db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time,scan_verification) VALUES(?,?,?,?,?,?,'SELF_REPORTED')",
+                org.id, activityId, "陈禾", org.student, "SCAN", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 8, 59)));
+        call(org, "PUT", recordPath + "/submit", Map.of("version", 0, "minutes", 120), 400);
         db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time) VALUES(?,?,?,?,?,?)",
                 org.id, activityId, "陈禾", org.student, "MANUAL", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 9, 0)));
         call(org, "PUT", recordPath + "/submit", Map.of("version", 0, "minutes", 181), 400);

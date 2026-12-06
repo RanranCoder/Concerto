@@ -40,11 +40,16 @@ import {
 } from '@/api/signin'
 
 const SIGN_TYPE_TEXT: Record<string, string> = { MANUAL: '手动', SCAN: '扫码', SELF: '本人打卡' }
+function signinMethod(row: SigninVO) {
+  if (row.scanVerification === 'ACCOUNT') return '账号核验'
+  if (row.scanVerification === 'SELF_REPORTED') return '访客自报'
+  return row.signType ? (SIGN_TYPE_TEXT[row.signType] ?? row.signType) : '—'
+}
 const IDENTITY_OPTIONS = ['党建干事', '发展对象', '预备党员', '入党积极分子']
 
 function exportCsv(rows: SigninVO[]) {
   downloadCsv(`签到名单_${dayjs().format('YYYYMMDD_HHmmss')}`, [
-    ['序号', '姓名', '学号', '班级', '身份', '签到时间'],
+    ['序号', '姓名', '学号', '班级', '身份', '签到时间', '签到方式'],
     ...rows.map((r, i) => [
       i + 1,
       r.name,
@@ -52,6 +57,7 @@ function exportCsv(rows: SigninVO[]) {
       r.className,
       r.identityType,
       r.signTime ? dayjs(r.signTime).format('YYYY-MM-DD HH:mm') : '',
+      signinMethod(r),
     ]),
   ])
 }
@@ -208,7 +214,7 @@ export default function SigninPanel({
         dataIndex: 'signType',
         key: 'signType',
         width: 100,
-        render: (v: string | null) => (v ? (SIGN_TYPE_TEXT[v] ?? v) : '-'),
+        render: (_, row) => signinMethod(row),
       },
       {
         title: '签到时间',

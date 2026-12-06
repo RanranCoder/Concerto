@@ -38,7 +38,17 @@ public class RedisRateLimits {
 
     public LoginResult login(String username, LoginAction action, RateWindow local, boolean unsynced,
             long now, int max, long window) {
-        var key = access.key("rate:login:" + hash(username));
+        return updateWindow("login", username, action, local, unsynced, now, max, window);
+    }
+
+    public LoginResult signinAttempt(String bucket, RateWindow local, boolean unsynced,
+            long now, int max, long window) {
+        return updateWindow("signin", bucket, LoginAction.FAILURE, local, unsynced, now, max, window);
+    }
+
+    private LoginResult updateWindow(String scope, String input, LoginAction action, RateWindow local,
+            boolean unsynced, long now, int max, long window) {
+        var key = access.key("rate:" + scope + ":" + hash(input));
         var result = access.limit(() -> redis.execute(LOGIN, List.of(key), action.name(),
                 String.valueOf(max), String.valueOf(window), String.valueOf(local.count()),
                 String.valueOf(local.remaining(now)), unsynced ? "1" : "0"), false);

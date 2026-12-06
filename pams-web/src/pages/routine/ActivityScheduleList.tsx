@@ -386,7 +386,7 @@ export default function ActivityScheduleList() {
         if (currentId.current === id) setQr(null)
         message.success('签到已关闭，当前码已作废')
       } else {
-        const token = await generateActivitySigninToken(id)
+        const token = await generateActivitySigninToken(id, 'ACCOUNT')
         if (currentId.current === id) setQr(token)
         message.success('签到码已生成，刷新会使旧码作废')
       }
@@ -575,7 +575,7 @@ export default function ActivityScheduleList() {
         {qrFailed && <Alert showIcon type="error" message="签到状态暂时无法读取，页面将自动重试" />}
         {qr ? (
           <>
-            <span className="tone-tag tone-success">签到已开启</span>
+            <span className="tone-tag tone-success">{qr.scanMode === 'GUEST' ? '访客签到已开启' : '正式考勤已开启'}</span>
             <div className="routine-qr-box">
               <QRCodeSVG
                 value={`${window.location.origin}/signin/${qr.token}`}
@@ -597,7 +597,7 @@ export default function ActivityScheduleList() {
                   loading={qrBusy}
                   onClick={() => operateQr()}
                 >
-                  刷新签到码
+                  {qr.scanMode === 'GUEST' ? '切换为正式考勤' : '刷新签到码'}
                 </Button>
                 <Button danger loading={qrBusy} onClick={() => operateQr(true)}>
                   关闭签到
@@ -617,7 +617,7 @@ export default function ActivityScheduleList() {
           </Space>
         )}
         <RoutineNote>
-          活动使用统一签到码；刷新后旧码作废。班次发布后才进入排班考勤。
+          正式考勤使用本组织账号。刷新或切换用途后，旧码作废。
         </RoutineNote>
       </GlassCard>
       <div>
@@ -650,6 +650,12 @@ export default function ActivityScheduleList() {
                 title: '签到时间',
                 dataIndex: 'signTime',
                 render: (v) => (v ? dayjs(v).format('MM-DD HH:mm') : '—'),
+              },
+              {
+                title: '身份核验',
+                key: 'scanVerification',
+                render: (_, row) => row.scanVerification === 'ACCOUNT' ? '账号核验'
+                  : row.scanVerification === 'SELF_REPORTED' ? '访客自报' : '—',
               },
               ...fields
                 .filter((f) => !['姓名', '学号'].includes(f.fieldName))
