@@ -11,6 +11,28 @@ permissions:
   contents: read
 
 jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B -m unittest discover -s scripts/security
+      - name: Scan tracked files and new commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          args=()
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            args=(--base "$BASE_SHA")
+          fi
+          python -B scripts/security/scan_secrets.py "${args[@]}"
+
   protobuf:
     name: Protobuf lint and compatibility
     runs-on: ubuntu-latest

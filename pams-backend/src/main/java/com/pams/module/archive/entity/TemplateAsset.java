@@ -23,5 +23,6 @@ public class TemplateAsset implements OrgScoped {
     private Long createdBy;
     private LocalDateTime createdAt;
     private Integer deleted;
+    @org.hibernate.annotations.TenantId
     private Long orgId;
 }
