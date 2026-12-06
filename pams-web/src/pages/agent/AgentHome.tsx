@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Drawer, Spin, Tooltip } from 'antd'
 import { useAgentStore } from '@/stores/agent'
 import { useAgentPanel } from '@/stores/agentPanel'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { useOrgStore } from '@/stores/org'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import type { AgentActionPlan, TaskInputResult } from '@/api/agent'
@@ -35,6 +36,15 @@ import { getAgentModelStatus, type AgentModelStatus } from '@/api/agentProviders
  *    （产物卡的一行、清单卡的查看全文）—— 用 props 传下去会让每个中间组件都感知面板的存在。
  */
 export default function AgentHome() {
+  const sessionVersion = useAuthStore(getAuthSessionVersion)
+  const [memoryOpen, setMemoryOpen] = useState(false)
+  return <>
+    <AgentSession key={sessionVersion} memoryOpen={memoryOpen} openMemory={() => setMemoryOpen(true)} />
+    <LingsiMemoryDrawer open={memoryOpen} onClose={() => setMemoryOpen(false)} />
+  </>
+}
+
+function AgentSession({ memoryOpen, openMemory }: { memoryOpen: boolean; openMemory: () => void }) {
   const [modelStatus, setModelStatus] = useState<AgentModelStatus | null>(null)
   const orgName = useOrgStore(s => s.orgName)
   const conversations = useAgentStore((s) => s.conversations)
@@ -77,7 +87,6 @@ export default function AgentHome() {
   const isPhone = useMediaQuery('(max-width: 960px)')
 
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [memoryOpen, setMemoryOpen] = useState(false)
   const [siderOpen, setSiderOpen] = useState(false)
   const [planBusy, setPlanBusy] = useState(false)
   const [formBusy, setFormBusy] = useState(false)
@@ -388,7 +397,7 @@ export default function AgentHome() {
           </div>
           <span className="lingsi-main-head-actions">
             <Tooltip title="管理跨会话偏好">
-              <button type="button" className="lingsi-memory-trigger" aria-haspopup="dialog" aria-expanded={memoryOpen} onClick={() => setMemoryOpen(true)}>
+              <button type="button" className="lingsi-memory-trigger" aria-haspopup="dialog" aria-expanded={memoryOpen} onClick={openMemory}>
                 <Memory size={17} />
                 <span>长期记忆</span>
               </button>
@@ -485,7 +494,6 @@ export default function AgentHome() {
       <LingsiEntityPanel />
 
       <LingsiToolDrawer open={toolsOpen} onClose={() => setToolsOpen(false)} />
-      <LingsiMemoryDrawer open={memoryOpen} onClose={() => setMemoryOpen(false)} />
     </div>
   )
 }

@@ -35,3 +35,22 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 )
+
+let session = { version: 0, controller: new AbortController() }
+
+useAuthStore.subscribe((next, previous) => {
+  if (next.token === previous.token && next.user?.id === previous.user?.id &&
+      next.user?.orgId === previous.user?.orgId) return
+  const ended = session
+  session = { version: ended.version + 1, controller: new AbortController() }
+  ended.controller.abort()
+})
+
+export const getAuthSessionVersion = () => session.version
+export const getAuthSessionSignal = () => session.controller.signal
+
+export function expireAuthSession(version: number) {
+  if (version !== session.version || !useAuthStore.getState().token) return
+  useAuthStore.getState().logout()
+  window.location.href = '/login'
+}

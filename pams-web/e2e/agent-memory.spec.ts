@@ -60,6 +60,31 @@ test('切换组织时先清空旧记忆，再等待当前组织的数据', async
   await expect(page.getByRole('heading',{name:'还没有记忆',exact:true})).toBeVisible()
 })
 
+test('同标签页切换账号后清空对话正文和未发送输入', async ({ page }) => {
+  const state = await setup(page)
+  await page.keyboard.press('Escape')
+  const composer = page.getByRole('textbox', { name: '任务内容' })
+  await page.route('**/api/agent/chat', route => route.fulfill({ json: { code: 200, data: {
+    conversationId: 1, messageId: 1, streamId: 'old-stream', reply: '账号 A 的资料',
+    provider: 'stub', durationMs: 1,
+  } } }))
+  await composer.fill('账号 A 的问题')
+  await page.getByRole('button', { name: '发送任务', exact: true }).click()
+  await expect(page.getByText('账号 A 的资料', { exact: true })).toBeVisible()
+  await composer.fill('账号 A 的草稿')
+  const nextUser = { ...user, id: 2, username: 'session-b', orgId: 2 }
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { code: 200, data: nextUser } }))
+  await page.evaluate(async ({ url, nextUser }) => {
+    const { useAuthStore } = await import(url)
+    useAuthStore.getState().setLogin({ token: 'session-b', user: nextUser })
+  }, { url: state.authModule(), nextUser })
+  await expect(page.getByText('账号 A 的资料', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('账号 A 的问题', { exact: true })).toHaveCount(0)
+  await expect(composer).toHaveValue('')
+  await composer.fill('账号 B 的草稿')
+  await expect(composer).toHaveValue('账号 B 的草稿')
+})
+
 test('添加、编辑、候选确认、删除和开关完成一个管理流程', async ({ page }) => {
   const { errors } = await setup(page)
   await page.getByRole('button', { name: '添加记忆', exact: true }).click()

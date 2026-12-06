@@ -1,11 +1,12 @@
-import axios, { AxiosError } from 'axios'
+import axios, { AxiosError, CanceledError, isCancel } from 'axios'
 import type { AxiosRequestConfig } from 'axios'
-import { useAuthStore } from '@/stores/auth'
+import { expireAuthSession, getAuthSessionSignal, getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { message } from '@/utils/feedback'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
     silentError?: boolean
+    authSessionVersion?: number
   }
 }
 
@@ -21,14 +22,21 @@ export const http = axios.create({ baseURL: '/api', timeout: 30000 })
 
 http.interceptors.request.use((config) => {
   const token = useAuthStore.getState().token
+  config.authSessionVersion = getAuthSessionVersion()
+  if (config.url?.startsWith('/agent/')) config.signal ??= getAuthSessionSignal()
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
-})
+}, undefined, { synchronous: true })
+
+function endedSession(config?: AxiosRequestConfig) {
+  return config?.authSessionVersion != null && config.authSessionVersion !== getAuthSessionVersion()
+}
 
 http.interceptors.response.use(
   // 返回类型故意标注为 any：拦截器把 Result 解包为 body.data（非 AxiosResponse），
   // 由下方辅助函数以 `as unknown as Promise<T>` 断言回类型。
   (res): any => {
+    if (endedSession(res.config) && res.config.url?.startsWith('/agent/')) throw new CanceledError()
     // blob（文件下载）响应跳过 Result 解包，原样返回 AxiosResponse 供导出下载使用
     if (res.config.responseType === 'blob') return res
     const body = res.data as { code: number; message?: string; data?: unknown }
@@ -36,11 +44,10 @@ http.interceptors.response.use(
     throw new ApiError(body.code ?? -1, body.message ?? '请求失败')
   },
   (err: AxiosError<{ message?: string }>) => {
+    if (isCancel(err) || endedSession(err.config)) return Promise.reject(err)
     // 登录失败应留在表单内重试；只有已有会话失效才跳转登录页。
-    if (err.response?.status === 401 && err.config?.url !== '/auth/login') {
-      useAuthStore.getState().logout()
-      window.location.href = '/login'
-    }
+    if (err.response?.status === 401 && err.config?.url !== '/auth/login' && err.config?.authSessionVersion != null)
+      expireAuthSession(err.config.authSessionVersion)
     if (!err.config?.silentError) message.error(err.response?.data?.message ?? err.message)
     return Promise.reject(err)
   },

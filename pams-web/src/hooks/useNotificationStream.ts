@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { App } from 'antd'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionSignal, getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notification'
 import { refreshAuthorization } from './useAuthorizationSync'
 
@@ -9,9 +9,11 @@ class StopStream extends Error {}
 
 export function useNotificationStream() {
   const token = useAuthStore(s => s.token)
+  const sessionVersion = useAuthStore(getAuthSessionVersion)
   const { notification } = App.useApp()
   useEffect(() => {
-    if (!token) return
+    if (!token || sessionVersion !== getAuthSessionVersion()) return
+    const sessionSignal = getAuthSessionSignal()
     let stopped = false, healthy = false, baseline = false, attempt = 0, lastEvent = Date.now()
     let controller: AbortController | undefined
     let retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -91,12 +93,17 @@ export function useNotificationStream() {
     window.addEventListener('online', resume)
     window.addEventListener('offline', stopConnection)
     window.addEventListener('focus', resume)
-    refresh(); connect()
-    return () => {
+    const dispose = () => {
       stopped = true; stopConnection(); clearInterval(watchdog); clearInterval(fallback)
       if (refreshTimer) clearTimeout(refreshTimer)
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('online', resume); window.removeEventListener('offline', stopConnection); window.removeEventListener('focus', resume)
     }
-  }, [token, notification])
+    sessionSignal.addEventListener('abort', dispose, { once: true })
+    refresh(); connect()
+    return () => {
+      sessionSignal.removeEventListener('abort', dispose)
+      dispose()
+    }
+  }, [token, notification, sessionVersion])
 }

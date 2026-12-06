@@ -3,19 +3,21 @@ import { isAxiosError } from 'axios'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import type { AgentStreamEvent } from '@/api/agent'
 import { useAgentStore } from '@/stores/agent'
-import { useAuthStore } from '@/stores/auth'
+import { expireAuthSession, getAuthSessionSignal, getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { refreshAuthorization } from './useAuthorizationSync'
 
 type StreamEnd = 'closed' | 'snapshot' | 'authorization' | 'missing'
 
 export function useAgentStream() {
   const token = useAuthStore(s => s.token)
+  const sessionVersion = useAuthStore(getAuthSessionVersion)
   const streamId = useAgentStore(s => s.activeStreamId)
   const requestId = useAgentStore(s => s.activeRequestId)
   const stopping = useAgentStore(s => s.stopping)
 
   useEffect(() => {
-    if (!token || !streamId || !requestId || stopping) return
+    if (!token || !streamId || !requestId || stopping || sessionVersion !== getAuthSessionVersion()) return
+    const sessionSignal = getAuthSessionSignal()
 
     let disposed = false
     let attempts = 0
@@ -23,7 +25,7 @@ export function useAgentStream() {
     let retry: ReturnType<typeof setTimeout> | undefined
     const current = () => {
       const state = useAgentStore.getState()
-      return !disposed && useAuthStore.getState().token === token &&
+      return !disposed && !sessionSignal.aborted &&
         state.activeStreamId === streamId && state.activeRequestId === requestId && !state.stopping
     }
     const endAuthorization = () => {
@@ -53,7 +55,11 @@ export function useAgentStream() {
           openWhenHidden: true,
           onopen: async response => {
             if (!current()) throw new Error('Agent stream changed')
-            if (response.status === 401 || response.status === 403) {
+            if (response.status === 401) {
+              expireAuthSession(sessionVersion)
+              throw new Error('Agent session expired')
+            }
+            if (response.status === 403) {
               finish('authorization')
               throw new Error('Agent stream authorization ended')
             }
@@ -110,11 +116,16 @@ export function useAgentStream() {
       }
     }
 
-    void connect()
-    return () => {
+    const dispose = () => {
       disposed = true
       connection?.abort()
       clearTimeout(retry)
     }
-  }, [requestId, stopping, streamId, token])
+    sessionSignal.addEventListener('abort', dispose, { once: true })
+    void connect()
+    return () => {
+      sessionSignal.removeEventListener('abort', dispose)
+      dispose()
+    }
+  }, [requestId, sessionVersion, stopping, streamId, token])
 }

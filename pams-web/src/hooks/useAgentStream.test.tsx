@@ -47,6 +47,24 @@ async function submit() {
 }
 
 describe('Agent SSE', () => {
+  it('aborts the old connection on a session switch and discards late frames', async () => {
+    let connection: FetchEventSourceInit | undefined
+    vi.mocked(fetchEventSource).mockImplementationOnce(async (_url, options) => {
+      connection = options
+      await options.onopen?.(ok())
+      await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => resolve(), { once: true }))
+    })
+    const requestId = await submit()
+    act(() => connection!.onmessage?.(frame(requestId, 1, '旧会话过程')))
+    expect(useAgentStore.getState().timeline).toHaveLength(1)
+    act(() => {
+      useAuthStore.setState({ token: 'next-session' })
+      expect(connection!.signal?.aborted).toBe(true)
+      connection!.onmessage?.(frame(requestId, 2, '迟到的旧会话过程'))
+    })
+    expect(useAgentStore.getState()).toMatchObject({ timeline: [], outcomes: [], activeStreamId: null })
+    expect(fetchEventSource).toHaveBeenCalledTimes(1)
+  })
   it('renders reply deltas when the saved result is already available', async () => {
     let connection: FetchEventSourceInit | undefined
     vi.mocked(fetchEventSource).mockImplementation(async (_url, options) => {

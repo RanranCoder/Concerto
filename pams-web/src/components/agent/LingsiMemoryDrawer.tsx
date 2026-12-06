@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Drawer, Input, Spin, Switch } from 'antd'
 import { deleteMemory, listMemories, memoryEnabled, memoryMetrics, saveMemory } from '@/api/agentMemory'
 import type { AgentMemory, MemoryMetrics } from '@/api/agentMemory'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { Caret, Lock, Memory, Plus, Reload, Search } from './LingsiIcons'
 import './LingsiMemoryDrawer.css'
 
@@ -17,7 +17,7 @@ const remainingDays = (row: AgentMemory) => Math.max(1, Math.min(365, Math.ceil(
 const errorText = (error: unknown) => error instanceof Error ? error.message : '操作未完成，请重试'
 
 export default function LingsiMemoryDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const owner = useAuthStore(state => `${state.user?.id}:${state.user?.orgId}`)
+  const owner = useAuthStore(getAuthSessionVersion)
   return (
     <Drawer
       title={<h1 className="memory-title"><Memory size={20} />长期记忆</h1>}

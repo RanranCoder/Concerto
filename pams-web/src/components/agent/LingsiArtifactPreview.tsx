@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getAgentArtifact, editAgentArtifact, type AgentArtifactDetail, type AgentArtifactSummary } from '@/api/agent'
 import { useAgentStore } from '@/stores/agent'
 import { useAgentPanel } from '@/stores/agentPanel'
+import { getAuthSessionSignal } from '@/stores/auth'
 import { agentBusinessLink } from '@/utils/agentLinks'
 import { artifactDiff } from '@/utils/artifactDiff'
 import LingsiMarkdown from './LingsiMarkdown'
@@ -50,8 +51,10 @@ export default function LingsiArtifactPreview({artifact,initialVersion,onClose}:
     if(!detail)return
     setSaving(true);setError('')
     const sequence=request.current
+    const sessionSignal = getAuthSessionSignal()
     try {
       const result=await editAgentArtifact(artifact.id,selected,fields,mode)
+      if (sessionSignal.aborted) return
       useAgentPanel.getState().discardDraft(artifact.id)
       if(sequence!==request.current)return
       useAgentStore.getState().applyArtifactEdit(detail.taskId,result)

@@ -19,6 +19,7 @@ import type {
 import * as api from '@/api/agent'
 import { thinkingHeadline, timelineFromMessage } from '@/utils/thinking'
 import { createRequestId } from '@/utils/requestId'
+import { getAuthSessionVersion, useAuthStore } from './auth'
 
 /** 协作过程事件：需要按会话归属过滤的那几类（见 applyStreamEvent） */
 const COLLAB_EVENT_TYPES = new Set([
@@ -1022,6 +1023,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     const version = requestVersion
     try {
       const aborted = streamId ? (await api.agentAbort(streamId))?.aborted : false
+      if (version !== requestVersion) return
       if (requestId) {
         if (!aborted) await api.abortAgentRequest(requestId)
         if (version === requestVersion) await get().reconcileConnection()
@@ -1255,6 +1257,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
           const replay = await api.getAgentRunEvents(run.id,run.stateVersion)
           if (!stillCurrent()) return
           if (replay.requiresSnapshot || replay.events.length) await get().refreshRun(run.id)
+          if (!stillCurrent()) return
         }
       }
       if (!requestId) return
@@ -1410,7 +1413,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     if (session !== sessionVersion) return
     if (task.runId) {
       await get().refreshRun(task.runId)
-      void get().fetchConversations()
+      if (session === sessionVersion) void get().fetchConversations()
       return
     }
     const r = (task?.result ?? {}) as Record<string, unknown>
@@ -1446,9 +1449,15 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
   },
 
   cancelPlan: async (planId) => {
+    const session = sessionVersion
     const runId = get().outcomes.find(o => o.run?.actions.some(a => a.id === planId))?.run?.id
     await api.cancelAgentTask(planId)
-    if (runId) { await get().refreshRun(runId); void get().fetchConversations(); return }
+    if (session !== sessionVersion) return
+    if (runId) {
+      await get().refreshRun(runId)
+      if (session === sessionVersion) void get().fetchConversations()
+      return
+    }
     set((s) => ({
       outcomes: s.outcomes.map((o) =>
         o.plan && o.plan.planId === planId
@@ -1464,9 +1473,16 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
   dismissPlan: () => set({ pendingPlan: null }),
 
   submitForm: async (taskId, values) => {
+    const session = sessionVersion
     const runId = get().outcomes.find(o => o.run?.actions.some(a => a.id === taskId))?.run?.id
     const res = await api.submitTaskInput(taskId, values, get().mode)
-    if (runId) { await get().refreshRun(runId); void get().fetchConversations(); return res }
+    if (session !== sessionVersion) return { status: 'ERROR', error: '会话已切换' }
+    if (runId) {
+      await get().refreshRun(runId)
+      if (session !== sessionVersion) return { status: 'ERROR', error: '会话已切换' }
+      void get().fetchConversations()
+      return res
+    }
     set((s) => {
       const list = s.outcomes.map((o) => {
         if (o.form?.taskId !== taskId) return o
@@ -1498,12 +1514,15 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     conversationListVersion++
     if (requestTimer) clearTimeout(requestTimer)
     requestTimer=undefined; receivedSeqs.clear(); streamCursor=0; cursorStreamId=null; reconcilingVersion=undefined
+    uncertainSubmission = undefined
     deltaParts.clear();deltaStream=null;deltaStartSeq=0
     for (const timer of runTimers.values()) clearTimeout(timer)
     runTimers.clear()
     runRequests.clear()
     requestVersion++
-    flushStreamDeltas()
+    deltaBuffer = null
+    if (deltaFrame) cancelFrame(deltaFrame)
+    deltaFrame = 0
     stoppedStreams.clear()
     set({
       conversations: [],
@@ -1519,6 +1538,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       thinking: false,
       deltaRound: null,
       mode: 'standard',
+      autoCollab: true,
       pendingRefs: [],
       userRefs: [],
       pendingPlan: null,
@@ -1526,3 +1546,11 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     })
   },
 }))
+
+let authVersion = getAuthSessionVersion()
+useAuthStore.subscribe(() => {
+  const version = getAuthSessionVersion()
+  if (version === authVersion) return
+  authVersion = version
+  useAgentStore.getState().reset()
+})

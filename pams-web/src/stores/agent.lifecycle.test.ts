@@ -3,14 +3,43 @@ import { AxiosError } from 'axios'
 import * as api from '@/api/agent'
 import { flushStreamDeltas, useAgentStore } from './agent'
 import type { AgentChatResponse, AgentMessageVO, AgentTaskVO, AgentRunView } from '@/api/agent'
+import { useAuthStore } from './auth'
 
-vi.mock('@/api/agent', () => ({agentChat:vi.fn(),agentAbort:vi.fn(),abortAgentRequest:vi.fn(),getAgentRequest:vi.fn(),getAgentRunEvents:vi.fn(),agentStreamSince:vi.fn(),listConversations:vi.fn(),listMessages:vi.fn(),confirmAgentTask:vi.fn(),getAgentRun:vi.fn()}))
+vi.mock('@/api/agent', () => ({agentChat:vi.fn(),agentAbort:vi.fn(),abortAgentRequest:vi.fn(),getAgentRequest:vi.fn(),getAgentRunEvents:vi.fn(),agentStreamSince:vi.fn(),listConversations:vi.fn(),listMessages:vi.fn(),confirmAgentTask:vi.fn(),getAgentRun:vi.fn(),submitTaskInput:vi.fn()}))
 const reply=(id:number,text:string):AgentChatResponse=>({conversationId:id,messageId:id,streamId:`stream-${id}`,reply:text,toolCalls:[],references:[],plan:null,form:null,provider:'stub',degraded:true,durationMs:1,pendingTaskCount:0})
 beforeEach(()=>{
   vi.resetAllMocks();useAgentStore.getState().reset()
   vi.mocked(api.listConversations).mockResolvedValue({records:[],total:0,current:1,size:50,pendingTaskCount:0})
 })
 describe('灵思任务切换与停止',()=>{
+  it('clears old account data and rejects a delayed form result during organization switch', async () => {
+    const user = (orgId: number) => ({ id: 1, orgId }) as NonNullable<ReturnType<typeof useAuthStore.getState>['user']>
+    useAuthStore.setState({ token: 'same-bearer', user: user(1) })
+    const store = useAgentStore.getState()
+    vi.mocked(api.agentChat).mockResolvedValueOnce(reply(1, '旧组织正文'))
+    await store.sendMessage('旧组织问题')
+    store.addRef({ type: 'activity', id: 1, label: '旧组织附件' })
+    let finish!: (result: api.TaskInputResult) => void
+    vi.mocked(api.submitTaskInput).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const pending = store.submitForm(7, {})
+    try {
+      useAuthStore.getState().refreshUser(user(2))
+      expect(useAgentStore.getState()).toMatchObject({
+        userTexts: [], outcomes: [], pendingRefs: [], userRefs: [], currentConversationId: null,
+      })
+      finish({
+        status: 'PLAN',
+        plan: { planId: 7, summary: '旧表单', total: 1, items: [], skipped: [], detailLines: [], reversible: false, confirmToken: 'old', needsConfirm: true },
+      })
+      expect(await pending).toMatchObject({ status: 'ERROR' })
+      expect(useAgentStore.getState()).toMatchObject({ pendingPlan: null, pendingTaskCount: 0 })
+      vi.mocked(api.agentChat).mockResolvedValueOnce(reply(2, '新组织正文'))
+      await store.sendMessage('新组织问题')
+      expect(useAgentStore.getState().outcomes.map(item => item.reply)).toEqual(['新组织正文'])
+    } finally {
+      useAuthStore.setState({ token: null, user: null })
+    }
+  })
   it('并行调用同一个工具时，结束事件将文件归到对应的调用', async () => {
     let finish!: (value: AgentChatResponse) => void
     vi.mocked(api.agentChat).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

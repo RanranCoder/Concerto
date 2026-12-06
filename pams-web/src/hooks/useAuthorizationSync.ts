@@ -1,21 +1,24 @@
 import { useEffect } from 'react'
 import { meApi } from '@/api/auth'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionSignal, useAuthStore } from '@/stores/auth'
 import { useOrgStore } from '@/stores/org'
 
-let refreshing: Promise<void> | undefined
+let refreshing: { signal: AbortSignal; promise: Promise<void> } | undefined
 export function refreshAuthorization() {
   const token = useAuthStore.getState().token
   if (!token) return Promise.resolve()
-  refreshing ??= meApi()
+  const signal = getAuthSessionSignal()
+  if (refreshing?.signal === signal) return refreshing.promise
+  const promise = meApi()
     .then((user) => {
-      if (useAuthStore.getState().token === token)
+      if (!signal.aborted)
         useAuthStore.getState().refreshUser(user)
     })
     .finally(() => {
-      refreshing = undefined
+      if (refreshing?.signal === signal) refreshing = undefined
     })
-  return refreshing
+  refreshing = { signal, promise }
+  return promise
 }
 
 export function useAuthorizationSync() {

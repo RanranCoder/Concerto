@@ -2,14 +2,18 @@ import { refreshAuthorization } from './useAuthorizationSync'
 import { useEffect } from 'react'
 import { Client } from '@stomp/stompjs'
 import SockJS from 'sockjs-client'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionSignal, getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { useOrgStore } from '@/stores/org'
 import { useAgentStore } from '@/stores/agent'
 
 export function useWebSocket() {
   const token = useAuthStore((s) => s.token)
+  const sessionVersion = useAuthStore(getAuthSessionVersion)
   useEffect(() => {
-    if (!token) return
+    if (!token || sessionVersion !== getAuthSessionVersion()) return
+    const sessionSignal = getAuthSessionSignal()
+    let disposed = false
+    const current = () => !disposed && !sessionSignal.aborted
 
     const client = new Client({
       webSocketFactory: () => new SockJS('/ws'),
@@ -18,8 +22,10 @@ export function useWebSocket() {
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
       onConnect: () => {
+        if (!current()) return
         console.log('[WS] 已连接')
         client.subscribe('/user/queue/authorization', () => {
+          if (!current()) return
           void refreshAuthorization().catch(() => {})
           void useOrgStore.getState().load()
         })
@@ -27,6 +33,7 @@ export function useWebSocket() {
         // 体验约定（用户反馈）：**不弹通知**——结果由 store 写进对话框（原地变结果块 / 追加结果消息），
         // 这里只做状态收敛（关卡片、刷新待确认计数），不再产生任何 corner 弹窗。
         client.subscribe('/user/queue/agent', (msg) => {
+          if (!current()) return
           try {
             const data = JSON.parse(msg.body) as Record<string, unknown>
             if (data.type === 'AGENT_TASK_DONE') {
@@ -50,10 +57,16 @@ export function useWebSocket() {
       },
     })
 
-    client.activate()
-
-    return () => {
-      client.deactivate()
+    const dispose = () => {
+      if (disposed) return
+      disposed = true
+      void client.deactivate()
     }
-  }, [token])
+    sessionSignal.addEventListener('abort', dispose, { once: true })
+    client.activate()
+    return () => {
+      sessionSignal.removeEventListener('abort', dispose)
+      dispose()
+    }
+  }, [token, sessionVersion])
 }

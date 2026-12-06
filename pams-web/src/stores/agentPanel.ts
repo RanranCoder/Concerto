@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { useAuthStore } from './auth'
+import { getAuthSessionVersion, useAuthStore } from './auth'
 import { listAgentArtifacts } from '@/api/agent'
 import type { AgentActionPlan, AgentArtifact, AgentCitation, AgentArtifactSummary } from '@/api/agent'
 
@@ -191,8 +191,11 @@ function shortTitle(name: string): string {
   return t.length > 10 ? `${t.slice(0, 10)}…` : t
 }
 
-useAuthStore.subscribe((next,previous)=>{
-  if(next.user?.id!==previous.user?.id || next.user?.orgId!==previous.user?.orgId || !next.token && previous.token) {
-    useAgentPanel.getState().closeAll();useAgentPanel.setState({drafts:{}})
-  }
+let authVersion = getAuthSessionVersion()
+useAuthStore.subscribe(() => {
+  const version = getAuthSessionVersion()
+  if (version === authVersion) return
+  authVersion = version
+  catalogRequest++
+  useAgentPanel.setState({ drafts: {}, conversationId: null, catalog: [], items: [], activeId: null, collapsed: true })
 })
