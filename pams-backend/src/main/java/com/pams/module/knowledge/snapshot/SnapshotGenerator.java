@@ -3,8 +3,9 @@ package com.pams.module.knowledge.snapshot;
 import com.pams.module.knowledge.entity.KbSnapshot;
 import com.pams.module.knowledge.repository.KbSnapshotRepository;
 import com.pams.module.knowledge.service.KnowledgeIndexer;
+import com.pams.common.BizException;
+import com.pams.common.OrgContext;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,30 +52,13 @@ public class SnapshotGenerator {
     }
 
     /**
-     * 每日生成全部快照（凌晨 3:10，早于 3:40 的全量重建，这样重建时能一并索引）。
-     *
-     * <p>为什么不要求更高频率：聚合本身的刷新频率由业务节奏决定（人员/活动一天变化几次），
-     * 每日足够；提高频率只会让 {@code kb_snapshot} 堆积更多历史版本、
-     * 让"在册 87 人"出现几十个互相竞争召回的版本（方案 R9）。
-     */
-    @Scheduled(cron = "${pams.agent.kb.snapshot-cron:0 10 3 * * ?}")
-    public void dailyGenerate() {
-        try {
-            Map<String, Object> r = generateAll();
-            log.info("知识库事实快照每日生成完成：{}", r);
-        } catch (Exception e) {
-            // 定时任务必须自己吞异常，否则一次失败会让后续调度静默停止
-            log.error("知识库事实快照每日生成失败", e);
-        }
-    }
-
-    /**
      * 生成全部快照（定时任务与手工触发共用）。
      *
      * @return 统计报告：每个 spec 生成了几份、跳过几份（无数时不生成）
      */
     @Transactional
     public Map<String, Object> generateAll() {
+        requireOrg();
         Map<String, Object> report = new LinkedHashMap<>();
         int totalWritten = 0;
         int totalSkipped = 0;
@@ -99,6 +83,7 @@ public class SnapshotGenerator {
     /** 生成单个快照；返回是否写入（{@code false} = 该作用域没有数据，跳过） */
     @Transactional
     public boolean generateOne(SnapshotSpec spec, SnapshotSpec.ScopeRef scope) {
+        Long orgId = requireOrg();
         String content = spec.narrator().apply(scope.id());
         if (content == null || content.isBlank()) {
             // 空数据不生成：否则会产生"本届成员共 0 人"这种既无用又会污染召回的条目
@@ -113,6 +98,7 @@ public class SnapshotGenerator {
                         spec.code(), spec.scopeType(), scope.id(), asOf)
                 .orElseGet(KbSnapshot::new);
 
+        row.setOrgId(orgId);
         row.setSpecCode(spec.code());
         row.setScopeType(spec.scopeType());
         row.setScopeId(scope.id());
@@ -150,6 +136,7 @@ public class SnapshotGenerator {
     /** 触发一次保留策略清理（在全量生成之后调用） */
     @Transactional
     public int pruneOldSnapshots() {
+        requireOrg();
         int removed = 0;
         for (SnapshotSpec spec : registry.enabledForCurrentOrg()) {
             for (SnapshotSpec.ScopeRef scope : safeScopes(spec)) {
@@ -171,6 +158,12 @@ public class SnapshotGenerator {
         }
         if (removed > 0) log.info("知识库快照保留策略：清理了 {} 份历史版本", removed);
         return removed;
+    }
+
+    private Long requireOrg() {
+        Long orgId = OrgContext.get();
+        if (orgId == null) throw new BizException(403, "缺少组织上下文");
+        return orgId;
     }
 
     private List<SnapshotSpec.ScopeRef> safeScopes(SnapshotSpec spec) {

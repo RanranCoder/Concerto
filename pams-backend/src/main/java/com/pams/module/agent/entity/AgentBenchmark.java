@@ -52,6 +52,7 @@ public class AgentBenchmark implements OrgScoped {
     @Column(name="metrics_json",columnDefinition="json")
     private String metricsJson;
 
+    @org.hibernate.annotations.TenantId
     private Long orgId;
 
     @Column(name = "created_at")

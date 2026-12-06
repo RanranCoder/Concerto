@@ -55,6 +55,7 @@ public class BenchmarkService {
             for(String mode:selected)rows.add(sample(batch,task,"MULTI",mode,identity));
             if(i%2!=0)rows.add(sample(batch,task,"SINGLE","SINGLE",identity));
         }
+        rows.forEach(row -> row.setOrgId(OrgContext.get()));
         repository.saveAll(rows);
         var result=new LinkedHashMap<String,Object>();result.put("batchId",batch);result.put("tasks",cases.size());result.put("rows",rows);result.put("summary",summarize(rows));
         result.put("evaluationStatus","BUSINESS_QUALITY_NOT_ASSESSED");result.put("automaticBusinessConfirmation",false);
