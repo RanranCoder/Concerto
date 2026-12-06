@@ -8,9 +8,6 @@ import com.pams.repository.UserRepository;
 import com.pams.security.LoginUser;
 import org.springframework.stereotype.Service;
 
-import java.util.Locale;
-import java.util.Set;
-
 /**
  * 文件读取的对象级/部门级鉴权（审计 #2 文件下载 IDOR 修复）。
  *
@@ -33,18 +30,16 @@ import java.util.Set;
 @Service
 public class FileService {
 
-    /** 敏感 bizType（红线件）：签到表、应签名单/排班名单、考勤、发票；函调/党员材料归入 ROSTER 类 */
-    private static final Set<String> SENSITIVE_BIZ_TYPES = Set.of(
-            "SIGNIN", "SCHEDULE", "ROSTER", "ATTENDANCE", "INVOICE");
-
     private final FileRecordRepository fileRecordRepository;
     private final UserRepository userRepository;
+    private final FileSensitivity sensitivity;
     private final com.pams.module.activity.service.PlanAccessService planAccess;
 
-    public FileService(FileRecordRepository fileRecordRepository, UserRepository userRepository,
+    public FileService(FileRecordRepository fileRecordRepository, UserRepository userRepository, FileSensitivity sensitivity,
                        com.pams.module.activity.service.PlanAccessService planAccess) {
         this.fileRecordRepository = fileRecordRepository;
         this.userRepository = userRepository;
+        this.sensitivity = sensitivity;
         this.planAccess=planAccess;
     }
 
@@ -56,14 +51,22 @@ public class FileService {
     }
 
     public FileRecord getReadableRecord(Long id, com.pams.module.agent.core.ToolContext ctx) {
+        return getReadableRecord(id, ctx, true);
+    }
+
+    public FileRecord getReadableNonSensitiveRecord(Long id, com.pams.module.agent.core.ToolContext ctx) {
+        return getReadableRecord(id, ctx, false);
+    }
+
+    private FileRecord getReadableRecord(Long id, com.pams.module.agent.core.ToolContext ctx, boolean allowSensitive) {
         FileRecord rec = fileRecordRepository.findById(id).orElseThrow(FileService::notFound);
-        if (!canRead(rec, ctx)) {
+        if (!canRead(rec, ctx, allowSensitive)) {
             throw notFound();
         }
         return rec;
     }
 
-    private boolean canRead(FileRecord rec, com.pams.module.agent.core.ToolContext ctx) {
+    private boolean canRead(FileRecord rec, com.pams.module.agent.core.ToolContext ctx, boolean allowSensitive) {
         LoginUser current=ctx==null?null:ctx.getLoginUser();
         if (current == null) {
             return false;
@@ -71,24 +74,19 @@ public class FileService {
         if (!java.util.Objects.equals(rec.getOrgId(),current.getOrgId())) return false;
         if (!ctx.hasPermission("file:view")) return false;
         // A plan reference never relaxes existing sensitive-file restrictions.
-        if (isSensitive(rec) && !ctx.hasPermission("file:sensitive:read")) return false;
+        boolean sensitive = sensitivity.isSensitive(rec);
+        if (sensitive && (!allowSensitive || !ctx.hasPermission("file:sensitive:read"))) return false;
         Boolean planVisible=planAccess.canReadAttachment(rec.getId(),rec.getPath(),ctx);
         if (planVisible!=null) return planVisible;
         if ("PLAN".equalsIgnoreCase(rec.getBizType()))
             return java.util.Objects.equals(rec.getUploaderId(),current.getId());
-        if (isSensitive(rec)) return ctx.hasPermission("file:sensitive:read");
+        if (sensitive) return true;
         if (ctx.hasPermission("file:org:read")) return true;
         if (rec.getUploaderId() != null && rec.getUploaderId().equals(current.getId())) {
             return true;
         }
         Long ownerDeptId = uploaderDeptId(rec);
         return ownerDeptId != null && ownerDeptId.equals(current.getDeptId());
-    }
-
-    private boolean isSensitive(FileRecord rec) {
-        String bizType = rec.getBizType();
-        return bizType != null
-                && SENSITIVE_BIZ_TYPES.contains(bizType.toUpperCase(Locale.ROOT));
     }
 
     /** 文件归属部门 = 上传者部门（file_record 无 dept_id，与材料列表 deptId 过滤的归属口径对齐） */

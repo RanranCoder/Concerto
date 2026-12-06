@@ -103,7 +103,7 @@ public class ActivityPlanSource implements KnowledgeSource {
     /* ------------------------------------------------------------------ helpers */
 
     private KnowledgeDoc toDoc(ActivityPlan p) {
-        if (p == null) return null;
+        if (p == null || access.hasSensitiveDocument(p)) return null;
 
         Activity activity = p.getActivityId() == null ? null
                 : activityRepository.findById(p.getActivityId()).orElse(null);

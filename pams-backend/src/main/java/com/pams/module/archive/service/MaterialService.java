@@ -2,6 +2,8 @@ package com.pams.module.archive.service;
 
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
+import com.pams.common.OrgContext;
+import com.pams.module.agent.core.ToolContext;
 import com.pams.module.archive.dto.MaterialRequest;
 import com.pams.module.archive.entity.FileRecord;
 import com.pams.module.archive.entity.Material;
@@ -20,14 +22,17 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class MaterialService {
     private final MaterialRepository repository;
     private final FileRecordRepository fileRecordRepository;
-    public MaterialService(MaterialRepository repository, FileRecordRepository fileRecordRepository) {
+    private final FileService files;
+    public MaterialService(MaterialRepository repository, FileRecordRepository fileRecordRepository, FileService files) {
         this.repository = repository;
         this.fileRecordRepository = fileRecordRepository;
+        this.files = files;
     }
 
     public PageResult<Map<String, Object>> page(String keyword, String bizType, Long activityId, Long deptId,
@@ -112,6 +117,30 @@ public class MaterialService {
     }
 
     private void apply(Material m, MaterialRequest req) {
+        var ctx = ToolContext.current(null, null);
+        var fileId = req.getFileId();
+        boolean sensitive = FileSensitivity.isSensitiveType(req.getBizType());
+        boolean newReference = !Objects.equals(fileId, m.getFileId());
+        if (fileId != null && (newReference || (sensitive && !FileSensitivity.isSensitiveType(m.getBizType())))) {
+            Long org = OrgContext.get();
+            if (org == null || ctx.getLoginUser() == null || !org.equals(ctx.getLoginUser().getOrgId()))
+                throw new BizException(4001, "文件不存在");
+            FileRecord file = fileRecordRepository.findById(fileId)
+                    .filter(f -> org.equals(f.getOrgId()))
+                    .orElseThrow(() -> new BizException(4001, "文件不存在"));
+            if (!Objects.equals(file.getUploaderId(), ctx.getUserId())) {
+                files.getReadableRecord(fileId, ctx);
+                if (sensitive && !ctx.hasPermission("file:sensitive:read")) throw new BizException(4001, "文件不存在");
+            }
+            if (sensitive) preserveSensitivity(file, req.getBizType());
+        }
+        // An older attachment might only be protected by this material relationship.
+        if (m.getFileId() != null && FileSensitivity.isSensitiveType(m.getBizType()) &&
+                (newReference || !sensitive)) {
+            fileRecordRepository.findById(m.getFileId())
+                    .filter(f -> f.getOrgId().equals(OrgContext.get()))
+                    .ifPresent(f -> preserveSensitivity(f, m.getBizType()));
+        }
         m.setName(req.getName());
         m.setBizType(req.getBizType());
         m.setActivityId(req.getActivityId());
@@ -119,6 +148,10 @@ public class MaterialService {
         m.setTag(req.getTag());
         m.setDescription(req.getDescription());
         m.setFileId(req.getFileId());
+    }
+
+    private void preserveSensitivity(FileRecord file, String type) {
+        if (!FileSensitivity.isSensitiveType(file.getBizType())) file.setBizType(FileSensitivity.normalizeType(type));
     }
 
     /** 材料归档树：activityId -> bizType -> 材料列表（替代手工"12月26日"汇总包） */

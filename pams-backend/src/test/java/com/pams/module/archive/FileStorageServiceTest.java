@@ -98,7 +98,7 @@ class FileStorageServiceTest {
         assertThat(rec.getFilename()).isEqualTo("名单.xlsx");
         assertThat(rec.getPath()).startsWith("20");
         assertThat(rec.getSize()).isEqualTo(5L);
-        assertThat(rec.getBizType()).isEqualTo("OTHER");
+        assertThat(rec.getBizType()).isEqualTo("ROSTER");
         assertThat(root.resolve(rec.getPath())).exists();
         verify(repo).save(org.mockito.ArgumentMatchers.any(FileRecord.class));
     }

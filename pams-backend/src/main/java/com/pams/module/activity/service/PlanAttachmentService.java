@@ -5,6 +5,7 @@ import com.pams.module.activity.dto.PlanRequest;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.archive.repository.FileRecordRepository;
 import com.pams.module.archive.service.FileService;
+import com.pams.module.archive.service.FileSensitivity;
 import com.pams.module.archive.service.FileStorageService;
 import com.pams.module.activity.entity.ActivityPlan;
 import org.apache.poi.xwpf.usermodel.*;
@@ -19,10 +20,12 @@ public class PlanAttachmentService {
     private final FileService files;
     private final FileRecordRepository records;
     private final FileStorageService storage;
+    private final FileSensitivity sensitivity;
     private static final Pattern FILE=Pattern.compile("/api/files/(\\d+)/");
     private static final Pattern LEGACY=Pattern.compile("/uploads/([^\\s\\\"'<>?#]+)");
-    public PlanAttachmentService(FileService files,FileRecordRepository records,FileStorageService storage) {
+    public PlanAttachmentService(FileService files,FileRecordRepository records,FileStorageService storage,FileSensitivity sensitivity) {
         this.files=files; this.records=records; this.storage=storage;
+        this.sensitivity = sensitivity;
     }
     /** Derive search text from the actual DOCX bytes, never trust a client supplied index. */
     public void indexDocument(ActivityPlan plan,Long fileId,ToolContext ctx) {
@@ -31,6 +34,7 @@ public class PlanAttachmentService {
         if(ctx==null || ctx.getLoginUser()==null || !Objects.equals(rec.getOrgId(),ctx.getLoginUser().getOrgId()))
             throw new BizException(4001,"文件不存在");
         if(!Objects.equals(rec.getUploaderId(),ctx.getUserId())) files.getReadableRecord(fileId,ctx);
+        if (sensitivity.isSensitive(rec)) throw new BizException(4001,"敏感材料不能用作策划书正文");
         if(rec.getSize()!=null && rec.getSize()>20L*1024*1024)
             throw new BizException(4001,"DOCX 文件应小于 20MB");
         if(!"PLAN".equalsIgnoreCase(rec.getBizType()) || !rec.getFilename().toLowerCase(Locale.ROOT).endsWith(".docx"))

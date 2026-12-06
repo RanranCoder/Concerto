@@ -1,6 +1,6 @@
 # PostgreSQL 迁移和候选验收
 
-使用 PostgreSQL 18 和当前 Spring Boot 管理的 PostgreSQL JDBC 与 Flyway 模块。V74 建立业务基线，V75 添加中文检索索引，V76 增加存量导入和开写记录，V77 增加通知 RabbitMQ 派发账本，V78 增加 Python Agent 任务和派发表，V79 增加模型执行记录，V80 增加知识库索引重建记录，V81 增加 Agent Worker gRPC 操作回执。业务表位于 `pams`，Flyway 历史和初始化模式位于 `pams_flyway`。 [备份和恢复](recovery.md) · [通知 RabbitMQ](../notification-acceptance/rabbitmq.md) · [Python Agent](../../pams-ai/README.md)
+使用 PostgreSQL 18 和当前 Spring Boot 管理的 PostgreSQL JDBC 与 Flyway 模块。V74 建立业务基线，V75 添加中文检索索引，V76 增加存量导入和开写记录，V77 增加通知 RabbitMQ 派发账本，V78 增加 Python Agent 任务和派发表，V79 增加模型执行记录，V80 增加知识库索引重建记录，V81 增加 Agent Worker gRPC 操作回执，V82 为材料附件分级查找增加索引。业务表位于 `pams`，Flyway 历史和初始化模式位于 `pams_flyway`。 [备份和恢复](recovery.md) · [通知 RabbitMQ](../notification-acceptance/rabbitmq.md) · [Python Agent](../../pams-ai/README.md)
 
 V74 保留原平台的业务数据语义。业务数据使用标识列、`jsonb` 和适合字段语义的本地时间或带时区时间戳。文本唯一键使用 ICU 的大小写和重音不敏感比较。
 
@@ -61,7 +61,7 @@ curl --fail http://127.0.0.1:18074/api/ping
 curl --fail http://127.0.0.1:18074/api/ready
 ```
 
-候选启动时验证只读权限、初始化模式和成功迁移版本。当前发布的兼容范围为 V76 至 V81，启用通知 RabbitMQ 至少需要 V77，启用当前 Python Agent 需要 V79，使用 Python 知识库需要 V80，打开 Agent Worker gRPC 需要 V81。版本范围由 `pams.postgresql.min-schema-version` 和 `pams.postgresql.max-schema-version` 指定。候选关闭 Flyway、业务种子、启动租约续期、后台恢复和定时任务。默认读写运行使用 `postgresql` profile 与运行角色。Windows 开发可填入本机可访问的 `PAMS_PG_URL`、运行角色密码 `PAMS_PG_PASSWORD` 和自定义的 `PAMS_PG_USER`（如有），然后执行 `start.bat`。
+候选启动时验证只读权限、初始化模式和成功迁移版本。当前发布的兼容范围为 V76 至 V82，启用通知 RabbitMQ 至少需要 V77，启用当前 Python Agent 需要 V79，使用 Python 知识库需要 V80，打开 Agent Worker gRPC 需要 V81。版本范围由 `pams.postgresql.min-schema-version` 和 `pams.postgresql.max-schema-version` 指定。候选关闭 Flyway、业务种子、启动租约续期、后台恢复和定时任务。默认读写运行使用 `postgresql` profile 与运行角色。Windows 开发可填入本机可访问的 `PAMS_PG_URL`、运行角色密码 `PAMS_PG_PASSWORD` 和自定义的 `PAMS_PG_USER`（如有），然后执行 `start.bat`。
 
 ## 独立 Compose 环境
 
@@ -74,3 +74,5 @@ docker compose -p concerto-pg -f docker-compose.postgresql.yml exec -T postgresq
 ```
 
 设置三个角色密码后，为迁移入口配置 `PAMS_PG_NETWORK=concerto-pg_default` 和已构建的后端镜像。运行一次性迁移，再用 `docker compose -p concerto-pg -f docker-compose.postgresql.yml up -d backend web` 启动读写验证。要在独立项目启动只读候选，在项目环境里设置 `PAMS_PG_PROFILE=postgresql-candidate`、`PAMS_PG_USER=pams_candidate` 和对应的 `PAMS_PG_PASSWORD`。
+
+材料附件分级核对可以使用只读账号运行 [audit-file-sensitivity.sql](audit-file-sensitivity.sql)。脚本列出归档关系与文件分级不符的记录、跨组织引用和孤儿引用。对象 ID 可用于逐条回查，输出不含附件正文、路径或文件名。V82 只创建索引，历史关系由应用在读取时核验。已有库升级前应按上文建立恢复点，并在预发测量索引创建耗时。

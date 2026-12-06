@@ -4,6 +4,7 @@ import com.pams.common.BizException;
 import com.pams.module.activity.entity.*;
 import com.pams.module.activity.repository.*;
 import com.pams.module.agent.core.ToolContext;
+import com.pams.module.archive.service.FileSensitivity;
 import com.pams.module.permission.service.TenantAuthorizationService;
 import com.pams.repository.UserRepository;
 import org.springframework.stereotype.Service;
@@ -17,10 +18,12 @@ public class PlanAccessService {
     private final ActivityRepository activities;
     private final UserRepository users;
     private final TenantAuthorizationService authorization;
+    private final FileSensitivity sensitivity;
 
     public PlanAccessService(ActivityPlanRepository plans, ActivityRepository activities,
-                             UserRepository users, TenantAuthorizationService authorization) {
+                             UserRepository users, TenantAuthorizationService authorization, FileSensitivity sensitivity) {
         this.plans=plans; this.activities=activities; this.users=users; this.authorization=authorization;
+        this.sensitivity = sensitivity;
     }
 
     public Long owner(ActivityPlan plan) {
@@ -35,6 +38,14 @@ public class PlanAccessService {
     }
 
     public boolean canRead(ActivityPlan plan, ToolContext ctx) {
+        return canReadVersion(plan, ctx) && !hasSensitiveDocument(plan);
+    }
+
+    public boolean hasSensitiveDocument(ActivityPlan plan) {
+        return sensitivity.isSensitive(plan.getOrgId(), plan.getDocumentFileId());
+    }
+
+    private boolean canReadVersion(ActivityPlan plan, ToolContext ctx) {
         if (ctx==null || ctx.getLoginUser()==null || (!ctx.hasPermission("activity:view") || !ctx.hasPermission("plan:view"))
                 || !Objects.equals(plan.getOrgId(),ctx.getLoginUser().getOrgId())) return false;
         if (!isCurrent(plan)) return true;
@@ -57,7 +68,8 @@ public class PlanAccessService {
             String literalPath = storedPath.replace("!", "!!").replace("%", "!%").replace("_", "!_");
             references.addAll(plans.legacyPlansReferencingFile("%/uploads/" + literalPath + "%"));
         }
-        return references.isEmpty()?null:references.stream().anyMatch(p -> canRead(p,ctx));
+        // FileService already checks the effective sensitivity before consulting plan readership.
+        return references.isEmpty()?null:references.stream().anyMatch(p -> canReadVersion(p,ctx));
     }
 
     public void requireOwner(ActivityPlan plan, ToolContext ctx) {

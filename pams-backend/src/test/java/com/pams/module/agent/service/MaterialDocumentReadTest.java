@@ -19,11 +19,11 @@ class MaterialDocumentReadTest {
     AgentMaterialReadService service;FileRecord file;
     @BeforeEach void setup()throws Exception{OrgContext.set(1L);service=new AgentMaterialReadService(materials,files,new FileStorageService(root),new AgentPreparedOperations(null,null));
         var m=new Material();m.setId(2L);m.setFileId(3L);m.setOrgId(1L);when(materials.findById(2L)).thenReturn(Optional.of(m));
-        file=new FileRecord();file.setId(3L);file.setOrgId(1L);file.setFilename("正文.txt");file.setPath("body.txt");file.setBizType("OTHER");when(files.getReadableRecord(3L,ctx)).thenReturn(file);Files.writeString(root.resolve("body.txt"),"原文".repeat(1500));}
+        file=new FileRecord();file.setId(3L);file.setOrgId(1L);file.setFilename("正文.txt");file.setPath("body.txt");file.setBizType("OTHER");when(files.getReadableNonSensitiveRecord(3L,ctx)).thenReturn(file);Files.writeString(root.resolve("body.txt"),"原文".repeat(1500));}
     @AfterEach void clear(){OrgContext.clear();}
     @Test void nativeFileAuthorizationAndHashAreCheckedForEveryPage()throws Exception{
         var first=service.read(ctx,Map.of("materialId",2));assertThat(first.payload()).containsEntry("hasMore",true).containsEntry("complete",false);String baseline=first.payload().get("baseline").toString();
-        var second=service.read(ctx,Map.of("materialId",2,"cursor",4,"baseline",baseline));assertThat(second.payload()).containsEntry("hasMore",false);verify(files,times(2)).getReadableRecord(3L,ctx);
+        var second=service.read(ctx,Map.of("materialId",2,"cursor",4,"baseline",baseline));assertThat(second.payload()).containsEntry("hasMore",false);verify(files,times(2)).getReadableNonSensitiveRecord(3L,ctx);
         Files.writeString(root.resolve("body.txt"),"并发改动");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2,"cursor",4,"baseline",baseline))).hasMessageContaining("已变化");
     }
     @Test void storedSourceCannotBeReusedAfterPermissionLossOrFileReplacement() throws Exception {
@@ -32,7 +32,7 @@ class MaterialDocumentReadTest {
         assertThat(service.stillReadable(ctx, source)).isTrue();
         Files.writeString(root.resolve("body.txt"), "内容已替换");
         assertThat(service.stillReadable(ctx, source)).isFalse();
-        when(files.getReadableRecord(3L, ctx)).thenThrow(new com.pams.common.BizException(404, "文件不存在"));
+        when(files.getReadableNonSensitiveRecord(3L, ctx)).thenThrow(new com.pams.common.BizException(404, "文件不存在"));
         assertThat(service.stillReadable(ctx, source)).isFalse();
     }
     @Test void workerEgressMasksDocumentTextWithoutChangingNativeDigests() {
@@ -47,7 +47,7 @@ class MaterialDocumentReadTest {
         file.setPath("../outside.txt");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("非法");
         file.setBizType("ROSTER");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("开放范围");
         file.setBizType("OTHER");file.setFilename("扫描件.pdf");assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("仅支持");
-        when(files.getReadableRecord(3L,ctx)).thenThrow(new com.pams.common.BizException(404,"文件不存在"));assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("文件不存在");
+        when(files.getReadableNonSensitiveRecord(3L,ctx)).thenThrow(new com.pams.common.BizException(404,"文件不存在"));assertThatThrownBy(()->service.read(ctx,Map.of("materialId",2))).hasMessageContaining("文件不存在");
     }
     @Test void supportedDocxBodyReachesOnlyTheMaskedBoundedTextChannel()throws Exception{
         file.setFilename("正文.docx");try(var document=new org.apache.poi.xwpf.usermodel.XWPFDocument();var out=Files.newOutputStream(root.resolve("body.txt"))){document.createParagraph().createRun().setText("联系13812345678核对原文");document.write(out);}

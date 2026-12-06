@@ -9,6 +9,13 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.jdbc.core.JdbcTemplate;
+import com.pams.common.OrgContext;
+import com.pams.common.BizException;
+import com.pams.module.agent.core.ToolContext;
+import com.pams.module.archive.service.FileService;
+import com.pams.security.LoginUser;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.nio.charset.StandardCharsets;
 
@@ -44,6 +51,8 @@ class FileDownloadAccessTest {
 
     @Autowired
     MockMvc mvc;
+    @Autowired JdbcTemplate db;
+    @Autowired FileService files;
 
     private String login(String username) throws Exception {
         MvcResult res = mvc.perform(post("/api/auth/login")
@@ -139,6 +148,61 @@ class FileDownloadAccessTest {
     }
 
     // ==================== ③ 预览通道（前端 FilePreviewModal 同走本接口） ====================
+
+    @Test
+    void archiveRelationshipRaisesFileProtectionEvenAfterRecategorization() throws Exception {
+        long id = uploadAs("staff", "scan.txt", "OTHER");
+        String staff = bearer("staff");
+        String endpoint = "/api/files/" + id + "/download";
+        mvc.perform(get(endpoint).header("Authorization", staff)).andExpect(status().isOk());
+        String body = "{\"name\":\"名单归档\",\"bizType\":\"%s\",\"fileId\":" + id + "}";
+        String created = mvc.perform(post("/api/materials").header("Authorization", staff)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted("ROSTER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").isNumber())
+                .andReturn().getResponse().getContentAsString();
+        long materialId = Long.parseLong(created.split("\"id\":")[1].split("[^0-9]")[0]);
+        mvc.perform(get(endpoint).header("Authorization", staff)).andExpect(jsonPath("$.code").value(4001));
+        mvc.perform(put("/api/materials/" + materialId).header("Authorization", staff)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted("OTHER")))
+                .andExpect(status().isOk());
+        mvc.perform(get(endpoint).header("Authorization", staff)).andExpect(jsonPath("$.code").value(4001));
+        mvc.perform(get(endpoint).header("Authorization", bearer("orgleader"))).andExpect(status().isOk());
+    }
+
+    @Test
+    void historicalRelationshipProtectsBothFileEndpointsAndAgentText() throws Exception {
+        long id = uploadAs("staff", "historical-fixture.txt", "OTHER");
+        db.update("insert into material(org_id,name,biz_type,file_id,deleted) values(2,?,?,?,1)",
+                "historical-regression-fixture", " roster ", id);
+        try {
+            var staff = bearer("staff");
+            mvc.perform(get("/api/files/" + id + "/download").header("Authorization", staff))
+                    .andExpect(status().isOk());
+            db.update("update material set org_id=1 where org_id=2 and name=? and file_id=?",
+                    "historical-regression-fixture", id);
+            var path = db.queryForObject("select path from file_record where id=? and org_id=1", String.class, id);
+            mvc.perform(get("/api/files/" + id + "/download").header("Authorization", staff))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(4001));
+            mvc.perform(get("/uploads/" + path).header("Authorization", staff)).andExpect(status().isNotFound());
+            var leader = new LoginUser(1L, "fixture", "Fixture", "DIRECTOR", 4, null, null, 1L);
+            var ctx = new ToolContext(leader, java.util.List.of(new SimpleGrantedAuthority("file:view"),
+                    new SimpleGrantedAuthority("file:sensitive:read")), null, null);
+            OrgContext.set(1L);
+            assertThat(files.getReadableRecord(id, ctx).getId()).isEqualTo(id);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> files.getReadableNonSensitiveRecord(id, ctx))
+                    .isInstanceOf(BizException.class);
+        } finally {
+            OrgContext.clear();
+            db.update("delete from material where org_id in (1,2) and name=? and file_id=?", "historical-regression-fixture", id);
+        }
+    }
+
+    @Test
+    void clientOtherCannotOverrideRecognizedSensitiveUpload() throws Exception {
+        long id = uploadAs("staff", "签到记录.txt", "OTHER");
+        mvc.perform(get("/api/files/" + id + "/download").header("Authorization", bearer("staff")))
+                .andExpect(jsonPath("$.code").value(4001));
+    }
 
     @Test
     void staffPreviewOtherDeptFile_denied() throws Exception {

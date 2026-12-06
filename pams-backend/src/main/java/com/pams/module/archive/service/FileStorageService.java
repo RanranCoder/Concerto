@@ -68,14 +68,16 @@ public class FileStorageService {
     }
 
     public String bizTypeOf(String filename) {
-        String lower = filename.toLowerCase();
+        String lower = filename.toLowerCase(Locale.ROOT);
         if (lower.contains("策划") || lower.contains("方案")) return "PLAN";
         if (lower.contains("签到")) return "SIGNIN";
-        if (lower.contains("排班") || lower.contains("安排") || lower.contains("值班")) return "SCHEDULE";
+        if (lower.contains("排班") || lower.contains("值班")) return "SCHEDULE";
         if (lower.contains("考勤")) return "ATTENDANCE";
+        if (lower.contains("发票")) return "INVOICE";
+        if (lower.contains("名单") || lower.contains("函调")) return "ROSTER";
+        if (lower.contains("安排")) return "SCHEDULE";
         if (lower.contains("新闻")) return "NEWS";
         if (lower.contains("推文")) return "ARTICLE";
-        if (lower.contains("发票")) return "INVOICE";
         if (lower.contains(".jpg") || lower.contains(".png")) return "PHOTO";
         if (lower.contains(".ppt")) return "PPT";
         return "OTHER";
@@ -120,7 +122,12 @@ public class FileStorageService {
             rec.setPath(sub + "/" + storedName);
             rec.setSize(file.getSize());
             rec.setContentType(downloadMediaType(original, target).toString());
-            rec.setBizType(bizType == null ? bizTypeOf(original) : bizType);
+            String inferred = bizTypeOf(original);
+            boolean explicitSensitive = FileSensitivity.isSensitiveType(bizType);
+            boolean inferredSensitive = FileSensitivity.isSensitiveType(inferred)
+                    && (!"SCHEDULE".equals(inferred) || original.contains("排班") || original.contains("值班"));
+            rec.setBizType(bizType == null || (!explicitSensitive && inferredSensitive)
+                    ? inferred : bizType);
             rec.setUploaderId(uploaderId);
             return fileRecordRepository.save(rec);
         } catch (IOException e) {

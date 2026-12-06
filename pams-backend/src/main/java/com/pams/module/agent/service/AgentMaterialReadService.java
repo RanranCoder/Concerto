@@ -50,7 +50,7 @@ public class AgentMaterialReadService {
         ops.guard(ctx,"material:view",false);
         var material=materials.findById(id).filter(m->Objects.equals(m.getOrgId(),ctx.getLoginUser().getOrgId())).orElseThrow(()->new BizException(404,"材料不存在或不可见"));
         if(material.getFileId()==null)throw new BizException(404,"材料未关联正文附件");
-        var file=files.getReadableRecord(material.getFileId(),ctx);
+        var file=files.getReadableNonSensitiveRecord(material.getFileId(),ctx);
         if(!Set.of("OTHER","ARTICLE","NEWS","PLAN").contains(Objects.toString(file.getBizType(),"").toUpperCase(Locale.ROOT)))throw new BizException(409,"此类文件不在正文工具开放范围，请在原生页面查看");
         String filename=file.getFilename().toLowerCase(Locale.ROOT);if(!filename.endsWith(".txt")&&!filename.endsWith(".md")&&!filename.endsWith(".docx"))throw new BizException(409,"仅支持UTF-8文本和DOCX文字；扫描件、PDF、图片及压缩包未解析");
         try {

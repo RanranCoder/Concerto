@@ -5,6 +5,7 @@ import com.pams.module.activity.entity.*;
 import com.pams.module.activity.repository.*;
 import com.pams.module.activity.service.PlanAccessService;
 import com.pams.module.agent.core.ToolContext;
+import com.pams.module.archive.service.FileSensitivity;
 import com.pams.module.knowledge.source.ActivityPlanSource;
 import com.pams.module.permission.service.TenantAuthorizationService;
 import com.pams.repository.UserRepository;
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.*;
 class PlanAccessServiceTest {
     ActivityPlanRepository plans=mock(ActivityPlanRepository.class);
     ActivityRepository activities=mock(ActivityRepository.class);
-    PlanAccessService access=new PlanAccessService(plans,activities,mock(UserRepository.class),mock(TenantAuthorizationService.class));
+    FileSensitivity sensitivity = mock(FileSensitivity.class);
+    PlanAccessService access=new PlanAccessService(plans,activities,mock(UserRepository.class),mock(TenantAuthorizationService.class),sensitivity);
     ActivityPlan current=new ActivityPlan(),history=new ActivityPlan();
     ToolContext ctx(long uid,long org) {
         return new ToolContext(new LoginUser(uid,"user","名字","TEACHER",6,null,null,org),
@@ -76,5 +78,15 @@ class PlanAccessServiceTest {
         current.setContent("截断的兼容索引");
         var source=new ActivityPlanSource(plans,activities,access);
         assertThat(source.extractOne(2L).toString()).contains("文末校验").doesNotContain("截断的兼容索引");
+    }
+
+    @Test void aSensitiveDocumentCannotBeReadAsAPlanOrIndexedAsKnowledge() {
+        current.setDocumentFileId(50L);
+        current.setDocumentText("Sensitive fixture");
+        when(sensitivity.isSensitive(1L, 50L)).thenReturn(true);
+        var source = new ActivityPlanSource(plans, activities, access);
+        assertThat(access.canRead(current, ctx(10, 1))).isFalse();
+        assertThat(source.canAccess(ctx(10, 1), 2L)).isFalse();
+        assertThat(source.extractOne(2L)).isEmpty();
     }
 }

@@ -14,7 +14,7 @@ import static org.mockito.Mockito.*;
 class AgentPlanReadAccessTest {
     @Test void actualVersionPolicyRejectsCurrentNonOwnerAndCrossTenantAndRechecksEveryPage() {
         var plans=mock(ActivityPlanRepository.class);var activities=mock(ActivityRepository.class);
-        var access=new PlanAccessService(plans,activities,mock(UserRepository.class),mock(TenantAuthorizationService.class));
+        var access=new PlanAccessService(plans,activities,mock(UserRepository.class),mock(TenantAuthorizationService.class),mock(com.pams.module.archive.service.FileSensitivity.class));
         var attachments=mock(PlanAttachmentService.class);
         var reads=new AgentPlanReadService(activities,plans,access,attachments);
         var ctx=mock(ToolContext.class);var user=mock(LoginUser.class);
