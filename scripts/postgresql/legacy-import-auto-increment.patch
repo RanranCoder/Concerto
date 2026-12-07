@@ -1,0 +1,20 @@
+diff --git a/pams-backend/src/main/java/com/pams/migration/HistoricalImport.java b/pams-backend/src/main/java/com/pams/migration/HistoricalImport.java
+--- a/pams-backend/src/main/java/com/pams/migration/HistoricalImport.java
++++ b/pams-backend/src/main/java/com/pams/migration/HistoricalImport.java
+@@ -265,9 +265,14 @@
+     private static Map<String, Long> sourceIdentities(Connection source) throws SQLException {
+         var next = new TreeMap<String, Long>();
++        // MySQL can report NULL for an unused AUTO_INCREMENT column. Confirm the
++        // column's identity in the catalog before using its initial value.
+         try (var query = source.createStatement();
+                 var rows = query.executeQuery("""
+-                        SELECT table_name,auto_increment FROM information_schema.tables
+-                        WHERE table_schema=DATABASE() AND auto_increment IS NOT NULL
++                        SELECT t.table_name,COALESCE(t.auto_increment, 1)
++                        FROM information_schema.tables t
++                        JOIN information_schema.columns c
++                          ON c.table_schema=t.table_schema AND c.table_name=t.table_name
++                        WHERE t.table_schema=DATABASE() AND c.extra='auto_increment'
+                         """)) {
+             while (rows.next()) next.put(rows.getString(1), rows.getLong(2));
+         }

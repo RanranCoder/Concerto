@@ -76,3 +76,17 @@ docker compose -p concerto-pg -f docker-compose.postgresql.yml exec -T postgresq
 设置三个角色密码后，为迁移入口配置 `PAMS_PG_NETWORK=concerto-pg_default` 和已构建的后端镜像。运行一次性迁移，再用 `docker compose -p concerto-pg -f docker-compose.postgresql.yml up -d backend web` 启动读写验证。要在独立项目启动只读候选，在项目环境里设置 `PAMS_PG_PROFILE=postgresql-candidate`、`PAMS_PG_USER=pams_candidate` 和对应的 `PAMS_PG_PASSWORD`。
 
 材料附件分级核对可以使用只读账号运行 [audit-file-sensitivity.sql](audit-file-sensitivity.sql)。脚本列出归档关系与文件分级不符的记录、跨组织引用和孤儿引用。对象 ID 可用于逐条回查，输出不含附件正文、路径或文件名。V82 只创建索引，历史关系由应用在读取时核验。已有库升级前应按上文建立恢复点，并在预发测量索引创建耗时。
+
+## 数据完整性盘点
+
+在已迁移至 V83 的 PostgreSQL 18 快照上，以候选只读角色和一致性快照运行盘点。报告包含表结构的租户默认值、核心表的空或未知归属、业务关系的孤儿与跨组织计数、常见业务键重复组及已删除活动残留班次。脚本只输出元数据和计数。
+
+```bash
+PGSERVICE=concerto-audit psql -X -f scripts/postgresql/audit-data-integrity.sql
+```
+
+报告中的组织 1 行数用于核对默认值影响。先明确数据来源、真实归属、软删除状态和审计引用，再逐类决定保留、修正或隔离。已删除父记录的历史引用单独保留。匿名签到及未绑定账号的考勤缺少稳定身份键，需人工确认。保留盘点结果、审核决定和恢复点后，再评估按组织的组合外键、必需归属的非空约束，以及有账号的班次成员、考勤复合唯一键。迁移前按相同规则重新核对重复、孤儿和跨租户关系。
+
+## 历史 MySQL V74 数据
+
+使用固定的旧版维护 JAR 将 V74 快照导入独立 PostgreSQL V76 库，再用当前发布升级。完整流程包含版本核对、重跑对账、开写顺序和恢复边界。 [历史导入流程](historical-cutover.md)
