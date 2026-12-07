@@ -36,9 +36,14 @@ public class RedisRateLimits {
         this.access = access;
     }
 
-    public LoginResult login(String username, LoginAction action, RateWindow local, boolean unsynced,
+    public LoginResult login(String sourceAccount, LoginAction action, RateWindow local, boolean unsynced,
             long now, int max, long window) {
-        return updateWindow("login", username, action, local, unsynced, now, max, window);
+        return updateWindow("login-pair", sourceAccount, action, local, unsynced, now, max, window);
+    }
+
+    public LoginResult loginAttempt(String source, RateWindow local, boolean unsynced,
+            long now, int max, long window) {
+        return updateWindow("login-source", source, LoginAction.FAILURE, local, unsynced, now, max, window);
     }
 
     public LoginResult signinAttempt(String bucket, RateWindow local, boolean unsynced,

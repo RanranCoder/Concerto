@@ -17,7 +17,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "PAMS_TRUST_PROXY_HEADERS=false")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class AuthIntegrationTest {
@@ -53,6 +53,25 @@ class AuthIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"username\":\"zhuren\",\"password\":\"wrong\"}"))
             .andExpect(jsonPath("$.code").value(1001));
+    }
+
+    @Test
+    void publicLoginIgnoresUntrustedSourceHeadersAndOnlyThrottlesThatNetwork() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            loginFrom("192.0.2.31", "192.0.2." + (100 + i), "invalid-password")
+                    .andExpect(jsonPath("$.code").value(1001));
+        }
+        loginFrom("192.0.2.31", "192.0.2.200", "123456").andExpect(jsonPath("$.code").value(1003));
+        loginFrom("192.0.2.32", "192.0.2.100", "123456")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.token").isNotEmpty());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions loginFrom(String address, String forwarded, String password)
+            throws Exception {
+        return mvc.perform(post("/api/auth/login").with(request -> { request.setRemoteAddr(address); return request; })
+                .header("X-Forwarded-For", forwarded)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"zhuren\",\"password\":\"" + password + "\"}"));
     }
 
     @Test

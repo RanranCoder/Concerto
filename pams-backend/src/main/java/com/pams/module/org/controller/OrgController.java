@@ -12,7 +12,6 @@ import com.pams.module.org.entity.OrgPosition;
 import com.pams.module.org.service.OrgRegisterRateLimiter;
 import com.pams.module.org.service.OrgService;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -31,8 +30,6 @@ public class OrgController {
 
     private final OrgService orgService;
     private final OrgRegisterRateLimiter rateLimiter;
-    @Value("${PAMS_TRUST_PROXY_HEADERS:false}")
-    private boolean trustProxyHeaders;
 
     public OrgController(OrgService orgService, OrgRegisterRateLimiter rateLimiter) {
         this.orgService = orgService;
@@ -43,17 +40,7 @@ public class OrgController {
     @PostMapping("/register")
     public Result<Map<String, Object>> register(@RequestBody OrgRegisterRequest req,
                                                 HttpServletRequest request) {
-        return Result.ok(rateLimiter.register(clientKey(request), () -> orgService.register(req)));
-    }
-
-    /** 只有部署方确认入口会重写转发链时才使用客户端来源头。 */
-    private String clientKey(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (trustProxyHeaders && xff != null) {
-            String first = xff.split(",", 2)[0].strip();
-            if (first.matches("[0-9a-fA-F:.]{1,45}")) return first;
-        }
-        return request.getRemoteAddr();
+        return Result.ok(rateLimiter.register(request.getRemoteAddr(), () -> orgService.register(req)));
     }
 
     /** 组织公开列表（免登录）：登录页组织选择与品牌。仅返回非敏感字段。 */

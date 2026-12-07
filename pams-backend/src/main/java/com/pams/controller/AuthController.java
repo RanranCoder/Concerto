@@ -72,9 +72,14 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest req, HttpServletResponse response) {
-        User u = loginRateLimiter.authenticate(req.getUsername(), () -> userRepository.findByUsername(req.getUsername())
-                .filter(user -> passwordEncoder.matches(req.getPassword(), user.getPassword())));
+    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest req, HttpServletRequest request,
+                                       HttpServletResponse response) {
+        String source = request.getRemoteAddr();
+        loginRateLimiter.admit(source);
+        var candidate = userRepository.findByUsername(req.getUsername());
+        String account = candidate.map(user -> "id:" + user.getId()).orElse("name:" + req.getUsername());
+        User u = loginRateLimiter.authenticate(source, account, () ->
+                candidate.filter(user -> passwordEncoder.matches(req.getPassword(), user.getPassword())));
         if (!authorization.valid(u.getId())) throw new BizException(403,"账号或组织已停用");
         if (u.getStatus() == null || u.getStatus() == 0) {
             throw new BizException(1002, "账号已禁用");
@@ -83,10 +88,10 @@ public class AuthController {
         // 带上吊销水位签发（审计 #3）：iat 不早于 token_invalid_before，保证新 token 不被过滤器当旧 token 拒掉
         String token = jwtUtil.generate(u.getId(), u.getUsername(), roleCode, u.getTokenInvalidBefore());
         // HttpOnly Cookie：供 <img>/<a> 文件直链兜底鉴权（JwtAuthenticationFilter 仅在文件类 GET 上接受）。
-        // Secure 由 PAMS_COOKIE_SECURE 开关控制（审计 #3，默认 false 保本地 http 可用）。
+        // HTTPS 自动使用 Secure，部署也可通过 PAMS_COOKIE_SECURE 强制启用。
         ResponseCookie cookie = ResponseCookie.from("pams_token", token)
                 .httpOnly(true)
-                .secure(cookieSecure)
+                .secure(cookieSecure || request.isSecure())
                 .sameSite("Lax")
                 .path("/")
                 .maxAge(Duration.ofHours(jwtExpireHours))
@@ -118,7 +123,7 @@ public class AuthController {
         revokeIfPresent(request);
         ResponseCookie cookie = ResponseCookie.from("pams_token", "")
                 .httpOnly(true)
-                .secure(cookieSecure)
+                .secure(cookieSecure || request.isSecure())
                 .sameSite("Lax")
                 .path("/")
                 .maxAge(0)

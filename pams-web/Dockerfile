@@ -11,5 +11,6 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 # ---- 运行阶段：nginx 托管 + 反代后端 ----
 FROM nginx:1.27-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY nginx-proxy-headers.conf /etc/nginx/concerto-proxy-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

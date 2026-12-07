@@ -5,11 +5,9 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.pams.common.BizException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.Locale;
 
 @Component
 public class SigninRateLimiter {
@@ -18,20 +16,8 @@ public class SigninRateLimiter {
             .maximumSize(30_000).expireAfterWrite(WINDOW).build();
     @Autowired(required = false)
     private RedisRateLimits redis;
-    @Value("${PAMS_TRUST_PROXY_HEADERS:false}")
-    private boolean trustProxyHeaders;
-
     public void source(HttpServletRequest request) {
-        String address = request.getRemoteAddr();
-        if (trustProxyHeaders) {
-            // Only use the header when the deployment entry point replaces the incoming forwarding chain.
-            String forwarded = request.getHeader("X-Forwarded-For");
-            if (forwarded != null) {
-                String first = forwarded.split(",", 2)[0].strip();
-                if (first.matches("[0-9a-fA-F:.]{1,45}")) address = first.toLowerCase(Locale.ROOT);
-            }
-        }
-        consume("source:" + address, 120);
+        consume("source:" + request.getRemoteAddr(), 120);
     }
 
     public void code(String token) {

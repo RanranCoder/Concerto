@@ -73,22 +73,37 @@ class RedisBatchAcceptanceTest {
     @Test
     void loginCountsAreSharedAndSuccessClearsOtherNodesFailureMirrors() throws Exception {
         var nodes = IntStream.range(0, 4).mapToObj(i -> login()).toList();
-        var results = concurrent(24, i -> code(() -> nodes.get(i % 4).authenticate("Shared", Optional::empty)));
+        var results = concurrent(24, i -> code(() -> nodes.get(i % 4).authenticate("192.0.2.10", "Shared", Optional::empty)));
         assertThat(results).filteredOn(code -> code == 1001).hasSize(5);
         assertThat(results).filteredOn(code -> code == 1003).hasSize(19);
-        assertThat(redis.opsForValue().get(onlyKey("rate:login:*"))).isEqualTo("5");
-        assertThat(redis.getExpire(onlyKey("rate:login:*"), TimeUnit.MILLISECONDS)).isBetween(280000L, 300000L);
+        assertThat(redis.opsForValue().get(onlyKey("rate:login-pair:*"))).isEqualTo("5");
+        assertThat(redis.getExpire(onlyKey("rate:login-pair:*"), TimeUnit.MILLISECONDS)).isBetween(280000L, 300000L);
+        assertThat(nodes.getLast().authenticate("192.0.2.11", "Shared", () -> Optional.of("ok")))
+                .isEqualTo("ok");
 
         var first = nodes.getFirst();
         var second = nodes.getLast();
         for (int i = 0; i < 3; i++) {
-            assertThat(code(() -> first.authenticate("Reset", Optional::empty))).isEqualTo(1001);
+            assertThat(code(() -> first.authenticate("192.0.2.10", "Reset", Optional::empty))).isEqualTo(1001);
         }
-        assertThat(second.authenticate("reset", () -> Optional.of("ok"))).isEqualTo("ok");
+        assertThat(second.authenticate("192.0.2.10", "reset", () -> Optional.of("ok"))).isEqualTo("ok");
         for (int i = 0; i < 5; i++) {
-            assertThat(code(() -> first.authenticate("reset", Optional::empty))).isEqualTo(1001);
+            assertThat(code(() -> first.authenticate("192.0.2.10", "reset", Optional::empty))).isEqualTo(1001);
         }
-        assertThat(code(() -> second.authenticate("RESET", Optional::empty))).isEqualTo(1003);
+        assertThat(code(() -> second.authenticate("192.0.2.10", "RESET", Optional::empty))).isEqualTo(1003);
+    }
+
+    @Test
+    void loginSourceBudgetIsSharedAcrossInstances() {
+        var first = login();
+        var second = login();
+        for (int i = 0; i < 60; i++) {
+            first.admit("192.0.2.20");
+            second.admit("192.0.2.20");
+        }
+        assertThat(code(() -> first.admit("192.0.2.20"))).isEqualTo(429);
+        assertThat(redis.opsForValue().get(onlyKey("rate:login-source:*"))).isEqualTo("120");
+        second.admit("192.0.2.21");
     }
 
     @Test
@@ -135,15 +150,17 @@ class RedisBatchAcceptanceTest {
         var localLogin = login();
         var localRegistration = registration();
         for (int i = 0; i < 4; i++) {
-            assertThat(code(() -> localLogin.authenticate("downtime", Optional::empty))).isEqualTo(1001);
+            assertThat(code(() -> localLogin.authenticate("192.0.2.10", "downtime", Optional::empty))).isEqualTo(1001);
             assertThat(localRegistration.register("downtime", () -> true)).isTrue();
         }
         try (var admin = connection.getConnection()) {
             String previous = admin.serverCommands().getConfig("maxmemory").getProperty("maxmemory");
             admin.serverCommands().setConfig("maxmemory", "1");
             try {
-                assertThat(code(() -> localLogin.authenticate("downtime", Optional::empty))).isEqualTo(1001);
-                assertThat(code(() -> localLogin.authenticate("downtime", () -> Optional.of("ok")))).isEqualTo(1003);
+                assertThat(code(() -> localLogin.authenticate("192.0.2.10", "downtime", Optional::empty))).isEqualTo(1001);
+                assertThat(code(() -> localLogin.authenticate("192.0.2.10", "downtime", () -> Optional.of("ok")))).isEqualTo(1003);
+                for (int i = 0; i < 120; i++) localLogin.admit("192.0.2.10");
+                assertThat(code(() -> localLogin.admit("192.0.2.10"))).isEqualTo(429);
                 assertThat(localRegistration.register("downtime", () -> true)).isTrue();
                 assertThat(code(() -> localRegistration.register("downtime", () -> false))).isEqualTo(2015);
             } finally {
@@ -151,9 +168,11 @@ class RedisBatchAcceptanceTest {
             }
         }
         Thread.sleep(Duration.ofMillis(3200));
-        assertThat(code(() -> localLogin.authenticate("downtime", () -> Optional.of("ok")))).isEqualTo(1003);
+        assertThat(code(() -> localLogin.authenticate("192.0.2.10", "downtime", () -> Optional.of("ok")))).isEqualTo(1003);
+        assertThat(code(() -> localLogin.admit("192.0.2.10"))).isEqualTo(429);
+        assertThat(code(() -> login().admit("192.0.2.10"))).isEqualTo(429);
         assertThat(code(() -> localRegistration.register("downtime", () -> false))).isEqualTo(2015);
-        assertThat(code(() -> login().authenticate("downtime", () -> Optional.of("ok")))).isEqualTo(1003);
+        assertThat(code(() -> login().authenticate("192.0.2.10", "downtime", () -> Optional.of("ok")))).isEqualTo(1003);
         assertThat(code(() -> registration().register("downtime", () -> false))).isEqualTo(2015);
         String successKey = onlyKey("rate:register:*:successes");
         redis.expire(successKey, Duration.ofSeconds(1));
