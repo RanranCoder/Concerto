@@ -1,4 +1,4 @@
-FROM python:3.14-slim AS build
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS build
 WORKDIR /app/pams-ai
 RUN pip install --no-cache-dir uv==0.13.10
 ENV UV_NO_MANAGED_PYTHON=1 UV_LINK_MODE=copy
@@ -8,7 +8,7 @@ COPY contracts/proto /app/contracts/proto
 COPY pams-ai/generate_proto.py ./
 RUN uv run --no-sync python generate_proto.py && uv sync --locked --no-default-groups
 
-FROM python:3.14-slim
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 WORKDIR /app/pams-ai
 ENV PATH="/app/pams-ai/.venv/bin:${PATH}"
 COPY --from=build /app/pams-ai/.venv ./.venv

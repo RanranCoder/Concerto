@@ -137,10 +137,10 @@ npm run test:e2e
 镜像工作流通过累计 CI 后发布后端、Web 和 Python 的 digest 清单。从已有 PostgreSQL Compose 项目的配置目录运行部署脚本，传入项目名、已通过预发的发布包和站点地址。
 
 ```bash
-bash /opt/concerto/deploy.sh concerto /opt/releases/concerto-approved https://concerto.example.org
+bash /opt/concerto/deploy.sh concerto /opt/releases/concerto-approved https://concerto.example.org "$approved_commit"
 ```
 
-更新应用前，按批准的迁移批次完成数据库迁移和恢复演练。部署脚本核验发布包、更新应用镜像并检查 `/api/ready`。端口通过目标环境的 `.env` 设置，`PAMS_WEB_PORT` 需匹配宿主机 Nginx 的上游端口。 [发布包与部署](scripts/release/README.md) · [宿主机 Nginx 配置](scripts/notification-acceptance/concerto-domain.conf)
+更新应用前，按批准的迁移批次完成数据库迁移和恢复演练。部署脚本核验发布包及获批提交 `approved_commit`、更新应用镜像并检查 `/api/ready`。宿主机 Nginx 示例的 `concerto_web` 上游与 `PAMS_WEB_PORT` 默认端口均为 3000，使用其他端口时同步调整。 [发布包与部署](scripts/release/README.md) · [宿主机 Nginx 配置](scripts/notification-acceptance/concerto-domain.conf)
 
 - PostgreSQL 结构由一次性 Flyway 任务更新，当前发布要求 V84。V84 增加策划书交接字段。已有数据库升级时沿用现有初始化记录。 [迁移与兼容范围](scripts/postgresql/README.md) · [备份和恢复](scripts/postgresql/recovery.md)
 - PostgreSQL 数据、附件和自动生成的 AI 密钥保存在各自的 Compose 卷中。恢复时关联数据库恢复点、附件快照和加密密钥版本。 [Compose 配置](docker-compose.postgresql.yml)

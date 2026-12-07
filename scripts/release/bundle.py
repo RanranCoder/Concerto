@@ -95,7 +95,7 @@ def create(directory, image_params, candidate):
     (directory / "release.json").write_bytes(json_bytes(manifest))
 
 
-def verify(directory, require_candidate):
+def verify(directory, require_candidate, *, expected_commit=None):
     manifest = json.loads((directory / "release.json").read_bytes())
     version = manifest["formatVersion"]
     if type(version) is not int or version not in (1, 2):
@@ -106,6 +106,11 @@ def verify(directory, require_candidate):
             raise ValueError("this bundle is for local rehearsal")
     elif not isinstance(commit, str) or not COMMIT_SHA.fullmatch(commit):
         raise ValueError("invalid source commit")
+    if expected_commit is not None:
+        if not COMMIT_SHA.fullmatch(expected_commit):
+            raise ValueError("expected a full lowercase source commit SHA")
+        if commit != expected_commit:
+            raise ValueError("release source commit does not match the approved commit")
 
     postgres = manifest["compatibility"]["postgresql"]
     minimum, target, maximum = (postgres[name] for name in ("backendMin", "fullStack", "backendMax"))
@@ -224,6 +229,7 @@ def main():
     check = commands.add_parser("verify")
     check.add_argument("directory", type=Path)
     check.add_argument("--candidate", action="store_true", help="require a candidate with a source commit")
+    check.add_argument("--expected-commit", help="require this full source commit SHA")
     check.add_argument("--image", choices=IMAGE_NAMES, help="print one verified image reference")
     deploy = commands.add_parser("deployment-check", help="validate resolved Compose JSON from stdin")
     deploy.add_argument("directory", type=Path)
@@ -236,7 +242,7 @@ def main():
             manifest = verify(args.directory, require_candidate=True)
             print(*deployment_check(manifest, json.load(sys.stdin), require_grpc=args.require_grpc))
         else:
-            manifest = verify(args.directory, args.candidate)
+            manifest = verify(args.directory, args.candidate, expected_commit=args.expected_commit)
             print(manifest["images"][args.image] if args.image else "Release bundle verified")
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

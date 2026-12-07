@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 || ! $1 =~ ^[a-z0-9][a-z0-9_-]*$ || ! $3 =~ ^https?:// ]]; then
-  echo 'Usage: bash /path/to/deploy.sh <compose-project> <release-directory> <site-url>' >&2
+if [[ $# -lt 3 || $# -gt 4 || ! $1 =~ ^[a-z0-9][a-z0-9_-]*$ || ! $3 =~ ^https?:// ||
+      ( $# == 4 && ! $4 =~ ^[0-9a-f]{40}$ ) ]]; then
+  echo 'Usage: bash /path/to/deploy.sh <compose-project> <release-directory> <site-url> [approved-commit]' >&2
   exit 2
 fi
 
@@ -11,7 +12,15 @@ project=$1
 release=$(cd "$2" && pwd)
 site_url=${3%/}
 ready_url="$site_url/api/ready"
-python3 "$repo/scripts/release/bundle.py" verify "$release" --candidate
+if [[ $# == 4 ]]; then
+  approved_commit=$4
+  python3 "$repo/scripts/release/bundle.py" verify "$release" --candidate --expected-commit "$approved_commit"
+  gh attestation verify "$release/release.json" --bundle "$release/provenance.json" \
+    --repo RanranCoder/Concerto --signer-workflow RanranCoder/Concerto/.github/workflows/build-push-images.yml \
+    --source-ref refs/heads/main --source-digest "$approved_commit" --deny-self-hosted-runners
+else
+  python3 "$repo/scripts/release/bundle.py" verify "$release" --candidate
+fi
 
 exec 8>"${PAMS_DEPLOY_LOCK_FILE:-/var/lock/concerto-deploy.lock}"
 if ! flock -n 8; then
