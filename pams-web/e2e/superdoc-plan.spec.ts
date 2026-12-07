@@ -36,6 +36,8 @@ async function setupNativePlan(page: Page) {
     const request = route.request(), url = new URL(request.url()), p = url.pathname
     if (!p.startsWith('/api/')) return route.continue()
     const ok = (data: unknown) => route.fulfill({ json: { code: 200, data } })
+    if (p === '/api/auth/login') return ok({ token: 'native-test-reauthenticated', user })
+    if (p === '/api/test-session-expired') return route.fulfill({ status: 401, json: { message: '会话已过期' } })
     if (p === '/api/auth/me') return ok(user)
     if (p === '/api/orgs/current') return ok({ id: 1, name: user.orgName, type: '党建办公室', enabledPacks: '["party"]', themeJson: '{}' })
     if (p === '/api/activities/7/detail') return ok({ activity, plan: workspace(), agendas: [], seatZones: {}, score: { rules: [], records: [] }, tasks: [], signinCount: 0 })
@@ -65,6 +67,40 @@ async function setupNativePlan(page: Page) {
   })
   return { get bytes() { return bytes }, get saves() { return saves }, get uploads() { return uploads }, get submitted() { return submitted }, setFailSave: (value: boolean) => { failSave = value }, errors }
 }
+
+test('an expired session restores the unsaved native Word draft after login', async ({ page }) => {
+  const fixture = await setupNativePlan(page)
+  await page.goto('/activities/7?tab=plan')
+  const engine = page.locator('[data-document-engine="superdoc"]')
+  await expect(engine).toHaveAttribute('data-ready', 'true', { timeout: 120_000 })
+  await page.getByRole('button', { name: '编辑策划' }).click()
+  await expect(engine).toHaveAttribute('data-ready', 'true')
+  const surface = engine.getByRole('textbox', { name: 'SuperDoc body (v2)', exact: true })
+  await surface.getByText('这是可以直接编辑的策划书正文。', { exact: true }).first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' 会话过期前尚未保存')
+  await expect(page.getByText('有未保存的修改')).toBeVisible()
+  await page.evaluate(async () => {
+    const module = '/src/api/http.ts'
+    const { get } = await import(module)
+    await get('/test-session-expired', undefined, { silentError: true }).catch(() => {})
+  })
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByText(/15 分钟内使用原账号登录/)).toBeVisible()
+  await expect(page.locator('[data-document-engine="superdoc"]')).toHaveCount(0)
+  await page.getByLabel('用户名', { exact: true }).fill('author')
+  await page.getByLabel('密码', { exact: true }).fill('fixture-password')
+  await page.getByRole('button', { name: '登录工作台' }).click()
+  await expect(page).toHaveURL(/\/activities\/7\?tab=plan$/)
+  await expect(page.getByText('已恢复未保存的策划书草稿，请核对后保存。')).toBeVisible()
+  await expect(engine).toHaveAttribute('data-ready', 'true')
+  await expect(surface.getByText(/会话过期前尚未保存/).first()).toBeVisible()
+  expect(fixture.uploads).toBe(0)
+  await page.getByRole('button', { name: '保存策划书' }).click()
+  await expect.poll(() => fixture.saves).toBe(1)
+  expect(await (await JSZip.loadAsync(fixture.bytes)).file('word/document.xml')!.async('string')).toContain('会话过期前尚未保存')
+  expect(fixture.errors).toEqual([])
+})
 
 test('native SuperDoc loads, edits, saves DOCX bytes and reloads the saved file', async ({ page }) => {
   const fixture = await setupNativePlan(page)

@@ -5,7 +5,8 @@ import PageHeader from '@/components/glass/PageHeader'
 import FormSurface from '@/components/form/FormSurface'
 import { InfoList, LoadError, StatsStrip, StatusTag, errorText } from '@/components/admin/AdminSurface'
 import { useAuthStore } from '@/stores/auth'
-import { kbChunksOf, kbDocument, kbRefreshSnapshots, kbReindex, kbSources, kbStats, type KbDocumentVO, type KnowledgeChunkVO, type KnowledgeEntryVO, type KnowledgeSourceVO, type KnowledgeStatsVO } from '@/api/knowledge'
+import { clearDraftRecovery, readDraftRecovery } from '@/stores/draftRecovery'
+import { kbChunksOf, kbDocument, kbRefreshSnapshots, kbReindex, kbSources, kbStats, type KbDocumentRequest, type KbDocumentVO, type KnowledgeChunkVO, type KnowledgeEntryVO, type KnowledgeSourceVO, type KnowledgeStatsVO } from '@/api/knowledge'
 import KnowledgeEntries from './KnowledgeEntries'
 import { RetrievalRecords, SnapshotRecords } from './KnowledgeRecords'
 import KnowledgeDocumentEditor from './KnowledgeDocumentEditor'
@@ -16,6 +17,7 @@ export type EntryTarget = Pick<KnowledgeEntryVO, 'sourceType' | 'sourceId'> & Pa
 
 export default function KnowledgeBase() {
   const { message, modal } = App.useApp()
+  const owner = useAuthStore(s => s.user)
   const canManage = useAuthStore(s => s.user?.permissions.includes('kb:document:manage')) ?? false
   const canIndex = useAuthStore(s => s.user?.permissions.includes('kb:index:manage')) ?? false
   const [tab, setTab] = useState('entries'), [source, setSource] = useState<string>()
@@ -25,7 +27,43 @@ export default function KnowledgeBase() {
   const [sourceInfo, setSourceInfo] = useState(false), [target, setTarget] = useState<EntryTarget>()
   const [chunks, setChunks] = useState<KnowledgeChunkVO[]>([]), [detailDoc, setDetailDoc] = useState<KbDocumentVO>()
   const [detailLoading, setDetailLoading] = useState(false), [detailError, setDetailError] = useState(''), [detailRefresh, setDetailRefresh] = useState(0)
-  const [editor, setEditor] = useState<{document?: KbDocumentVO}>()
+  const [editor, setEditor] = useState<{document?: KbDocumentVO; restored?: Partial<KbDocumentRequest>}>()
+  const [recoveryNotice, setRecoveryNotice] = useState('')
+  useEffect(() => {
+    if (!owner || !canManage || editor) return
+    let active = true
+    const stillSignedIn = () => {
+      const { token, user } = useAuthStore.getState()
+      return active && !!token && user?.id === owner.id && user.orgId === owner.orgId
+        && user.permissions.includes('kb:document:manage')
+    }
+    void readDraftRecovery(owner, '/knowledge').then(async draft => {
+      if (!stillSignedIn() || draft === undefined) return
+      if (!draft || draft.kind !== 'knowledge') {
+        clearDraftRecovery()
+        setRecoveryNotice('未能恢复上次的知识库文档草稿。')
+        return
+      }
+      let document
+      try {
+        document = draft.documentId === undefined ? undefined : await kbDocument(draft.documentId)
+      } catch {
+        if (stillSignedIn()) {
+          clearDraftRecovery()
+          setRecoveryNotice('未能读取原文档，上次草稿未恢复。')
+        }
+        return
+      }
+      if (!stillSignedIn()) return
+      clearDraftRecovery()
+      if (document?.updatedAt !== draft.updatedAt) {
+        setRecoveryNotice('原文档版本已变更，上次草稿未恢复。')
+        return
+      }
+      setEditor({document, restored: draft.fields})
+    })
+    return () => { active = false }
+  }, [canManage, editor, owner])
   useEffect(() => {
     let active = true; setLoading(true)
     Promise.allSettled([kbStats(), kbSources()]).then(([summary, catalog]) => {
@@ -67,6 +105,7 @@ export default function KnowledgeBase() {
       <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} onClick={reload}>刷新</Button>
       {canIndex && <Dropdown trigger={['click']} menu={{items: [{key: 'index', label: '重建全部检索索引'}, {key: 'snapshots', label: '刷新业务快照'}], onClick: ({key}) => maintain(key as 'index' | 'snapshots')}}><Button icon={<SettingOutlined aria-hidden="true" />} loading={maintenance}>维护工具</Button></Dropdown>}{canManage && <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setEditor({})}>录入文档</Button>}
     </>} />
+    {recoveryNotice && <p role="status">{recoveryNotice}</p>}
     {overviewError && <LoadError message={overviewError} retry={reload} />}
     <div className={`admin-context ${stats && !stats.fulltextAvailable ? 'warning' : ''}`}>
       <span>{stats ? stats.fulltextAvailable ? <CheckOutlined aria-hidden="true" /> : <WarningOutlined aria-hidden="true" /> : <BookOutlined aria-hidden="true" />}<strong>{stats ? stats.fulltextAvailable ? '全文检索可用' : '检索已降级为模糊匹配' : loading ? '正在读取检索状态' : '检索状态暂不可用'}</strong><small>{stats?.fulltextAvailable ? '资料随业务变更自动更新' : stats?.searchModeNote}</small></span>
@@ -102,6 +141,6 @@ export default function KnowledgeBase() {
         {target?.link?.startsWith('/') && !target.link.startsWith('//') && <Button type="link" href={target.link}>查看来源资料</Button>}
       </Spin>}
     </FormSurface>
-    {editor && <KnowledgeDocumentEditor document={editor.document} onClose={() => setEditor(undefined)} onSaved={() => {setEditor(undefined); reload(); setTab('entries'); setSource(undefined)}} />}
+    {canManage && editor && <KnowledgeDocumentEditor document={editor.document} restored={editor.restored} onClose={() => setEditor(undefined)} onSaved={() => {setEditor(undefined); reload(); setTab('entries'); setSource(undefined)}} />}
   </div>
 }

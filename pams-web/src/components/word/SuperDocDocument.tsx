@@ -23,6 +23,7 @@ export default forwardRef<SuperDocDocumentHandle, Props>(function SuperDocDocume
   const host = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLElement>(null)
   const instance = useRef<SuperDoc | null>(null)
+  const exporting = useRef<{ doc: SuperDoc; result: Promise<Blob> }>()
   const callbacks = useRef({ onChange, onReady })
   callbacks.current = { onChange, onReady }
   const [ready, setReady] = useState(false)
@@ -35,10 +36,19 @@ export default forwardRef<SuperDocDocumentHandle, Props>(function SuperDocDocume
   const [toolBusy, setToolBusy] = useState(false)
   useImperativeHandle(ref, () => ({
     exportDocx: async () => {
-      if (!instance.current || !ready || error || toolBusy) throw new Error('文档尚未准备好')
-      const blob = await instance.current.export({ triggerDownload: false, commentsType: 'external' })
-      if (!blob?.size) throw new Error('文档导出为空，请重试')
-      return blob
+      const doc = instance.current
+      if (!doc || !ready || error || toolBusy) throw new Error('文档尚未准备好')
+      if (exporting.current?.doc === doc) return exporting.current.result
+      const result = doc.export({ triggerDownload: false, commentsType: 'external' }).then(blob => {
+        if (!blob?.size) throw new Error('文档导出为空，请重试')
+        return blob
+      })
+      exporting.current = { doc, result }
+      try {
+        return await result
+      } finally {
+        if (exporting.current?.result === result) exporting.current = undefined
+      }
     },
   }), [ready, error, toolBusy])
   useEffect(() => {
@@ -112,8 +122,23 @@ export default forwardRef<SuperDocDocumentHandle, Props>(function SuperDocDocume
     return () => {
       disposed = true
       instance.current = null
-      doc?.destroy()
-      host.current?.replaceChildren()
+      const canvas = host.current
+      const pending = exporting.current
+      if (doc && pending?.doc === doc) {
+        // The editor is detached when the auth guard switches routes. Let its DOCX export finish.
+        let destroyed = false
+        const destroy = () => {
+          if (destroyed) return
+          destroyed = true
+          clearTimeout(deadline)
+          doc.destroy()
+        }
+        const deadline = setTimeout(destroy, 8000)
+        void pending.result.then(destroy, destroy)
+      } else {
+        doc?.destroy()
+        canvas?.replaceChildren()
+      }
     }
   }, [document, editing, author, attempt])
   useEffect(() => {

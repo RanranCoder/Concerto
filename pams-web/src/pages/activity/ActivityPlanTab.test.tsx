@@ -15,6 +15,7 @@ import * as api from '@/api/plan'
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer'
 import { planToDocx } from '@/components/word/legacyPlanMigration'
 import { uploadFile, fetchFileBlob } from '@/api/file'
+import { clearDraftRecovery, registerDraftCapture, retainDraftOnExpiry } from '@/stores/draftRecovery'
 
 vi.mock('@/api/plan', () => ({
   createPlan: vi.fn(),
@@ -28,8 +29,9 @@ vi.mock('@/api/plan', () => ({
   revisePlan: vi.fn(),
 }))
 vi.mock('@/stores/auth', () => ({
+  getAuthSessionVersion: () => 0,
   useAuthStore: (select: (s: unknown) => unknown) =>
-    select({ user: { id: 1 } }),
+    select({ user: { id: 1, orgId: 1 } }),
 }))
 vi.mock('@/components/glass/RequireRole', () => ({
   useHasPerm: () => () => true,
@@ -123,7 +125,7 @@ beforeEach(() => {
   }))
   vi.mocked(api.planWorkspace).mockResolvedValue(workspace())
 })
-afterEach(() => cleanup())
+afterEach(() => { cleanup(); clearDraftRecovery() })
 
 async function edit() {
   const button = screen.getByRole('button', { name: /编辑策划/ })
@@ -134,6 +136,19 @@ async function edit() {
 }
 
 describe('策划书文档工作区', () => {
+  it('拒绝把过期会话的草稿恢复到已变更的版本', async () => {
+    const owner = { id: 1, orgId: 1 }
+    const unregister = registerDraftCapture(owner, '/activities/7?tab=plan', () => ({
+      kind: 'plan', activityId: 7, version: '11:1', document: new Blob(['旧版本未保存的正文']),
+    }))
+    expect(retainDraftOnExpiry(owner)).toBe(true)
+    unregister()
+    mount(workspace({ ...saved, revision: 2 }))
+    await screen.findByText('策划书版本已变更，上次草稿未恢复。')
+    expect(screen.queryByRole('textbox', { name: '文档正文' })).toBeNull()
+    expect(uploadFile).not.toHaveBeenCalled()
+  })
+
   it('原生版本直接获取 DOCX，不再走 HTML 重建', async () => {
     mount(workspace({ ...saved, documentFileId: 88, documentText: '原生正文' }))
     await waitFor(() => expect(api.fetchPlanDocument).toHaveBeenCalledWith(11))

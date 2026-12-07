@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { LoginResponse } from '@/api/auth'
+import { clearDraftRecovery, draftReturnPath, retainDraftOnExpiry } from './draftRecovery'
 
 interface AuthState {
   token: string | null
@@ -18,9 +19,8 @@ export const useAuthStore = create<AuthState>()(
       setLogin: (data) => set({ token: data.token, user: data.user }),
       refreshUser: (user) => set({ user }),
       logout: () => {
-        set({ token: null, user: null })
-        // 通知后端清理文件直链兜底 Cookie（pams_token）；本地已清空，失败无影响
-        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
+        clearDraftRecovery()
+        endSession()
       },
     }),
     {
@@ -39,6 +39,7 @@ export const useAuthStore = create<AuthState>()(
 let session = { version: 0, controller: new AbortController() }
 
 useAuthStore.subscribe((next, previous) => {
+  if (next.user) draftReturnPath(next.user)
   if (next.token === previous.token && next.user?.id === previous.user?.id &&
       next.user?.orgId === previous.user?.orgId) return
   const ended = session
@@ -49,8 +50,18 @@ useAuthStore.subscribe((next, previous) => {
 export const getAuthSessionVersion = () => session.version
 export const getAuthSessionSignal = () => session.controller.signal
 
+function endSession() {
+  useAuthStore.setState({ token: null, user: null })
+  // 清理文件直链使用的会话 Cookie。
+  fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
+}
+
 export function expireAuthSession(version: number) {
-  if (version !== session.version || !useAuthStore.getState().token) return
-  useAuthStore.getState().logout()
-  window.location.href = '/login'
+  const { token, user } = useAuthStore.getState()
+  if (version !== session.version || !token) return
+  const keepTab = user && (retainDraftOnExpiry(user) || draftReturnPath(user))
+  if (!keepTab) clearDraftRecovery()
+  endSession()
+  // RequireAuth redirects within the tab while an editor snapshot is held in memory.
+  if (!keepTab) window.location.href = '/login'
 }

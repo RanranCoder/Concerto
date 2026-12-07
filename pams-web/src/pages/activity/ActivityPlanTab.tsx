@@ -21,7 +21,8 @@ import {
 import { fetchFileBlob, uploadFile } from '@/api/file'
 import { listTemplates, type TemplateVO } from '@/api/template'
 import type { ActivityDetail, ActivityPlanVO } from '@/api/activity'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
+import { clearDraftRecovery, readDraftRecovery, useDraftCapture } from '@/stores/draftRecovery'
 import { useHasPerm } from '@/components/glass/RequireRole'
 import FormSurface from '@/components/form/FormSurface'
 import type { SuperDocDocumentHandle } from '@/components/word/SuperDocDocument'
@@ -75,6 +76,7 @@ export default function ActivityPlanTab({
   const { message, modal } = App.useApp(),
     hasPerm = useHasPerm()
   const userId = useAuthStore((s) => s.user?.id)
+  const owner = useAuthStore((s) => s.user)
   const authorName = useAuthStore((s) => s.user?.realName || '策划书作者')
   const [workspace, setWorkspace] = useState(plan)
   const [selected, setSelected] = useState<ActivityPlanVO | null>(null)
@@ -160,8 +162,16 @@ export default function ActivityPlanTab({
     [dirty, setDirty] = useState(false),
     [saving, setSaving] = useState(false)
   const [editBlob, setEditBlob] = useState<Blob | null>(null)
+  const [recoveryNotice, setRecoveryNotice] = useState('')
   const [documentReady, setDocumentReady] = useState(false)
   const documentEditor = useRef<SuperDocDocumentHandle>(null)
+  const dirtyDraft = useRef(false)
+  const editedBody = useRef(false)
+  const editedVersion = useRef('')
+  const markDirty = (value: boolean) => {
+    dirtyDraft.current = value
+    setDirty(value)
+  }
   const [blob, setBlob] = useState<Blob | null>(null),
     [previewBusy, setPreviewBusy] = useState(false),
     [previewError, setPreviewError] = useState(false)
@@ -226,9 +236,12 @@ export default function ActivityPlanTab({
   }, [latest, meta])
   const openEditor = () => {
     if (!blob || previewBusy || versionBusy) return
+    editedVersion.current = draftVersion
+    editedBody.current = false
     setEditBlob(blob)
     setDocumentReady(false)
-    setDirty(false)
+    markDirty(false)
+    setRecoveryNotice('')
     setEditor(true)
   }
   const closeEditor = () => {
@@ -237,23 +250,36 @@ export default function ActivityPlanTab({
       void document.exitFullscreen().then(closeEditor).catch(() => message.warning('请先退出全屏，再取消编辑。'))
       return
     }
+    const discard = () => {
+      markDirty(false)
+      setEditor(false)
+      setEditBlob(null)
+      setRecoveryNotice('')
+    }
     if (dirty)
       modal.confirm({
         title: '放弃未保存的策划内容？',
         okText: '放弃修改',
         cancelText: '继续编辑',
-        onOk: () => setEditor(false),
+        onOk: discard,
       })
-    else setEditor(false)
+    else discard()
   }
   const save = async () => {
     if (!documentReady || !documentEditor.current || saving) return
+    if (!canEdit || editedVersion.current !== draftVersion) {
+      message.warning('策划书版本已变更，请重新打开最新版本后再保存。')
+      return
+    }
+    const session = getAuthSessionVersion()
     setSaving(true)
     try {
       const nativeDocx = await documentEditor.current.exportDocx()
+      if (session !== getAuthSessionVersion()) return
       const uploaded = await uploadFile(new File([nativeDocx], '策划书.docx', {
         type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       }), 'PLAN')
+      if (session !== getAuthSessionVersion()) return
       const data: PlanSave = {
         activityId,
         expectedUpdatedAt: latest?.updatedAt,
@@ -263,13 +289,15 @@ export default function ActivityPlanTab({
       }
       if (!latest) await createPlan(data)
       else await updatePlan(latest.id, data)
+      if (session !== getAuthSessionVersion()) return
+      markDirty(false)
+      setRecoveryNotice('')
       await refresh()
       setEditor(false)
       setEditBlob(null)
-      setDirty(false)
       message.success('策划书已保存')
     } catch {
-      message.error('保存未完成，您的修改仍保留在编辑器中，请重试')
+      if (session === getAuthSessionVersion()) message.error('保存未完成，您的修改仍保留在编辑器中，请重试')
     } finally { setSaving(false) }
   }
   const importContent = async (selected: File) => {
@@ -278,9 +306,11 @@ export default function ActivityPlanTab({
       if (!selected.name.toLowerCase().endsWith('.docx')) throw new Error('invalid docx')
       const { validateDocx } = await import('@/components/word/nativeDocx')
       await validateDocx(selected)
+      editedVersion.current = draftVersion
+      editedBody.current = false
       setEditBlob(selected)
       setDocumentReady(false)
-      setDirty(true)
+      markDirty(true)
       setEditor(true)
       setTemplateOpen(false)
       message.success('已导入为未保存的策划内容，请核对后保存')
@@ -338,6 +368,42 @@ export default function ActivityPlanTab({
   const canEdit =
     !!workspace?.canEdit &&
     (!latest || (isCurrent && latest.status === 'DRAFT'))
+  const draftPath = `/activities/${activityId}?tab=plan`
+  const draftVersion = latest ? `${latest.id}:${latest.revision ?? latest.updatedAt}` : 'new'
+  useDraftCapture(editor && canEdit ? owner : null, draftPath, () => {
+    if (!dirtyDraft.current) return null
+    const version = editedVersion.current
+    const snapshot = documentReady ? documentEditor.current?.exportDocx() : undefined
+    if (!snapshot) {
+      return editBlob && !editedBody.current
+        ? { kind: 'plan', activityId, version, document: editBlob }
+        : Promise.reject(new Error('策划书草稿未能导出'))
+    }
+    return snapshot.then(document => ({ kind: 'plan' as const, activityId, version, document }))
+  })
+  useEffect(() => {
+    if (!owner || !canEdit || versionBusy || editor) return
+    const session = getAuthSessionVersion()
+    let active = true
+    void readDraftRecovery(owner, draftPath).then(draft => {
+      if (!active || draft === undefined || session !== getAuthSessionVersion()) return
+      clearDraftRecovery()
+      if (!draft || draft.kind !== 'plan' || draft.activityId !== activityId) {
+        setRecoveryNotice('未能恢复上次的策划书草稿。')
+      } else if (draft.version !== draftVersion) {
+        setRecoveryNotice('策划书版本已变更，上次草稿未恢复。')
+      } else {
+        editedVersion.current = draft.version
+        editedBody.current = false
+        setEditBlob(draft.document)
+        setDocumentReady(false)
+        markDirty(true)
+        setEditor(true)
+        setRecoveryNotice('已恢复未保存的策划书草稿，请核对后保存。')
+      }
+    })
+    return () => { active = false }
+  }, [activityId, canEdit, draftPath, draftVersion, editor, owner, versionBusy])
   const canRevise =
     !!workspace?.canEdit && isCurrent && latest?.status !== 'DRAFT'
   const canReview =
@@ -420,6 +486,7 @@ export default function ActivityPlanTab({
           )}
         </Space>
       </header>
+      {recoveryNotice && <p className="activity-plan-visibility" role="status">{recoveryNotice}</p>}
       {workspace?.currentHidden && (
         <p className="activity-plan-visibility" role="status">
           当前版本仅负责人和所选审核人可见。您可以阅读下方已保存的历史版本。
@@ -506,7 +573,10 @@ export default function ActivityPlanTab({
               {editBlob && <Suspense fallback={<div className="activity-plan-loading">正在加载文档编辑器…</div>}>
                 <SuperDocDocument ref={documentEditor} document={editBlob} editing disabled={saving}
                   author={authorName}
-                  onReady={setDocumentReady} onChange={() => setDirty(true)} />
+                  onReady={setDocumentReady} onChange={() => {
+                    editedBody.current = true
+                    markDirty(true)
+                  }} />
               </Suspense>}
 
             </div>

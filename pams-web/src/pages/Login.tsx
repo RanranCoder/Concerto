@@ -4,6 +4,7 @@ import { isAxiosError } from 'axios'
 import { LockOutlined, UserOutlined, ApartmentOutlined, CheckOutlined } from '@ant-design/icons'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/stores/auth'
+import { draftReturnPath, hasDraftRecovery } from '@/stores/draftRecovery'
 import { loginApi } from '@/api/auth'
 import { listPublicOrgs, type PublicOrg } from '@/api/org'
 import { DEFAULT_PRIMARY_COLOR } from '@/stores/org'
@@ -38,6 +39,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false)
   const busy = useRef(false)
   const [error, setError] = useState('')
+  const [recoveringDraft] = useState(hasDraftRecovery)
 
   const loadOrgs = () => {
     setOrgStatus('loading')
@@ -89,7 +91,9 @@ export default function Login() {
       }
       const canManageStructure = data.user.permissions?.includes('org:manage') || data.user.permissions?.includes('org:structure:manage')
       const continueSetup = created?.orgId === data.user.orgId && created?.adminUsername === data.user.username && canManageStructure
-      navigate(continueSetup ? '/org/structure' : '/', { replace: true, state: continueSetup ? { orgCreated: data.user.orgId } : null })
+      navigate(continueSetup ? '/org/structure' : draftReturnPath(data.user) ?? '/', {
+        replace: true, state: continueSetup ? { orgCreated: data.user.orgId } : null,
+      })
     } catch (err) {
       setError(isAxiosError(err)
         ? err.response?.data?.message || '暂时无法登录，请检查网络后重试'
@@ -114,6 +118,7 @@ export default function Login() {
     >
       <div className="login-form-wrap">
         <div className="onboarding-title"><h2>欢迎回来</h2><p>登录协奏，继续你的组织工作。</p></div>
+        {recoveringDraft && <p className="onboarding-hint" role="status">会话已过期。请在 15 分钟内使用原账号登录以恢复草稿，并保持当前标签页打开。</p>}
         {created?.orgName && <div className="onboarding-notice" role="status">「{created.orgName}」已创建，使用管理员账号登录即可开始。</div>}
         {orgStatus === 'loading' && <p className="onboarding-hint" role="status">正在获取组织信息…</p>}
         {orgStatus === 'error' && <div className="onboarding-hint">组织信息暂时未加载，仍可使用账号登录。<button type="button" onClick={loadOrgs}>重新加载</button></div>}
