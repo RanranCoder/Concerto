@@ -1,3 +1,9 @@
+x-concerto-logging: &concerto-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   backend:
     environment:
@@ -46,6 +52,7 @@ services:
       dockerfile: pams-ai/Dockerfile
     image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
     restart: unless-stopped
+    logging: *concerto-logging
     environment:
       PAMS_AI_API_TOKEN: ${PAMS_AI_API_TOKEN:?Configure a separate Python API service token}
       PAMS_AI_API_TLS_CERT: /run/ai-tls/tls.crt
@@ -72,6 +79,7 @@ services:
   ai-worker:
     image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
     restart: unless-stopped
+    logging: *concerto-logging
     depends_on: [backend, ai-api]
     command: ["python", "-m", "concerto_ai.worker"]
     environment:
@@ -96,6 +104,7 @@ services:
     profiles: [knowledge]
     image: ${PAMS_IMAGE_PREFIX:-pams}-ai:${PAMS_IMAGE_TAG:-local}
     restart: unless-stopped
+    logging: *concerto-logging
     depends_on: [backend, ai-api]
     command: ["python", "-m", "concerto_ai.knowledge_worker"]
     environment:

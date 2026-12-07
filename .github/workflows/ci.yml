@@ -78,6 +78,20 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B -pl pams-backend test
+      - name: Check Word child process limits
+        run: |
+          runner="$PWD/pams-backend/word-check.sh"
+          sh "$runner" true
+          scratch=$(mktemp -d)
+          trap 'rm -f -- "$scratch/oversized"; rmdir -- "$scratch"' EXIT
+          if sh "$runner" dd if=/dev/zero of="$scratch/oversized" bs=1M count=17 status=none; then
+            echo 'Word child unexpectedly wrote beyond the output limit' >&2
+            exit 1
+          fi
+          test "$(stat -c %s "$scratch/oversized")" -eq 16777216
+          status=0
+          sh "$runner" sleep 30 || status=$?
+          test "$status" -eq 124
       - uses: actions/upload-artifact@v4
         with:
           name: agent-tool-inventory

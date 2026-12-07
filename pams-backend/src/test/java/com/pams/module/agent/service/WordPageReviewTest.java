@@ -23,7 +23,7 @@ class WordPageReviewTest {
     }
 
     @Test void rendererAbsenceIsRecordedWithoutClaimingSuccessfulReview() {
-        var report = new WordPageReview("", "").inspect(new byte[0]);
+        var report = new WordPageReview("", "", "").inspect(new byte[0]);
         assertThat(report.status()).isEqualTo("NOT_CONFIGURED");
         assertThat(report.pages()).isZero();
     }
@@ -39,7 +39,7 @@ class WordPageReviewTest {
             externalLink = output.toByteArray();
         }
         assertThat(ImportedWordRenderSafety.canRender(externalLink)).isFalse();
-        assertThat(new WordPageReview("missing-renderer", "missing-pdf-tool").inspectRevision(externalLink).status())
+        assertThat(new WordPageReview("missing-renderer", "missing-pdf-tool", "").inspectRevision(externalLink).status())
                 .isEqualTo("UNSUPPORTED_PACKAGE");
 
         byte[] activeField;

@@ -25,12 +25,15 @@ public class WordPageReview {
 
     private final String office;
     private final String pdfText;
+    private final String runner;
     private final Semaphore slots = new Semaphore(1);
 
     public WordPageReview(@Value("${pams.agent.word-renderer:}") String office,
-                          @Value("${pams.agent.word-pdf-text:}") String pdfText) {
+                          @Value("${pams.agent.word-pdf-text:}") String pdfText,
+                          @Value("${pams.agent.word-runner:}") String runner) {
         this.office = office;
         this.pdfText = pdfText;
+        this.runner = runner;
     }
 
     Report inspect(byte[] docx) {
@@ -96,7 +99,10 @@ public class WordPageReview {
         return new Report(issues.isEmpty() ? "PASSED" : "ISSUES", pages.size(), List.copyOf(issues), false);
     }
 
-    private static void run(Path directory, List<String> command) throws IOException, InterruptedException {
+    private void run(Path directory, List<String> arguments) throws IOException, InterruptedException {
+        var command = new ArrayList<String>();
+        if (!runner.isBlank()) command.add(runner);
+        command.addAll(arguments);
         var process = new ProcessBuilder(command).directory(directory.toFile())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();

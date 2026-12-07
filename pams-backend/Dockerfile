@@ -10,11 +10,13 @@ RUN mvn -q -B package -DskipTests
 # ---- 运行阶段：JRE 21 ----
 FROM eclipse-temurin:21-jre AS word-runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libreoffice-writer poppler-utils fonts-noto-cjk \
+    && apt-get install -y --no-install-recommends curl libreoffice-writer poppler-utils fonts-noto-cjk util-linux \
     && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 pams-backend/word-check.sh /usr/local/bin/concerto-word-check
 ENV TZ=Asia/Shanghai \
     PAMS_AGENT_WORD_RENDERER=/usr/bin/soffice \
-    PAMS_AGENT_WORD_PDF_TEXT=/usr/bin/pdftotext
+    PAMS_AGENT_WORD_PDF_TEXT=/usr/bin/pdftotext \
+    PAMS_AGENT_WORD_RUNNER=/usr/local/bin/concerto-word-check
 
 FROM word-runtime AS runtime
 WORKDIR /app

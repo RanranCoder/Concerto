@@ -4,5 +4,6 @@
 !contracts/proto/**
 !pams-backend/
 !pams-backend/pom.xml
+!pams-backend/word-check.sh
 !pams-backend/src/
 !pams-backend/src/**
