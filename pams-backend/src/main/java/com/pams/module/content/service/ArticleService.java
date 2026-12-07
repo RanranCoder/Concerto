@@ -1,5 +1,7 @@
 package com.pams.module.content.service;
 
+import com.pams.common.PageBounds;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
@@ -67,6 +69,8 @@ public class ArticleService {
 
     public PageResult<Map<String, Object>> page(String status, String type, String keyword, Long activityId,
                                                 int page, int size) {
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Page<Article> p = repository.findAll((root, q, cb) -> {
             var preds = new ArrayList<jakarta.persistence.criteria.Predicate>();
             if (keyword != null && !keyword.isBlank()) {

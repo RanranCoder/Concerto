@@ -77,7 +77,8 @@ public class NotificationBusinessEvents {
     for(var reviewer:plan.getReviewers()) {
       pipeline.invalidate(reviewer.getUserId());
       if(withdrawn && reviewer.getApproved()==null)notifications.createAndSave(NotificationType.PLAN_WITHDRAWN,
-        "策划书审核已撤回","原提交版本已撤回，本轮无需继续审核","PLAN",plan.getId(),plan.getOwnerId(),reviewer.getUserId(),null,null);
+        "策划书审核已撤回","原提交版本已撤回，本轮无需继续审核","PLAN",plan.getId(),
+        plan.getManagingOwnerId() == null ? plan.getOwnerId() : plan.getManagingOwnerId(),reviewer.getUserId(),null,null);
     }
   }
 }

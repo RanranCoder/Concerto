@@ -64,7 +64,7 @@ export default function PlanInspector({
         </h3>
         <p>
           {workspace?.currentHidden
-            ? '当前版本仅向作者及本轮选定审核人开放。'
+            ? '当前版本仅向负责人及本轮选定审核人开放。'
             : '正文原地保存；修订时保留上一版本。'}
         </p>
       </header>

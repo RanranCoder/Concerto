@@ -1,17 +1,17 @@
 package com.pams.module.routine.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.module.routine.entity.Attendance;
 import com.pams.module.routine.entity.Schedule;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 
 /** Server-side check-in window shared by self check-in, activity QR, and settlement. */
 public final class AttendanceWindow {
     private AttendanceWindow() {}
 
     public static LocalDateTime now() {
-        return LocalDateTime.now(ZoneId.of("Asia/Shanghai")).withNano(0);
+        return BusinessTime.now().withNano(0);
     }
 
     public static boolean isOpen(Schedule schedule, LocalDateTime now) {

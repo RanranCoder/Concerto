@@ -1,5 +1,7 @@
 package com.pams.module.agent.tool;
 
+import com.pams.common.BusinessTime;
+
 import com.pams.module.activity.repository.TaskRepository;
 import com.pams.module.activity.service.TaskService;
 import com.pams.module.agent.core.AgentTool;
@@ -8,7 +10,6 @@ import com.pams.module.agent.core.ToolContext;
 import com.pams.module.agent.core.ToolResult;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -146,6 +147,6 @@ public class QueryActivityTasksTool implements AgentTool {
         if (t.getStatus() == null) return false;
         if (com.pams.module.activity.entity.Task.TaskStatus.DONE.equals(t.getStatus())) return false;
         if (com.pams.module.activity.entity.Task.TaskStatus.DELAYED.equals(t.getStatus())) return true;
-        return t.getEndDate() != null && t.getEndDate().isBefore(LocalDate.now());
+        return t.getEndDate() != null && t.getEndDate().isBefore(BusinessTime.today());
     }
 }

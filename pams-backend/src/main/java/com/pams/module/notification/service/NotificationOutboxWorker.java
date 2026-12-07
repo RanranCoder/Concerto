@@ -1,5 +1,6 @@
 package com.pams.module.notification.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.config.SqlDialect;
 import com.pams.common.OrgContext;
 import com.pams.module.notification.repository.NotificationRepository;
@@ -47,7 +48,7 @@ public class NotificationOutboxWorker {
       String lease=UUID.randomUUID().toString();
       int claimed=tx.execute(s->{
         int changed=db.update("UPDATE "+table+" SET status='PROCESSING',lease_token=?,lease_until=?,attempts=attempts+1 "
-          +"WHERE id=? AND org_id=? AND status IN ('PENDING','PROCESSING') AND next_attempt_at<=CURRENT_TIMESTAMP AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP)",lease,LocalDateTime.now().plusSeconds(60),id,org);
+          +"WHERE id=? AND org_id=? AND status IN ('PENDING','PROCESSING') AND next_attempt_at<=CURRENT_TIMESTAMP AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP)",lease,BusinessTime.now().plusSeconds(60),id,org);
         if(changed>0 && db.queryForObject("SELECT attempts FROM "+table+" WHERE id=? AND org_id=?",Integer.class,id,org)>1)db.update("INSERT INTO notification_metric(org_id,metric_key,total_value) VALUES(?,?,1)" + SqlDialect.upsert(db,"org_id,metric_key","total_value=notification_metric.total_value+1"),org,delivery?"delivery_retry_claims":"outbox_retry_claims");
         return changed;
       });
@@ -61,7 +62,7 @@ public class NotificationOutboxWorker {
         int attempt=((Number)row.get("attempts")).intValue()+1;
         long[] delays={5,30,120,600,1800};
         tx.executeWithoutResult(s->db.update("UPDATE "+table+" SET status=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=? WHERE id=? AND org_id=? AND lease_token=?",
-          attempt>=6?"FAILED":"PENDING",LocalDateTime.now().plusSeconds(delays[Math.min(attempt-1,4)]),e.getClass().getSimpleName(),id,org,lease));
+          attempt>=6?"FAILED":"PENDING",BusinessTime.now().plusSeconds(delays[Math.min(attempt-1,4)]),e.getClass().getSimpleName(),id,org,lease));
       } finally {if(previous==null)OrgContext.clear();else OrgContext.set(previous);}
     }
   }

@@ -27,7 +27,12 @@ public class PlanAccessService {
     }
 
     public Long owner(ActivityPlan plan) {
+        return plan.getManagingOwnerId() == null ? author(plan) : plan.getManagingOwnerId();
+    }
+
+    public Long author(ActivityPlan plan) {
         if (plan.getOwnerId()!=null) return plan.getOwnerId();
+        if (plan.getManagingOwnerId()!=null) return null;
         if (plan.getSubmitterId()!=null) return plan.getSubmitterId();
         return activities.findById(plan.getActivityId()).map(Activity::getCreatedBy).orElse(null);
     }
@@ -74,14 +79,14 @@ public class PlanAccessService {
 
     public void requireOwner(ActivityPlan plan, ToolContext ctx) {
         if (!canRead(plan,ctx) || !Objects.equals(owner(plan),ctx.getUserId())
-                ) throw new BizException(403,"仅策划书作者可修改或提交当前版本");
+                ) throw new BizException(403,"仅当前负责人可修改或提交策划书");
         if (!isCurrent(plan)) throw new BizException(2003,"历史版本只读，请操作当前版本");
     }
 
     public record Candidate(Long id, String name, String deptName, String roleName) {}
 
     public Map<Long,String> authorNames(List<ActivityPlan> visible,ToolContext ctx) {
-        var ids=visible.stream().map(this::owner).filter(Objects::nonNull).distinct().toList();
+        var ids=visible.stream().map(this::author).filter(Objects::nonNull).distinct().toList();
         var names=new HashMap<Long,String>();
         if(ctx==null || ctx.getLoginUser()==null) return names;
         for(var user:users.findAllById(ids)) {

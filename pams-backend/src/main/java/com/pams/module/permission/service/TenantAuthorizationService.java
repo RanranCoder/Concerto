@@ -1,5 +1,7 @@
 package com.pams.module.permission.service;
 
+import com.pams.common.PageBounds;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -209,8 +211,8 @@ public class TenantAuthorizationService {
   public Map<String, Object> auditPage(
       int page, int size, String keyword, String action, String from, String to) {
     long uid = actor("org:audit:view");
-    page = Math.max(1, page);
-    size = Math.max(1, Math.min(100, size));
+    page = PageBounds.page(page);
+    size = PageBounds.size(size);
     String filter =
         " WHERE org_id=? AND (?='' OR action=?) AND (?='' OR actor_name LIKE ? OR target_name LIKE"
             + " ?)";
@@ -1001,8 +1003,8 @@ public class TenantAuthorizationService {
   public Map<String, Object> rolePage(
       int page, int size, String keyword, String status, boolean drafts) {
     long uid = actor("role:view");
-    page = Math.max(1, page);
-    size = Math.max(1, Math.min(size, 100));
+    page = PageBounds.page(page);
+    size = PageBounds.size(size);
     String filter =
         " WHERE r.org_id=? AND (?='' OR r.name LIKE ? OR r.code LIKE ? OR r.description LIKE ?) AND"
             + " (?='' OR r.status=?) AND (?=0 OR r.draft_revision_id IS NOT NULL)";
@@ -1366,8 +1368,8 @@ public class TenantAuthorizationService {
 
   private Map<String, Object> paged(
       String query, String count, List<Object> args, int page, int size) {
-    size = Math.max(1, Math.min(100, size));
-    page = Math.max(1, page);
+    size = PageBounds.size(size);
+    page = PageBounds.page(page);
     long total = db.queryForObject(count, Long.class, args.toArray());
     var params = new ArrayList<>(args);
     params.add(size);

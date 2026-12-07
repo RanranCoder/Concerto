@@ -1,5 +1,6 @@
 package com.pams.module.routine.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.common.BizException;
 import com.pams.module.routine.dto.AttendanceRequest;
 import com.pams.module.routine.dto.ScheduleRequest;
@@ -88,8 +89,8 @@ public class RoutineService {
         Schedule s = new Schedule();
         applySchedule(s, req);
         s.setStatus(Schedule.STATUS_DRAFT);
-        s.setCreatedAt(LocalDateTime.now());
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setCreatedAt(BusinessTime.now());
+        s.setUpdatedAt(BusinessTime.now());
         Schedule saved = scheduleRepository.save(s);
         savePersons(saved.getId(), req.getPersons());
         return saved.getId();
@@ -252,7 +253,7 @@ public class RoutineService {
         s.setStartTime(req.getStartTime());
         s.setEndTime(req.getEndTime());
         s.setNotes(req.getNotes());
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setUpdatedAt(BusinessTime.now());
     }
 
     private void savePersons(Long scheduleId, List<ScheduleRequest.SchedulePersonItem> persons) {
@@ -263,7 +264,7 @@ public class RoutineService {
             sp.setUserId(p.getUserId());
             sp.setPersonName(p.getPersonName());
             sp.setIsPrimary(p.getIsPrimary() == null ? 1 : p.getIsPrimary());
-            sp.setCreatedAt(LocalDateTime.now());
+            sp.setCreatedAt(BusinessTime.now());
             schedulePersonRepository.save(sp);
         }
     }
@@ -357,8 +358,8 @@ public class RoutineService {
         a.setPersonName(req.getPersonName());
         a.setStatus(req.getStatus());
         a.setRemark(req.getRemark());
-        a.setRecordTime(LocalDateTime.now());
-        a.setCreatedAt(LocalDateTime.now());
+        a.setRecordTime(BusinessTime.now());
+        a.setCreatedAt(BusinessTime.now());
         return attendanceRepository.save(a);
     }
 

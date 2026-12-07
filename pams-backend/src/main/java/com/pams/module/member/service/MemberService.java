@@ -1,5 +1,7 @@
 package com.pams.module.member.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
 import com.pams.entity.Department;
@@ -76,6 +78,8 @@ public class MemberService {
 
     public PageResult<MemberVO> page(Long sessionId, Long deptId, String position, String status,
                                      String keyword, int page, int size) {
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Specification<Member> spec = (root, q, cb) -> {
             var preds = new ArrayList<jakarta.persistence.criteria.Predicate>();
             if (sessionId != null) preds.add(cb.equal(root.get("sessionId"), sessionId));

@@ -1,5 +1,7 @@
 package com.pams.module.knowledge.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
 import com.pams.module.knowledge.dto.KbDocumentRequest;
@@ -201,7 +203,7 @@ public class KnowledgeAdminService {
 
     public PageResult<Map<String, Object>> pageSnapshots(String specCode, String keyword, int page, int size) {
         var allowed=visibleIds("kb_snapshot","snapshot");
-        PageRequest pr = PageRequest.of(Math.max(page, 1) - 1, Math.min(Math.max(size, 1), 200),
+        PageRequest pr = PageRequest.of(PageBounds.page(page) - 1, PageBounds.size(size),
                 Sort.by(Sort.Direction.DESC, "asOf"));
         Page<KbSnapshot> p = snapshotRepository.findAll((root,query,cb) -> cb.and(
                 allowed.isEmpty()?cb.disjunction():root.get("id").in(allowed),
@@ -294,7 +296,7 @@ public class KnowledgeAdminService {
                 ? java.util.Comparator.comparing(m -> java.util.Objects.toString(m.get("title"), ""), java.text.Collator.getInstance(java.util.Locale.CHINA))
                 : java.util.Comparator.comparing(m -> (LocalDateTime)m.get("indexedAt"), java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()));
         entries.sort(comparator.thenComparing(m -> m.get("sourceKey").toString()));
-        int limit = Math.clamp(size, 1, 100), current = Math.max(page, 1);
+        int limit = PageBounds.size(size), current = PageBounds.page(page);
         int start = (int)Math.min((long)(current - 1) * limit, entries.size());
         var slice = entries.subList(start, Math.min(start + limit, entries.size()));
         // Links belong to adapters (plan IDs need not equal activity IDs).
@@ -333,7 +335,7 @@ public class KnowledgeAdminService {
         };
 
         Page<KbChunk> p = chunkRepository.findAll(spec,
-                PageRequest.of(Math.max(page, 1) - 1, Math.min(Math.max(size, 1), 200),
+                PageRequest.of(PageBounds.page(page) - 1, PageBounds.size(size),
                         Sort.by(Sort.Direction.DESC, "sourceType").and(Sort.by("sourceId", "seq"))));
 
         PageResult<Map<String, Object>> r = new PageResult<>();
@@ -397,7 +399,7 @@ public class KnowledgeAdminService {
         };
 
         Page<KbDocument> p = docRepository.findAll(spec,
-                PageRequest.of(Math.max(page, 1) - 1, Math.min(Math.max(size, 1), 100),
+                PageRequest.of(PageBounds.page(page) - 1, PageBounds.size(size),
                         Sort.by(Sort.Direction.DESC, "id")));
 
         PageResult<Map<String, Object>> r = new PageResult<>();
@@ -528,7 +530,7 @@ public class KnowledgeAdminService {
     }
 
     public PageResult<Map<String, Object>> pageRetrievals(String skipReason, String keyword, int page, int size) {
-        PageRequest pr = PageRequest.of(Math.max(page, 1) - 1, Math.min(Math.max(size, 1), 100));
+        PageRequest pr = PageRequest.of(PageBounds.page(page) - 1, PageBounds.size(size));
         Long requester = com.pams.module.agent.core.ToolContext.current(null,null).getUserId();
         Page<KbRetrievalLog> p = logRepository.findAll((root,query,cb) -> cb.and(
                 requester==null?cb.disjunction():cb.equal(root.get("userId"),requester),

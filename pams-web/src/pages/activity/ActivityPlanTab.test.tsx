@@ -287,7 +287,7 @@ describe('策划书文档工作区', () => {
       currentId: null,
       canEdit: false,
     })
-    expect(screen.getByText(/当前版本仅作者与所选审核人可见。/)).toBeTruthy()
+    expect(screen.getByText(/当前版本仅负责人和所选审核人可见。/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '编辑策划' })).toBeNull()
     expect(screen.queryByRole('button', { name: '提交审核' })).toBeNull()
   })

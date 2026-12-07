@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.common.PageBounds;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.PageResult;
 import com.pams.module.agent.core.PolicyGuard;
@@ -111,8 +113,8 @@ public class AuditService {
     }
 
     public PageResult<Map<String, Object>> list(Long userId, int page, int size) {
-        page = Math.max(page, 1);
-        size = Math.min(Math.max(size, 1), 100);
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Page<AgentAuditLog> p = repository.findByUserIdOrderByIdDesc(userId, PageRequest.of(page - 1, size));
         List<Map<String, Object>> recs = new ArrayList<>();
         for (AgentAuditLog a : p.getContent()) {

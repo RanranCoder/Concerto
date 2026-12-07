@@ -1,5 +1,7 @@
 package com.pams.module.user;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
 import com.pams.common.PageResult;
@@ -130,7 +132,7 @@ public class UserService {
                                 cb.like(root.get("username"), like, '\\'), cb.like(root.get("studentNo"), like, '\\')));
             }
             return cb.and(preds.toArray(new jakarta.persistence.criteria.Predicate[0]));
-        }, PageRequest.of(Math.max(1, page) - 1, Math.clamp(size, 1, 100), Sort.by(Sort.Direction.DESC, "id")));
+        }, PageRequest.of(PageBounds.page(page) - 1, PageBounds.size(size), Sort.by(Sort.Direction.DESC, "id")));
 
         PageResult<Map<String, Object>> r = new PageResult<>();
         r.setRecords(p.getContent().stream().map(u -> toVO(u, identities.getOrDefault(u.getId(), "NONE"), pending.contains(u.getId()))).toList());

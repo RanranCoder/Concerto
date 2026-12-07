@@ -11,7 +11,7 @@ const output = path.resolve('../docs/design/ui-v6-activity-implementation')
 test.beforeAll(async () => {
   await mkdir(output, { recursive: true })
 })
-async function setup(page: Page, theme = 'light', readOnly = false) {
+async function setup(page: Page, theme = 'light', readOnly = false, canHandoff = false) {
   page.setDefaultTimeout(20_000)
   const permissions = readOnly
     ? ['activity:view', 'checkin:view', 'material:view', 'plan:view', 'agenda:view', 'seat:view', 'score:view', 'content:view']
@@ -50,9 +50,9 @@ async function setup(page: Page, theme = 'light', readOnly = false) {
     realName: '林晓',
     roleCode: 'TEACHER',
     roleLevel: 5,
-    permissions,
+    permissions: canHandoff ? [...permissions, 'org:manage'] : permissions,
     businessPermissions: permissions,
-    managementCapabilities: [],
+    managementCapabilities: canHandoff ? ['org:manage'] : [],
     orgId: 1,
     orgName: '信息学院党建办公室',
     isOwner: !readOnly,
@@ -93,6 +93,7 @@ async function setup(page: Page, theme = 'light', readOnly = false) {
   let plan = {
     id: 11,
     ownerId: 1,
+    managingOwnerId: null as number | null,
     revision: 0,
     reviewers: [] as Array<{
       userId: number
@@ -160,9 +161,9 @@ async function setup(page: Page, theme = 'light', readOnly = false) {
     return {
       latest: visible,
       status: visible.status,
-      currentHidden: readOnly,
+      currentHidden: readOnly || plan.managingOwnerId === 2,
       currentId: readOnly ? null : plan.id,
-      canEdit: !readOnly && user.id === plan.ownerId,
+      canEdit: !readOnly && user.id === (plan.managingOwnerId ?? plan.ownerId),
       versions: [visible],
     }
   }
@@ -248,6 +249,14 @@ async function setup(page: Page, theme = 'light', readOnly = false) {
         ],
       })
     if (pathname === '/api/plans/workspace') return ok(workspace())
+    if (pathname === '/api/plans/ownership' && method === 'GET') {
+      return ok({ planId: plan.id, revision: plan.revision, currentManager: user.realName,
+        recipients: [{ id: 2, name: '陈同学', department: '组织部' }] })
+    }
+    if (pathname === '/api/plans/ownership' && method === 'PUT') {
+      plan = { ...plan, managingOwnerId: body.recipientId, revision: plan.revision + 1 }
+      return ok(null)
+    }
     if (pathname === '/api/plans/reviewers')
       return ok([
         { id: 2, name: '审核甲', deptName: '组织部', roleName: '部长' },
@@ -514,6 +523,30 @@ test('read-only users can inspect all tabs without mutation controls', async ({
   ).toBeVisible()
   expect(calls.filter((call) => call.method !== 'GET')).toEqual([])
   expect(errors).toEqual([])
+})
+
+test('organization manager can hand off a plan from the activity page', async ({ page }) => {
+  const fixture = await setup(page, 'light', false, true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/activities/7?tab=plan')
+  const open = page.getByRole('button', { name: '交接策划书' })
+  const dialog = page.getByRole('dialog', { name: '交接策划书' })
+  await open.click()
+  await expect(dialog.getByLabel('接收人')).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(open).toBeFocused()
+  expect(fixture.calls.filter((call) => call.path === '/api/plans/ownership' && call.method === 'PUT')).toHaveLength(0)
+
+  await open.click()
+  await dialog.getByLabel('接收人').selectOption('2')
+  await dialog.getByRole('button', { name: '确认交接' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('策划书已交接')).toBeVisible()
+  await expect(page.getByRole('button', { name: '提交审核' })).toHaveCount(0)
+  const transfer = fixture.calls.find((call) => call.path === '/api/plans/ownership' && call.method === 'PUT')
+  expect(transfer?.query.get('activityId')).toBe('7')
+  expect(transfer?.body).toEqual({ expectedPlanId: 11, expectedRevision: 0, recipientId: 2 })
 })
 
 test('check-in management issues an explicitly self-reported visitor code', async ({ page }) => {

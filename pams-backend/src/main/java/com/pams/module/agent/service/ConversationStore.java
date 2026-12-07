@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
 import com.pams.module.agent.core.PolicyGuard;
@@ -107,8 +109,8 @@ public class ConversationStore {
     }
 
     public PageResult<Map<String, Object>> list(Long userId, int page, int size) {
-        page = Math.max(page, 1);
-        size = Math.min(Math.max(size, 1), 100);
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Page<AgentConversation> p = conversationRepository
                 .findByUserIdAndDeletedOrderByUpdatedAtDesc(userId, 0, PageRequest.of(page - 1, size));
 
@@ -368,8 +370,8 @@ public class ConversationStore {
     public PageResult<Map<String, Object>> messages(Long conversationId, Long userId, int page, int size,
                                                     ToolContext ctx) {
         require(conversationId, userId);
-        page = Math.max(page, 1);
-        size = Math.min(Math.max(size, 1), 100);
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Page<AgentMessage> p = messageRepository
                 .findByConversationIdOrderByIdDesc(conversationId, PageRequest.of(page - 1, size));
 

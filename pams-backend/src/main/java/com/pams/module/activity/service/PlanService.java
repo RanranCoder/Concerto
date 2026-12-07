@@ -37,7 +37,7 @@ public class PlanService {
     }
     public ActivityPlan getEntity(Long id) {
         ActivityPlan p=raw(id);
-        if (!access.canRead(p,context())) throw new BizException(403,"当前版本仅作者和所选审核人可见");
+        if (!access.canRead(p,context())) throw new BizException(403,"当前版本仅负责人和所选审核人可见");
         return p;
     }
     public org.springframework.core.io.Resource document(Long id) {
@@ -63,7 +63,7 @@ public class PlanService {
         result.put("currentId",current!=null && access.canRead(current,context())?current.getId():null);
         var names=access.authorNames(visible,context());
         result.put("versions",visible.stream().map(p -> {
-            Long owner=access.owner(p);
+            Long owner=access.author(p);
             String note=Objects.equals(p.getId(),current==null?null:current.getId())?"当前工作版本":switch(p.getStatus()) {
                 case APPROVED -> "审核通过的定稿。";
                 case REJECTED -> Objects.toString(p.getReviewComment(),"退回后保留的提交版本。");
@@ -143,7 +143,7 @@ public class PlanService {
         attachments.validate(req,ctx);
         ActivityPlan p=new ActivityPlan();
         p.setActivityId(req.getActivityId()); p.setOrgId(a.getOrgId());
-        p.setOwnerId(previous==null?ctx.getUserId():access.owner(previous));
+        p.setOwnerId(ctx.getUserId());
         p.setVersion(previous==null?1:previous.getVersion()+1);
         apply(p,req);
         if(req.getDocumentFileId()!=null) attachments.indexDocument(p,req.getDocumentFileId(),ctx);

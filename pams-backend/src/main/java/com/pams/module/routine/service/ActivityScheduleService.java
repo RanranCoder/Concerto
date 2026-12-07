@@ -1,5 +1,6 @@
 package com.pams.module.routine.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
 import com.pams.module.agent.core.ToolContext;
@@ -584,7 +585,7 @@ public class ActivityScheduleService {
         a.setName(name);
         a.setType("OTHER");
         a.setStatus(ActivityStatus.ASSIGNED);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = BusinessTime.now();
         a.setCreatedAt(now);
         a.setUpdatedAt(now);
         a.setDeleted(0);
@@ -610,8 +611,8 @@ public class ActivityScheduleService {
         s.setGenerationDeptIds(request.getDeptIds().stream().distinct().map(String::valueOf).collect(Collectors.joining(",")));
         s.setGenerationPeopleLimit(request.getPeoplePerSlot());
         s.setGenerationSemesterStart(request.getSemesterStartDate());
-        s.setCreatedAt(LocalDateTime.now());
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setCreatedAt(BusinessTime.now());
+        s.setUpdatedAt(BusinessTime.now());
         Schedule saved = scheduleRepository.save(s);
         for (int i = 0; i < cands.size(); i++) {
             FreeSlotMatcher.Candidate c = cands.get(i);
@@ -675,7 +676,7 @@ public class ActivityScheduleService {
         if (Schedule.STATUS_DRAFT.equals(s.getStatus())) validateForPublication(s);
         var notificationBefore = notifications == null ? null : notifications.snapshot(s);
         s.setStatus(Schedule.STATUS_PUBLISHED);
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setUpdatedAt(BusinessTime.now());
         scheduleRepository.save(s);
         ensureAttendanceRows(s);
         if (notifications != null) notifications.scheduleChanged(notificationBefore, s);
@@ -704,7 +705,7 @@ public class ActivityScheduleService {
     private void cancelLocked(Schedule s) {
         var notificationBefore = notifications == null ? null : notifications.snapshot(s);
         s.setStatus(Schedule.STATUS_CANCELLED);
-        var now = LocalDateTime.now();
+        var now = BusinessTime.now();
         s.setUpdatedAt(now);
         scheduleRepository.save(s);
         if (notifications != null) notifications.scheduleChanged(notificationBefore, s);
@@ -783,7 +784,7 @@ public class ActivityScheduleService {
             s.setDeptName(departmentRepository.findById(deptId).map(d -> d.getName()).orElse(null));
             s.setGenerationDeptIds(deptId.toString());
         }
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setUpdatedAt(BusinessTime.now());
         scheduleRepository.save(s);
         if (Schedule.STATUS_PUBLISHED.equals(s.getStatus())) {
             validateForPublication(s);
@@ -868,8 +869,8 @@ public class ActivityScheduleService {
         s.setNotes(req.getNote());
         s.setStatus(Schedule.STATUS_DRAFT);
         s.setSource(Schedule.SOURCE_MANUAL);
-        s.setCreatedAt(LocalDateTime.now());
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setCreatedAt(BusinessTime.now());
+        s.setUpdatedAt(BusinessTime.now());
         Schedule saved = scheduleRepository.save(s);
         savePersons(saved.getId(), req.getPersons());
         return saved.getId();
@@ -891,7 +892,7 @@ public class ActivityScheduleService {
         s.setEndTime(req.getEndTime());
         s.setLocation(req.getLocation());
         s.setNotes(req.getNote());
-        s.setUpdatedAt(LocalDateTime.now());
+        s.setUpdatedAt(BusinessTime.now());
         scheduleRepository.save(s);
         schedulePersonRepository.deleteByScheduleId(id);
         savePersons(id, req.getPersons());
@@ -1013,8 +1014,8 @@ public class ActivityScheduleService {
             if (p.getUserId() != null) {
                 userRepository.findById(p.getUserId()).ifPresent(u -> a.setStudentNo(u.getStudentNo()));
             }
-            a.setRecordTime(LocalDateTime.now());
-            a.setCreatedAt(LocalDateTime.now());
+            a.setRecordTime(BusinessTime.now());
+            a.setCreatedAt(BusinessTime.now());
             attendanceRepository.save(a);
             existing.add(a);
         }
@@ -1053,7 +1054,7 @@ public class ActivityScheduleService {
         sp.setUserId(userId);
         sp.setPersonName(personName);
         sp.setIsPrimary(isPrimary);
-        sp.setCreatedAt(LocalDateTime.now());
+        sp.setCreatedAt(BusinessTime.now());
         schedulePersonRepository.save(sp);
     }
 

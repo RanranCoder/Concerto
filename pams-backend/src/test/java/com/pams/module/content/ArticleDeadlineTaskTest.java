@@ -1,5 +1,6 @@
 package com.pams.module.content;
 
+import com.pams.common.BusinessTime;
 import com.pams.module.content.entity.Article;
 import com.pams.module.content.repository.ArticleRepository;
 import com.pams.module.content.task.ArticleDeadlineTask;
@@ -8,7 +9,6 @@ import com.pams.module.notification.service.NotificationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,14 +32,15 @@ class ArticleDeadlineTaskTest {
         a.setTitle("预热");
         a.setActivityId(5L);
         a.setAuthorId(50L);
-        a.setDeadline(LocalDateTime.now().plusDays(1));
+        a.setDeadline(BusinessTime.now().plusDays(1));
         a.setStatus(Article.ArticleStatus.DRAFT);
         when(repo.findOverdue(any())).thenReturn(List.of(a));
 
+        var before = BusinessTime.now();
         task.remindOverdue();
 
         verify(publisher).publishEvent(any(ArticleDeadlineReminderEvent.class));
-        assertThat(a.getDeadlineRemindedAt()).isNotNull();
+        assertThat(a.getDeadlineRemindedAt()).isBetween(before, BusinessTime.now());
         verify(repo).save(a);
     }
 
@@ -54,9 +55,9 @@ class ArticleDeadlineTaskTest {
         a.setTitle("报道");
         a.setActivityId(5L);
         a.setAuthorId(50L);
-        a.setDeadline(LocalDateTime.now().plusDays(1));
+        a.setDeadline(BusinessTime.now().plusDays(1));
         a.setStatus(Article.ArticleStatus.DRAFT);
-        a.setDeadlineRemindedAt(LocalDateTime.now()); // 今天已提醒过
+        a.setDeadlineRemindedAt(BusinessTime.now()); // 今天已提醒过
         when(repo.findOverdue(any())).thenReturn(List.of(a));
 
         task.remindOverdue();

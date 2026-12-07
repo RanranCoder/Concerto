@@ -5,12 +5,15 @@ import com.pams.common.*;
 import com.pams.module.notification.entity.*;
 import com.pams.module.notification.dto.NotificationPreferenceVO;
 import com.pams.module.notification.service.*;
+import com.pams.support.PostgresqlAcceptanceDatabase;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -24,6 +27,10 @@ class NotificationServiceTest {
   @Autowired org.springframework.context.ApplicationEventPublisher events;
   TransactionTemplate tx;
   long teacher,staff;
+  @DynamicPropertySource
+  static void optionalPostgres(DynamicPropertyRegistry registry) {
+    PostgresqlAcceptanceDatabase.registerIfRequested(registry);
+  }
   @BeforeEach void setup(){
     OrgContext.set(1L);tx=new TransactionTemplate(manager);
     teacher=db.queryForObject("SELECT id FROM sys_user WHERE username='teacher'",Long.class);

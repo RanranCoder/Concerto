@@ -7,7 +7,6 @@ import com.pams.module.notification.repository.NotificationRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
-import java.time.LocalDateTime;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -84,7 +83,7 @@ public class NotificationPipeline {
       created=db.update("""
         INSERT INTO notification(org_id,type,title,content,entity_type,entity_id,sender_id,event_key,created_at,activity_id)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT (org_id,event_key) DO NOTHING
-        """,org,type.name(),title,content,entityType,entityId,sender,eventKey,LocalDateTime.now(),activityId(entityType,entityId))>0;
+        """,org,type.name(),title,content,entityType,entityId,sender,eventKey,BusinessTime.now(),activityId(entityType,entityId))>0;
       long id=db.queryForObject("SELECT id FROM notification WHERE org_id=? AND event_key=?",Long.class,org,eventKey);
       n=messages.findById(id).orElseThrow();
     } else {
@@ -109,7 +108,7 @@ public class NotificationPipeline {
                                      Long entityId,Long sender,String eventKey,long org) {
     Notification n=new Notification(); n.setOrgId(org);n.setType(type);n.setTitle(title);n.setContent(content);
     n.setEntityType(entityType);n.setEntityId(entityId);
-    n.setSenderId(sender);n.setEventKey(eventKey);n.setCreatedAt(LocalDateTime.now());n.setIsRead(0);n.setDeleted(0);
+    n.setSenderId(sender);n.setEventKey(eventKey);n.setCreatedAt(BusinessTime.now());n.setIsRead(0);n.setDeleted(0);
     n.setActivityId(activityId(entityType,entityId));
     return messages.saveAndFlush(n);
   }

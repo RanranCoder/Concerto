@@ -1,5 +1,7 @@
 package com.pams.module.party.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.module.notification.service.BusinessNoticeService;
 import com.pams.module.notification.service.BusinessNoticeService.Domain;
@@ -93,6 +95,8 @@ public class PartyMemberService {
      * stage 参数兼容传枚举名（ACTIVE）或中文身份（入党积极分子）。
      */
     public PageResult<Map<String, Object>> page(String keyword, String stage, int page, int size, boolean staff) {
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Page<PartyMember> p = memberRepo.findAll((root, q, cb) -> {
             var preds = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
             if (keyword != null && !keyword.isBlank()) {

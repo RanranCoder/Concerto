@@ -1,5 +1,7 @@
 package com.pams.module.archive.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.module.notification.service.BusinessNoticeService;
 import com.pams.module.notification.service.BusinessNoticeService.Domain;
@@ -34,6 +36,8 @@ public class CreditService {
     public CreditService(CreditRecordRepository repository) { this.repository = repository; }
 
     public PageResult<Map<String, Object>> page(String keyword, Long userId, Long activityId, int page, int size) {
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Specification<CreditRecord> spec = (root, q, cb) -> {
             List<Predicate> ps = new ArrayList<>();
             if (keyword != null && !keyword.isBlank()) {

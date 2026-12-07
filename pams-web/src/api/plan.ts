@@ -50,8 +50,21 @@ export interface PlanReviewerCandidate {
 }
 export const planReviewers = () =>
   get<PlanReviewerCandidate[]>('/plans/reviewers')
-export const planWorkspace = (activityId: number) =>
-  get<ActivityDetail['plan']>('/plans/workspace', { activityId })
+export const planWorkspace = (activityId: number, signal?: AbortSignal) =>
+  get<ActivityDetail['plan']>('/plans/workspace', { activityId }, { signal })
+export interface PlanHandoffOptions {
+  planId: number
+  revision: number
+  currentManager: string | null
+  recipients: Array<{ id: number; name: string; department: string }>
+}
+export const loadPlanHandoff = (activityId: number, signal: AbortSignal) =>
+  get<PlanHandoffOptions>('/plans/ownership', { activityId }, { signal })
+export const transferPlan = (activityId: number, data: {
+  expectedPlanId: number
+  expectedRevision: number
+  recipientId: number
+}, signal: AbortSignal) => put<void>('/plans/ownership', data, { params: { activityId }, signal })
 export const revisePlan = (id: number) =>
   post<ActivityPlanVO>(`/plans/${id}/revision`)
 export const submitPlan = (id: number, reviewerIds: number[]) =>

@@ -61,7 +61,7 @@ curl --fail http://127.0.0.1:18074/api/ping
 curl --fail http://127.0.0.1:18074/api/ready
 ```
 
-候选启动时验证只读权限、初始化模式和成功迁移版本。当前发布的兼容范围为 V76 至 V83，启用通知 RabbitMQ 至少需要 V77，启用当前 Python Agent 需要 V79，使用 Python 知识库需要 V80，打开 Agent Worker gRPC 需要 V81。版本范围由 `pams.postgresql.min-schema-version` 和 `pams.postgresql.max-schema-version` 指定。候选关闭 Flyway、业务种子、启动租约续期、后台恢复和定时任务。默认读写运行使用 `postgresql` profile 与运行角色。Windows 开发可填入本机可访问的 `PAMS_PG_URL`、运行角色密码 `PAMS_PG_PASSWORD` 和自定义的 `PAMS_PG_USER`（如有），然后执行 `start.bat`。
+候选启动时验证只读权限、初始化模式和成功迁移版本。当前发布要求 PostgreSQL 结构 V84，包含策划书的可空交接负责人字段。先运行一次性迁移，再启动候选或读写应用。版本检查由 `pams.postgresql.min-schema-version` 和 `pams.postgresql.max-schema-version` 配置。候选关闭 Flyway、业务种子、启动租约续期、后台恢复和定时任务。默认读写运行使用 `postgresql` profile 与运行角色。Windows 开发可填入本机可访问的 `PAMS_PG_URL`、运行角色密码 `PAMS_PG_PASSWORD` 和自定义的 `PAMS_PG_USER`（如有），然后执行 `start.bat`。
 
 ## 独立 Compose 环境
 
@@ -79,7 +79,7 @@ docker compose -p concerto-pg -f docker-compose.postgresql.yml exec -T postgresq
 
 ## 数据完整性盘点
 
-在已迁移至 V83 的 PostgreSQL 18 快照上，以候选只读角色和一致性快照运行盘点。报告包含表结构的租户默认值、核心表的空或未知归属、业务关系的孤儿与跨组织计数、常见业务键重复组及已删除活动残留班次。脚本只输出元数据和计数。
+在 V83 或后续版本的 PostgreSQL 18 快照上，以候选只读角色和一致性快照运行盘点。报告包含表结构的租户默认值、核心表的空或未知归属、业务关系的孤儿与跨组织计数、常见业务键重复组及已删除活动残留班次。脚本只输出元数据和计数。
 
 ```bash
 PGSERVICE=concerto-audit psql -X -f scripts/postgresql/audit-data-integrity.sql

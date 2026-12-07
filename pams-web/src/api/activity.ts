@@ -79,6 +79,7 @@ export interface ActivityPlanVO {
   sectionOrder: string | null
   status: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN'
   ownerId: number | null
+  managingOwnerId?: number | null
   revision: number
   reviewers: Array<{ userId: number; name: string; approved: boolean | null; comment: string | null; reviewedAt: string | null }>
   submitterId: number | null

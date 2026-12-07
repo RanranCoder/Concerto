@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly=true)
 public class PendingWorkService {
-  public static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
+  public static final ZoneId ZONE=com.pams.common.BusinessTime.ZONE;
   public record Item(String key,String type,String entityType,long entityId,Long activityId,String title,
                      String action,LocalDateTime dueAt,boolean overdue,Integer progress,String assignee) {}
   public record Summary(int total,long overdue,Map<String,Long> counts,List<Item> items) {}

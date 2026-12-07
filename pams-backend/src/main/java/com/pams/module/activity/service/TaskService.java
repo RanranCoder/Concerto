@@ -1,5 +1,6 @@
 package com.pams.module.activity.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
 import com.pams.module.activity.dto.TaskPlan;
@@ -53,7 +54,7 @@ public class TaskService {
         writableActivity(req.getActivityId());
         Task task = new Task();
         task.setActivityId(req.getActivityId());
-        task.setCreatedAt(LocalDateTime.now());
+        task.setCreatedAt(BusinessTime.now());
         task.setDeleted(0);
         apply(task, req);
         validateCandidate(task, listByActivity(req.getActivityId()));
@@ -89,7 +90,7 @@ public class TaskService {
         Map<Long, TaskRequest> before = new LinkedHashMap<>();
         before.put(id, snapshot(task));
         task.setDeleted(1);
-        task.setUpdatedAt(LocalDateTime.now());
+        task.setUpdatedAt(BusinessTime.now());
         repository.save(task);
         if (notifications != null) notifications.taskChanged(before.get(id), task);
         return result(task.getActivityId(), List.of(task), before);
@@ -107,7 +108,7 @@ public class TaskService {
         TaskRequest notificationBefore = snapshot(task);
         task.setProgress(progress);
         deriveStatus(task);
-        task.setUpdatedAt(LocalDateTime.now());
+        task.setUpdatedAt(BusinessTime.now());
         Task saved = repository.saveAndFlush(task);
         if (notifications != null) notifications.taskChanged(notificationBefore, saved);
         return saved;
@@ -154,7 +155,7 @@ public class TaskService {
         if (request.id() == null) {
             target = new Task();
             target.setActivityId(activityId);
-            target.setCreatedAt(LocalDateTime.now());
+            target.setCreatedAt(BusinessTime.now());
             target.setDeleted(0);
         } else {
             target = tasks.stream().filter(t -> t.getId().equals(request.id())).findFirst().orElseThrow();
@@ -173,7 +174,7 @@ public class TaskService {
                 before.put(task.getId(), snapshot(task));
                 task.setStartDate(impact.after().getStartDate());
                 task.setEndDate(impact.after().getEndDate());
-                task.setUpdatedAt(LocalDateTime.now());
+                task.setUpdatedAt(BusinessTime.now());
                 deriveStatus(task);
                 repository.save(task);
                 changed.add(task);
@@ -260,7 +261,7 @@ public class TaskService {
             Task task = changed.get(entry.id());
             if (entry.before() != null) apply(task, entry.before());
             task.setDeleted(entry.before() == null ? 1 : 0);
-            task.setUpdatedAt(LocalDateTime.now());
+            task.setUpdatedAt(BusinessTime.now());
             repository.save(task);
         }
         return result(activity.getId(), new ArrayList<>(changed.values()), before);
@@ -333,13 +334,13 @@ public class TaskService {
         task.setProgress(progress);
         task.setPriority(Objects.requireNonNullElse(req.getPriority(), 0));
         task.setDescription(req.getDescription());
-        task.setUpdatedAt(LocalDateTime.now());
+        task.setUpdatedAt(BusinessTime.now());
         deriveStatus(task);
     }
 
     private void deriveStatus(Task task) {
         task.setStatus(task.getProgress() >= 100 ? Task.TaskStatus.DONE
-                : task.getEndDate() != null && task.getEndDate().isBefore(LocalDate.now()) ? Task.TaskStatus.DELAYED
+                : task.getEndDate() != null && task.getEndDate().isBefore(BusinessTime.today()) ? Task.TaskStatus.DELAYED
                 : task.getProgress() > 0 ? Task.TaskStatus.DOING : Task.TaskStatus.TODO);
     }
 

@@ -1,5 +1,6 @@
 package com.pams.module.activity.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
 import com.pams.module.activity.entity.Activity;
@@ -176,7 +177,7 @@ public class SigninService {
     public void forceExpire(String token) {
         TokenEntry e = tokenStore.get(token);
         if (e != null) {
-            tokenStore.put(token, new TokenEntry(e.getActivityId(), LocalDateTime.now().minusSeconds(1), e.getOrgId(), e.mode));
+            tokenStore.put(token, new TokenEntry(e.getActivityId(), BusinessTime.now().minusSeconds(1), e.getOrgId(), e.mode));
         }
     }
 
@@ -236,7 +237,7 @@ public class SigninService {
         if (scanLimiter != null) scanLimiter.identity(activityId, key);
         s.setSignType(Signin.SignType.SCAN);
         s.setSignTime(st);
-        s.setCreatedAt(LocalDateTime.now());
+        s.setCreatedAt(BusinessTime.now());
         if (rosterService != null && rosterService.isInRoster(activityId, submission)) {
             s.setRemark("（应签名单）");
         }
@@ -388,14 +389,14 @@ public class SigninService {
             row.setScheduleId(slot.getId());
             row.setPersonId(person.getUserId());
             row.setPersonName(person.getPersonName());
-            row.setCreatedAt(LocalDateTime.now());
+            row.setCreatedAt(BusinessTime.now());
         }
         String previousStatus = Attendance.normalizedStatus(row.getStatus());
         row.setStatus(status);
         row.setStatusSource(manual ? Attendance.SOURCE_MANUAL : Attendance.SOURCE_AUTO);
         if (signin.getStudentNo() != null && !signin.getStudentNo().isBlank()) row.setStudentNo(signin.getStudentNo());
         row.setCheckedInAt(signin.getSignTime());
-        row.setRecordTime(LocalDateTime.now());
+        row.setRecordTime(BusinessTime.now());
         if (manual && attendanceManagement != null) {
             var actor = com.pams.module.agent.core.ToolContext.current(null, null).getLoginUser();
             attendanceManagement.recordManualSignin(row, existing == null ? Attendance.STATUS_PENDING : previousStatus,
@@ -482,11 +483,11 @@ public class SigninService {
         s.setClassName(req.getClassName());
         s.setIdentityType(req.getIdentityType());
         s.setSignType(req.getSignType() == Signin.SignType.SCAN ? Signin.SignType.SCAN : Signin.SignType.MANUAL);
-        s.setSignTime(req.getSignTime() == null ? LocalDateTime.now() : req.getSignTime());
+        s.setSignTime(req.getSignTime() == null ? BusinessTime.now() : req.getSignTime());
         s.setLocation(req.getLocation());
         s.setPhone(req.getPhone());
         s.setRemark(req.getRemark());
-        s.setCreatedAt(LocalDateTime.now());
+        s.setCreatedAt(BusinessTime.now());
         return saveManualRecord(s);
     }
 

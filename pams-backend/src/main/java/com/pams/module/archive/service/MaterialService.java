@@ -1,5 +1,7 @@
 package com.pams.module.archive.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
 import com.pams.common.OrgContext;
@@ -37,6 +39,8 @@ public class MaterialService {
 
     public PageResult<Map<String, Object>> page(String keyword, String bizType, Long activityId, Long deptId,
                                                 int page, int size) {
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Specification<Material> spec = (root, q, cb) -> {
             List<Predicate> ps = new ArrayList<>();
             if (keyword != null && !keyword.isBlank()) {

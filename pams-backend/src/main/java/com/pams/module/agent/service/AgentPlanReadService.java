@@ -49,7 +49,7 @@ public class AgentPlanReadService {
         var names=access.authorNames(visible.subList(start,end),ctx);
         var rows=visible.subList(start,end).stream().map(p->ToolArgs.map("planId",p.getId(),"version",p.getVersion(),
                 "status",p.getStatus(),"revision",p.getRevision(),"format",p.getDocumentFileId()==null?"LEGACY":"DOCX",
-                "authorId",access.owner(p),"authorName",names.get(access.owner(p)),
+                "authorId",access.author(p),"authorName",names.get(access.author(p)),
                 "updatedAt",p.getUpdatedAt(),"availableActions",List.of("READ"))).toList();
         return ToolResult.ok("已读取可见策划书版本；按版本倒序，最新可见不等于最新已通过版本。",ToolArgs.map(
                 "activityId",id,"versions",rows,"page",page,"pageSize",5,"total",visible.size(),"hasMore",end<visible.size(),

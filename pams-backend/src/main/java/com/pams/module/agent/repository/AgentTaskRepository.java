@@ -37,7 +37,7 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, Long> {
 
     Page<AgentTask> findByUserIdOrderByIdDesc(Long userId, Pageable pageable);
 
-    List<AgentTask> findByUserIdAndStatusOrderByIdDesc(Long userId, String status);
+    Page<AgentTask> findByUserIdAndStatusOrderByIdDesc(Long userId, String status, Pageable page);
 
     /**
      * 历史恢复（V26）：按会话 + 本页消息的 stream_id 集合反查任务，

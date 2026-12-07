@@ -2,6 +2,7 @@ package com.pams.module.activity.service;
 
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
+import com.pams.common.PageBounds;
 import com.pams.module.activity.dto.ActivityRequest;
 import com.pams.module.activity.entity.Activity;
 import com.pams.module.activity.entity.ActivityStatus;
@@ -51,9 +52,8 @@ public class ActivityService {
     public java.util.List<String> organizers() { return repository.organizers(); }
 
     public PageResult<Map<String, Object>> page(String keyword, String status, String type, String organizer, String dateOrder, int page, int size) {
-        // B3 fix: 兜底 page <= 0
-        page = Math.max(page, 1);
-        size = Math.min(Math.max(size, 1), 100); // EDGE-1: size 上限 100
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
 
         Page<Activity> p = repository.findAll((root, q, cb) -> {
             var preds = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();

@@ -1,5 +1,6 @@
 package com.pams.module.activity.service;
 
+import com.pams.common.BusinessTime;
 import com.pams.common.BizException;
 import com.pams.common.ExcelGuard;
 import com.pams.module.activity.dto.GroupPersonVO;
@@ -93,7 +94,7 @@ public class SigninRosterService {
             c.setRequired(req.getRequired() == null || req.getRequired() ? 1 : 0);
             c.setFieldType(req.getFieldType() == null ? "TEXT" : req.getFieldType());
             c.setSortOrder(++order);
-            c.setCreatedAt(LocalDateTime.now());
+            c.setCreatedAt(BusinessTime.now());
             fieldRepo.save(c);
         }
     }
@@ -160,7 +161,7 @@ public class SigninRosterService {
                 rr.setActivityId(activityId);
                 rr.setGroupId(groupId);
                 rr.setFieldsJson(SigninFields.write(values));
-                rr.setCreatedAt(LocalDateTime.now());
+                rr.setCreatedAt(BusinessTime.now());
                 toSave.add(rr);
             }
         } catch (java.io.IOException e) {
@@ -285,9 +286,9 @@ public class SigninRosterService {
             s.setActivityId(activityId);
             SigninFields.apply(s, v, name, v.get("学号"));
             s.setSignType(Signin.SignType.MANUAL);
-            s.setSignTime(LocalDateTime.now());
+            s.setSignTime(BusinessTime.now());
             s.setRemark("应签名单补签");
-            s.setCreatedAt(LocalDateTime.now());
+            s.setCreatedAt(BusinessTime.now());
             Signin saved = signinService == null ? signinRepo.save(s) : signinService.saveManualRecord(s);
             existing.add(SigninFields.evidence(saved == null ? s : saved));
             n++;
@@ -391,7 +392,7 @@ public class SigninRosterService {
             int next = groupRepo.findByActivityId(activityId).stream()
                     .mapToInt(g -> g.getSortOrder() == null ? 0 : g.getSortOrder()).max().orElse(0) + 1;
             group.setSortOrder(next);
-            group.setCreatedAt(LocalDateTime.now());
+            group.setCreatedAt(BusinessTime.now());
             group = groupRepo.save(group);
         }
         Map<String, Integer> res = uploadRows(activityId, file, group.getId());

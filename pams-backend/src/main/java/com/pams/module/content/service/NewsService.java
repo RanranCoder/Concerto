@@ -1,5 +1,7 @@
 package com.pams.module.content.service;
 
+import com.pams.common.PageBounds;
+
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
 import com.pams.module.content.dto.NewsRequest;
@@ -34,6 +36,8 @@ public class NewsService {
     }
 
     public PageResult<Map<String, Object>> page(String keyword, int page, int size) {
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
         Page<News> p = repository.findAll((root, q, cb) -> {
             if (keyword == null || keyword.isBlank()) {
                 return cb.conjunction();

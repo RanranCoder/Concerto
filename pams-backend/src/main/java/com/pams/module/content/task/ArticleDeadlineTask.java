@@ -1,5 +1,6 @@
 package com.pams.module.content.task;
 
+import com.pams.common.BusinessTime;
 import com.pams.module.content.entity.Article;
 import com.pams.module.content.repository.ArticleRepository;
 import com.pams.module.notification.entity.NotificationType;
@@ -56,7 +57,7 @@ public class ArticleDeadlineTask {
     }
 
     private void doRemind() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = BusinessTime.now();
         LocalDate today = now.toLocalDate();
         List<Article> candidates = repository.findOverdue(now.plusDays(3));
         int reminded = 0;

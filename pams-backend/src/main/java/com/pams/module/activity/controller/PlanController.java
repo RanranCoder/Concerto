@@ -5,6 +5,7 @@ import com.pams.common.Result;
 import com.pams.module.activity.dto.PlanRequest;
 import com.pams.module.activity.dto.PlanSubmitRequest;
 import com.pams.module.activity.service.PlanAccessService;
+import com.pams.module.activity.service.PlanHandoffService;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.activity.dto.PlanReviewRequest;
 import com.pams.module.activity.entity.ActivityPlan;
@@ -21,12 +22,30 @@ public class PlanController {
     private final PlanService service;
 
     private final PlanAccessService access;
-    public PlanController(PlanService service,PlanAccessService access) { this.service=service; this.access=access; }
+    private final PlanHandoffService handoff;
+    public PlanController(PlanService service, PlanAccessService access, PlanHandoffService handoff) {
+        this.service = service;
+        this.access = access;
+        this.handoff = handoff;
+    }
     @GetMapping("/reviewers")
     @PreAuthorize("hasAuthority('plan:submit')")
     public Result<?> reviewers() { return Result.ok(access.candidates(ToolContext.current(null,null))); }
     @GetMapping("/workspace")
     public Result<?> workspace(@RequestParam Long activityId) { return Result.ok(service.workspace(activityId)); }
+
+    @GetMapping("/ownership")
+    @PreAuthorize("hasAuthority('org:manage')")
+    public Result<PlanHandoffService.Options> handoffOptions(@RequestParam Long activityId) {
+        return Result.ok(handoff.options(activityId, ToolContext.current(null, null)));
+    }
+
+    @PutMapping("/ownership")
+    @PreAuthorize("hasAuthority('org:manage')")
+    public Result<Void> handoff(@RequestParam Long activityId, @Valid @RequestBody PlanHandoffService.Request request) {
+        handoff.transfer(activityId, request, ToolContext.current(null, null));
+        return Result.ok();
+    }
     @PostMapping("/{id}/revision")
     @PreAuthorize("hasAuthority('plan:edit')")
     public Result<ActivityPlan> revision(@PathVariable Long id) { return Result.ok(service.revise(id)); }

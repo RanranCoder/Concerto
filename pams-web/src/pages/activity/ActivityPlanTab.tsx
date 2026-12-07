@@ -26,6 +26,7 @@ import { useHasPerm } from '@/components/glass/RequireRole'
 import FormSurface from '@/components/form/FormSurface'
 import type { SuperDocDocumentHandle } from '@/components/word/SuperDocDocument'
 import PlanInspector from './PlanInspector'
+import PlanHandoffButton from './PlanHandoffButton'
 import {
   parseSectionOrder,
   planToDocx,
@@ -111,8 +112,9 @@ export default function ActivityPlanTab({
       cancelled = true
     }
   }, [activityId])
-  const refresh = async () => {
-    const next = await planWorkspace(activityId)
+  const refresh = async (signal?: AbortSignal) => {
+    const next = await planWorkspace(activityId, signal)
+    if (signal?.aborted) return
     setWorkspace(next)
     setSelected(null)
     onChanged()
@@ -325,7 +327,7 @@ export default function ActivityPlanTab({
       message.success(
         approved
           ? '已记录您的通过意见，全部审核人通过后完成审核'
-          : '已退回，请作者修订后重新提交',
+          : '已退回，请负责人修订后重新提交',
       )
     } catch {
       /* shared error */
@@ -361,6 +363,9 @@ export default function ActivityPlanTab({
             >
               审核与版本
             </Button>
+          )}
+          {hasPerm('org:manage') && !!(workspace?.latest || workspace?.currentHidden) && !editor && (
+            <PlanHandoffButton key={`${activityId}-${userId}`} activityId={activityId} onTransferred={refresh} />
           )}
           {canEdit && !editor && (
             <>
@@ -398,7 +403,7 @@ export default function ActivityPlanTab({
                   modal.confirm({
                     title: '撤回审核并修订？',
                     content:
-                      '原版和审核记录将保留为历史版本，生成仅作者可见的新草稿。',
+                      '原版和审核记录将保留为历史版本，生成仅负责人可见的新草稿。',
                     okText: '撤回并修订',
                     onOk: revision,
                   })
@@ -417,7 +422,7 @@ export default function ActivityPlanTab({
       </header>
       {workspace?.currentHidden && (
         <p className="activity-plan-visibility" role="status">
-          当前版本仅作者与所选审核人可见。您可以阅读下方已保存的历史版本。
+          当前版本仅负责人和所选审核人可见。您可以阅读下方已保存的历史版本。
         </p>
       )}
       {!!workspace?.versions?.length && (
@@ -438,7 +443,7 @@ export default function ActivityPlanTab({
           />
           <span>
             {isCurrent
-              ? '当前版本 · 仅作者与所选审核人可见'
+              ? '当前版本 · 仅负责人与所选审核人可见'
               : '历史版本 · 仅供查阅'}
           </span>
         </div>
@@ -455,7 +460,8 @@ export default function ActivityPlanTab({
             {latest.updatedAt?.replace('T', ' ').slice(0, 16)}
           </span>
           <Space>
-            {hasPerm('plan:submit') && isCurrent && latest?.status === 'DRAFT' && latest.ownerId === userId && !editor && (
+            {hasPerm('plan:submit') && isCurrent && latest?.status === 'DRAFT'
+              && (latest.managingOwnerId ?? latest.ownerId ?? latest.submitterId) === userId && !editor && (
               <Button type="primary" onClick={chooseReviewers} loading={saving}>
                 提交审核
               </Button>
@@ -553,7 +559,7 @@ export default function ActivityPlanTab({
         title="选择审核人"
         open={submitOpen}
         onCancel={() => !saving && setSubmitOpen(false)}
-        description="本次提交仅作者与所选审核人可查看；其他用户只能查看历史版本。全部所选审核人通过后，审核完成。"
+        description="本次提交仅负责人与所选审核人可查看。全部所选审核人通过后，审核完成。"
         width={600}
         footer={
           <Space>

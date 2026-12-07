@@ -54,6 +54,45 @@
   color: var(--text-secondary);
   font-size: var(--fs-caption);
 }
+.activity-plan-handoff {
+  width: min(440px, calc(100% - 32px));
+  box-sizing: border-box;
+  max-height: calc(100% - 32px);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--canvas-elevated);
+  color: var(--text-primary);
+}
+.activity-plan-handoff:modal,
+.activity-plan-handoff::backdrop {
+  overscroll-behavior: contain;
+}
+.activity-plan-handoff::backdrop {
+  overflow: hidden;
+  background: rgb(0 0 0 / 45%);
+}
+.activity-plan-handoff h2 {
+  margin: 0;
+  font-size: var(--fs-title);
+}
+.activity-plan-handoff-field select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--canvas-elevated);
+  color: var(--text-primary);
+  font: inherit;
+}
+.activity-plan-handoff-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
 .ant-tabs-tab-active .activity-tab-count {
   background: transparent;
   color: inherit;

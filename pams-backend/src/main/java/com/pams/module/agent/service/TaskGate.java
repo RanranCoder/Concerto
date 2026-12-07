@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.common.PageBounds;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
 import com.pams.common.PageResult;
@@ -634,25 +636,12 @@ public class TaskGate {
     }
 
     public PageResult<Map<String, Object>> list(Long userId, String status, int page, int size) {
-        page = Math.max(page, 1);
-        size = Math.min(Math.max(size, 1), 100);
-        Page<AgentTask> p;
-        if (status == null || status.isBlank()) {
-            p = repository.findByUserIdOrderByIdDesc(userId, PageRequest.of(page - 1, size));
-        } else {
-            List<AgentTask> all = repository.findByUserIdAndStatusOrderByIdDesc(userId, status);
-            int from = Math.min((page - 1) * size, all.size());
-            int to = Math.min(from + size, all.size());
-            List<AgentTask> slice = all.subList(from, to);
-            PageResult<Map<String, Object>> r = new PageResult<>();
-            List<Map<String, Object>> recs = new ArrayList<>();
-            for (AgentTask t : slice) recs.add(toResultVo(t, true));
-            r.setRecords(recs);
-            r.setTotal(all.size());
-            r.setCurrent(page);
-            r.setSize(size);
-            return r;
-        }
+        page = PageBounds.page(page);
+        size = PageBounds.size(size);
+        var pageable = PageRequest.of(page - 1, size);
+        Page<AgentTask> p = status == null || status.isBlank()
+                ? repository.findByUserIdOrderByIdDesc(userId, pageable)
+                : repository.findByUserIdAndStatusOrderByIdDesc(userId, status, pageable);
         PageResult<Map<String, Object>> r = new PageResult<>();
         List<Map<String, Object>> recs = new ArrayList<>();
         for (AgentTask t : p.getContent()) recs.add(toResultVo(t, true));

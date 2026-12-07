@@ -51,6 +51,8 @@ public class ActivityPlan implements OrgScoped {
     private PlanStatus status;
     private Long submitterId;
     private Long ownerId;
+    /** Assigned manager after handoff. ownerId continues to identify the original author. */
+    private Long managingOwnerId;
     @Version
     private Long revision;
     @ElementCollection(fetch = FetchType.EAGER)
