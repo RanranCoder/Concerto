@@ -163,9 +163,11 @@ jobs:
       - run: uv run --locked python generate_proto.py
       - run: uv run --locked ruff check generate_proto.py concerto_ai tests
       - run: uv run --locked pytest -q
-      - name: Test release bundle and baseline tooling
+      - name: Test release and recovery tooling
         working-directory: .
-        run: python -B -m unittest discover -s scripts/release
+        run: |
+          python -B -m unittest discover -s scripts/release
+          python -B -m unittest discover -s scripts/postgresql
 
   python-integration:
     name: Java and Python integration (${{ matrix.transport }})

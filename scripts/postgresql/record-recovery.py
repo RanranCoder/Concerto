@@ -1,4 +1,4 @@
-"""Record a verified PostgreSQL recovery point and its matching release artifacts."""
+"""Record and verify a PostgreSQL recovery point and its matching release artifacts."""
 
 import argparse
 from datetime import datetime, timezone
@@ -74,19 +74,49 @@ def record(args):
         output.write("\n")
 
 
+def verify(args):
+    manifest = json.loads(args.verify.read_text(encoding="utf-8"))
+    postgres = manifest["postgresql"]
+    for name, expected, path in (
+        ("base backup manifest", postgres["baseBackupManifest"], args.backup_manifest),
+        ("archived WAL segment", postgres["archivedWal"], args.archived_segment),
+        ("attachments manifest", manifest["attachmentsManifest"], args.attachments_manifest),
+        ("release manifest", manifest["releaseManifest"], args.release_manifest),
+    ):
+        if artifact(path) != expected:
+            raise ValueError(f"{name} does not match the recovery record")
+    if args.attachments_snapshot_id != manifest["attachmentsSnapshotId"]:
+        raise ValueError("Attachments snapshot ID does not match the recovery record")
+    if args.ai_key_version != manifest["aiKeyVersion"]:
+        raise ValueError("AI key version does not match the recovery record")
+    if ("reconciliation" in manifest) != (args.reconciliation is not None):
+        raise ValueError("Provide the same reconciliation artifact used to record the recovery point")
+    if args.reconciliation is not None and artifact(args.reconciliation) != manifest["reconciliation"]["report"]:
+        raise ValueError("Reconciliation report does not match the recovery record")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for path in ("point", "backup-manifest", "archived-segment", "attachments-manifest",
-                 "release-manifest", "output"):
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--point", type=Path, help="record a new recovery point")
+    mode.add_argument("--verify", type=Path, help="verify artifacts against an existing recovery record")
+    for path in ("backup-manifest", "archived-segment", "attachments-manifest", "release-manifest"):
         parser.add_argument(f"--{path}", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--reconciliation", type=Path)
     parser.add_argument("--attachments-snapshot-id", required=True)
     parser.add_argument("--ai-key-version", required=True)
     args = parser.parse_args()
+    if (args.point is not None) != (args.output is not None):
+        parser.error("--output is required when recording a point and unavailable in verification mode")
     try:
-        record(args)
+        if args.verify is None:
+            record(args)
+        else:
+            verify(args)
+            print("Recovery artifacts verified.")
     except (KeyError, OSError, TypeError, ValueError) as error:
-        parser.exit(1, f"Cannot record recovery point: {error}\n")
+        parser.exit(1, f"Cannot process recovery point: {error}\n")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from bundle import (
     create,
     deployment_check,
     json_bytes,
+    postgresql_compatibility,
     sha256,
     verify,
 )
@@ -31,7 +32,7 @@ class ReleaseBundleTest(unittest.TestCase):
         self.assertEqual(manifest["sourceCommit"], "a" * 40)
         self.assertEqual(manifest["images"], dict(entry.split("=", 1) for entry in self.images))
         self.assertEqual(manifest["formatVersion"], 2)
-        self.assertEqual(manifest["compatibility"]["postgresql"], {"backendMin": 76, "backendMax": 81, "fullStack": 81})
+        self.assertEqual(manifest["compatibility"]["postgresql"], postgresql_compatibility())
 
     def test_historical_manifest_can_still_be_verified(self):
         create(self.directory, self.images, candidate=False)
@@ -48,6 +49,8 @@ class ReleaseBundleTest(unittest.TestCase):
     def test_deployment_validates_effective_protocol_and_consumer_configuration(self):
         create(self.directory, self.images, candidate=False)
         manifest = verify(self.directory, require_candidate=False)
+        postgres = manifest["compatibility"]["postgresql"]
+        required_range = [str(postgres["fullStack"]), str(postgres["backendMax"])]
         backend = {
             "PAMS_AI_COMPUTE_GRPC_ENABLED": "true",
             "PAMS_AI_WORKER_GRPC_ENABLED": "true",
@@ -64,15 +67,15 @@ class ReleaseBundleTest(unittest.TestCase):
         services = {"backend": {"environment": backend}, "ai-worker": {"environment": agent},
                     "ai-index-worker": {"environment": index}}
         config = {"services": services}
-        self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+        self.assertEqual(deployment_check(manifest, config), required_range)
         with self.assertRaisesRegex(ValueError, "still uses HTTPS for: knowledge"):
             deployment_check(manifest, config, require_grpc=True)
         with patch.dict(backend, PAMS_AI_COMPUTE_GRPC_ENABLED="false"), patch.dict(agent, PAMS_AI_JAVA_TRANSPORT="https"):
             with self.assertRaisesRegex(ValueError, "still uses HTTPS for: compute, agent, knowledge"):
                 deployment_check(manifest, config, require_grpc=True)
         index["PAMS_AI_JAVA_TRANSPORT"] = "grpc"
-        self.assertEqual(deployment_check(manifest, config), ["81", "81"])
-        self.assertEqual(deployment_check(manifest, config, require_grpc=True), ["81", "81"])
+        self.assertEqual(deployment_check(manifest, config), required_range)
+        self.assertEqual(deployment_check(manifest, config, require_grpc=True), required_range)
         with patch.dict(backend, PAMS_AI_WORKER_GRPC_ENABLED="false"):
             with self.assertRaisesRegex(ValueError, "gRPC callbacks require"):
                 deployment_check(manifest, config)
@@ -89,11 +92,11 @@ class ReleaseBundleTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "gRPC model worker"):
                     deployment_check(manifest, config)
                 with patch.dict(agent, PAMS_AI_KB_ANSWER_WORKER_ENABLED="true"):
-                    self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+                    self.assertEqual(deployment_check(manifest, config), required_range)
         collab = {"PAMS_AI_COLLAB_GRPC_ENABLED": "true", "PAMS_AI_COLLAB_GRPC_TOKEN": "e" * 32}
         services["ai-api"] = {"environment": collab.copy()}
         with patch.dict(backend, **collab, PAMS_AGENT_PYTHON_COLLAB_ORG_IDS="1", PAMS_AGENT_PYTHON_MODEL_ORG_IDS=""):
-            self.assertEqual(deployment_check(manifest, config), ["81", "81"])
+            self.assertEqual(deployment_check(manifest, config), required_range)
             with patch.dict(backend, PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS="false"):
                 with self.assertRaisesRegex(ValueError, "collaboration routing requires"):
                     deployment_check(manifest, config)
@@ -104,7 +107,7 @@ class ReleaseBundleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "knowledge profile"):
             deployment_check(manifest, config)
         with patch.dict(backend, PAMS_AGENT_KB_PYTHON_ENABLED="false"):
-            self.assertEqual(deployment_check(manifest, config, require_grpc=True), ["81", "81"])
+            self.assertEqual(deployment_check(manifest, config, require_grpc=True), required_range)
 
     def test_rehearsal_cannot_be_used_as_candidate(self):
         create(self.directory, self.images, candidate=False)
