@@ -7,6 +7,7 @@ import com.pams.module.activity.entity.Activity;
 import com.pams.module.activity.entity.ActivityStatus;
 import com.pams.module.activity.repository.ActivityRepository;
 import com.pams.module.org.service.PackWorkspace;
+import com.pams.module.routine.service.ActivityScheduleService;
 import com.pams.security.LoginUser;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -27,7 +28,12 @@ public class ActivityService {
     private static final Map<String, String> PACK_BY_TYPE = Map.of(
             "PARTY_LESSON", "party", "PARTY_DAY", "party", "DATE", "youth", "YOUTH_LESSON", "youth", "VOLUNTEER", "volunteer");
     private final ActivityRepository repository;
-    public ActivityService(ActivityRepository repository) { this.repository = repository; }
+    private final ActivityScheduleService schedules;
+
+    public ActivityService(ActivityRepository repository, ActivityScheduleService schedules) {
+        this.repository = repository;
+        this.schedules = schedules;
+    }
 
     /** 从 SecurityContext 取当前登录用户 ID，未登录返回 null */
     private Long currentUserId() {
@@ -130,7 +136,7 @@ public class ActivityService {
 
     @Transactional
     public void update(Long id, ActivityRequest req) {
-        Activity a = getEntity(id);
+        Activity a = lockForChildWrite(id);
         // LOGIC-2 fix: FINISHED / ARCHIVED 状态禁止编辑
         if (a.getStatus() == ActivityStatus.FINISHED || a.getStatus() == ActivityStatus.ARCHIVED) {
             throw new BizException(2008, "已结束或已归档的活动不可编辑");
@@ -147,7 +153,7 @@ public class ActivityService {
 
     @Transactional
     public void changeStatus(Long id, ActivityStatus target) {
-        Activity a = getEntity(id);
+        Activity a = lockForChildWrite(id);
         if (!a.getStatus().canGoTo(target)) {
             throw new BizException(2002, "活动状态不允许从 " + a.getStatus() + " 变更为 " + target);
         }
@@ -159,6 +165,7 @@ public class ActivityService {
     @Transactional
     public void delete(Long id) {
         Activity a = lockForChildWrite(id);
+        schedules.cancelForActivityDeletion(id);
         a.setDeleted(1);
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);

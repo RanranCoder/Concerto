@@ -84,6 +84,7 @@ public class AttendanceAutoJob {
     private void apply(Long id, LocalDateTime now, boolean upcoming) {
         scheduleRepository.lockById(id)
                 .filter(s -> Schedule.STATUS_PUBLISHED.equals(s.getStatus()) && eligible(s, AttendanceWindow.now(), upcoming))
+                .filter(publication::hasLiveActivity)
                 .ifPresent(s -> {
                     if (upcoming) {
                         publication.ensureUpcomingAttendanceRows(s);

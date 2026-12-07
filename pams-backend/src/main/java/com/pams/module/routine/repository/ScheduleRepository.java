@@ -10,6 +10,14 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("select s from Schedule s where s.id = :id")
     java.util.Optional<Schedule> lockById(@org.springframework.data.repository.query.Param("id") Long id);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("""
+            select s from Schedule s where s.scheduleType = 'ACTIVITY' and s.activityId = :activityId
+                and s.status in ('DRAFT', 'PUBLISHED') order by s.id
+            """)
+    List<Schedule> lockOpenActivitySchedules(@org.springframework.data.repository.query.Param("activityId") Long activityId);
+
     @org.springframework.data.jpa.repository.Query("select s.id from Schedule s where s.scheduleType = 'ACTIVITY' and s.status = 'DRAFT' and (:activityId is null or s.activityId = :activityId) order by s.id")
     List<Long> findDraftActivityIds(@org.springframework.data.repository.query.Param("activityId") Long activityId);
 

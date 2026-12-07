@@ -2,8 +2,11 @@ package com.pams.module.routine;
 
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
+import com.pams.module.activity.entity.ActivityStatus;
+import com.pams.module.activity.service.ActivityService;
 import com.pams.module.activity.service.SigninService;
 import com.pams.module.activity.entity.Signin;
+import com.pams.module.routine.dto.ActivityScheduleSaveRequest;
 import com.pams.module.routine.dto.AttendanceStatusRequest;
 import com.pams.module.routine.service.ActivityScheduleService;
 import com.pams.module.routine.service.AttendanceAutoJob;
@@ -30,9 +33,11 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -45,6 +50,7 @@ class RoutinePostgresqlConcurrencyTest {
     @Autowired AttendanceAutoJob settlement;
     @Autowired AttendanceManageService attendance;
     @Autowired ActivityScheduleService publication;
+    @Autowired ActivityService activities;
 
     static boolean databaseRequested() {
         return "1".equals(System.getenv("PAMS_POSTGRESQL_ACCEPTANCE"));
@@ -216,6 +222,120 @@ class RoutinePostgresqlConcurrencyTest {
                 .isZero();
         assertThat(db.queryForObject("SELECT status FROM schedule WHERE id=?", String.class, shift.schedule()))
                 .isEqualTo("ENDED");
+    }
+
+    @Test
+    void stateTransitionRechecksTheCommittedStatusAfterWaitingForAnotherWriter() throws Exception {
+        var shift = shift(AttendanceWindow.now().plusDays(1));
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            Future<Integer> competing = inOrg(() -> new TransactionTemplate(manager).execute(tx -> {
+                activities.changeStatus(shift.activity(), ActivityStatus.FINISHED);
+                tx.flush();
+                var attempt = pool.submit(() -> inOrg(() -> {
+                    try {
+                        activities.changeStatus(shift.activity(), ActivityStatus.PLAN_REVIEW);
+                        return 200;
+                    } catch (BizException error) {
+                        return error.getCode();
+                    }
+                }));
+                waitForTransaction(attempt);
+                return attempt;
+            }));
+            assertThat(competing.get(12, TimeUnit.SECONDS)).isEqualTo(2002);
+        }
+        assertThat(db.queryForObject("SELECT status FROM activity WHERE id=?", String.class, shift.activity()))
+                .isEqualTo("FINISHED");
+    }
+
+    @Test
+    void deletionWinsAgainstInFlightSettlementAndPreservesReviewedAttendance() throws Exception {
+        var shift = shift(AttendanceWindow.now().minusDays(1));
+        long reviewed = db.queryForObject("""
+                INSERT INTO attendance(schedule_id,person_name,status,status_source,org_id)
+                VALUES (?,'已审核成员','LEAVE','MANUAL',1) RETURNING id
+                """, Long.class, shift.schedule());
+        db.update("""
+                INSERT INTO attendance_audit(attendance_id,old_status,new_status,org_id)
+                VALUES (?,'PENDING','LEAVE',1)
+                """, reviewed);
+        long draft = db.queryForObject("""
+                INSERT INTO schedule(schedule_type,activity_id,status,org_id)
+                VALUES ('ACTIVITY',?,'DRAFT',1) RETURNING id
+                """, Long.class, shift.activity());
+        long ended = db.queryForObject("""
+                INSERT INTO schedule(schedule_type,activity_id,status,org_id)
+                VALUES ('ACTIVITY',?,'ENDED',1) RETURNING id
+                """, Long.class, shift.activity());
+
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var running = inOrg(() -> new TransactionTemplate(manager).execute(tx -> {
+                activities.delete(shift.activity());
+                tx.flush();
+                var attempt = pool.submit(settlement::run);
+                waitForTransaction(attempt);
+                return attempt;
+            }));
+            running.get(12, TimeUnit.SECONDS);
+        }
+        assertThat(scheduleStatus(shift.schedule())).isEqualTo("CANCELLED");
+        assertThat(scheduleStatus(draft)).isEqualTo("CANCELLED");
+        assertThat(scheduleStatus(ended)).isEqualTo("ENDED");
+        assertThat(status(shift)).isEqualTo("CANCELED");
+        assertThat(db.queryForObject("SELECT status FROM attendance WHERE id=?", String.class, reviewed)).isEqualTo("LEAVE");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM attendance_audit WHERE attendance_id=?", Integer.class, reviewed))
+                .isEqualTo(1);
+        assertThatThrownBy(() -> inOrg(() -> publication.createManual(manualSchedule(shift.activity()))))
+                .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getCode()).isEqualTo(2001));
+    }
+
+    @Test
+    void automaticAttendanceDoesNotSettleOrBackfillHistoricallyDeletedActivities() {
+        var expired = shift(AttendanceWindow.now().minusDays(1));
+        var upcoming = shift(AttendanceWindow.now().plusDays(1).withHour(10));
+        db.update("UPDATE schedule SET start_time='09:00:00' WHERE id=?", upcoming.schedule());
+        db.update("DELETE FROM attendance WHERE id=?", upcoming.attendance());
+        db.update("UPDATE activity SET deleted=1 WHERE id IN (?,?)", expired.activity(), upcoming.activity());
+
+        settlement.run();
+        settlement.reconcileUpcoming();
+
+        assertThat(scheduleStatus(expired.schedule())).isEqualTo("PUBLISHED");
+        assertThat(status(expired)).isEqualTo("PENDING");
+        assertThat(scheduleStatus(upcoming.schedule())).isEqualTo("PUBLISHED");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM attendance WHERE schedule_id=?", Integer.class, upcoming.schedule()))
+                .isZero();
+    }
+
+    private ActivityScheduleSaveRequest manualSchedule(long activityId) {
+        var request = new ActivityScheduleSaveRequest();
+        request.setActivityId(activityId);
+        request.setScheduleDate(AttendanceWindow.now().toLocalDate().plusDays(1));
+        request.setStartTime(java.time.LocalTime.of(9, 0));
+        request.setEndTime(java.time.LocalTime.of(10, 0));
+        return request;
+    }
+
+    private String scheduleStatus(long id) {
+        return db.queryForObject("SELECT status FROM schedule WHERE id=?", String.class, id);
+    }
+
+    private void waitForTransaction(Future<?> contender) {
+        int owner = db.queryForObject("SELECT pg_backend_pid()", Integer.class);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        try {
+            while (!contender.isDone() && System.nanoTime() < deadline) {
+                db.execute("SELECT pg_stat_clear_snapshot()");
+                if (Boolean.TRUE.equals(db.queryForObject("""
+                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+                        """, Boolean.class, owner))) return;
+                Thread.sleep(25);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
+        assertThat(contender.isDone()).as("contender acquired or waited on a database lock").isTrue();
     }
 
     private int scan(Shift shift) throws Exception {

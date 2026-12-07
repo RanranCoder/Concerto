@@ -8,6 +8,7 @@ import com.pams.module.archive.repository.FileRecordRepository;
 import com.pams.module.archive.repository.TemplateAssetRepository;
 import com.pams.module.archive.service.TemplateService;
 import com.pams.security.LoginUser;
+import com.pams.support.PostgresqlAcceptanceDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +19,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +41,11 @@ class TemplateIsolationTest {
     @Autowired MockMvc mvc;
     private final List<Map.Entry<Long, Long>> templateIds = new ArrayList<>();
     private final List<Map.Entry<Long, Long>> fileIds = new ArrayList<>();
+
+    @DynamicPropertySource
+    static void optionalPostgres(DynamicPropertyRegistry registry) {
+        PostgresqlAcceptanceDatabase.registerIfRequested(registry);
+    }
 
     @AfterEach
     void cleanup() {

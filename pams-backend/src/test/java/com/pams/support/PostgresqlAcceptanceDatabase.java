@@ -19,4 +19,8 @@ public final class PostgresqlAcceptanceDatabase {
         registry.add("spring.datasource.hikari.data-source-properties.stringtype", () -> "unspecified");
         registry.add("spring.flyway.enabled", () -> false);
     }
+
+    public static void registerIfRequested(DynamicPropertyRegistry registry) {
+        if ("1".equals(System.getenv("PAMS_POSTGRESQL_ACCEPTANCE"))) register(registry);
+    }
 }

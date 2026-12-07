@@ -44,7 +44,7 @@ class SigninRosterWorkflowTest {
 
     @DynamicPropertySource
     static void optionalPostgres(DynamicPropertyRegistry registry) {
-        if ("1".equals(System.getenv("PAMS_POSTGRESQL_ACCEPTANCE"))) PostgresqlAcceptanceDatabase.register(registry);
+        PostgresqlAcceptanceDatabase.registerIfRequested(registry);
     }
 
     @BeforeEach

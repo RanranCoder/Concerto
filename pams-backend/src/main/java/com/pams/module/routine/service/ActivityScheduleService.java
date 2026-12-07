@@ -24,6 +24,7 @@ import com.pams.repository.DepartmentRepository;
 import com.pams.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -652,7 +653,9 @@ public class ActivityScheduleService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void publish(Long id, boolean activity, ToolContext actor) {
         lockForPublication(actor);
-        publishLocked(lockSchedule(id, activity));
+        Schedule schedule = lockSchedule(id, activity);
+        requireLiveActivity(schedule);
+        publishLocked(schedule);
     }
 
     public void lockForPublication(ToolContext actor) {
@@ -689,17 +692,28 @@ public class ActivityScheduleService {
         Schedule s = lockSchedule(id, activity);
         if (Schedule.STATUS_CANCELLED.equals(s.getStatus())) return;
         validate(Schedule.STATUS_PUBLISHED.equals(s.getStatus()), "仅已发布班次可取消");
+        cancelLocked(s);
+    }
+
+    /** The caller holds the activity lock. Schedule locks then serialize with settlement and manual corrections. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelForActivityDeletion(Long activityId) {
+        scheduleRepository.lockOpenActivitySchedules(activityId).forEach(this::cancelLocked);
+    }
+
+    private void cancelLocked(Schedule s) {
         var notificationBefore = notifications == null ? null : notifications.snapshot(s);
         s.setStatus(Schedule.STATUS_CANCELLED);
-        s.setUpdatedAt(LocalDateTime.now());
+        var now = LocalDateTime.now();
+        s.setUpdatedAt(now);
         scheduleRepository.save(s);
         if (notifications != null) notifications.scheduleChanged(notificationBefore, s);
         // Preserve completed and manually reviewed outcomes. Only open expectations are canceled.
-        for (Attendance a : attendanceRepository.findByScheduleId(id)) {
+        for (Attendance a : attendanceRepository.findByScheduleId(s.getId())) {
             if (Attendance.SOURCE_MANUAL.equals(a.getStatusSource())
                     || !Attendance.STATUS_PENDING.equals(Attendance.normalizedStatus(a.getStatus()))) continue;
             a.setStatus(Attendance.STATUS_CANCELED);
-            a.setRecordTime(LocalDateTime.now());
+            a.setRecordTime(now);
             attendanceRepository.save(a);
         }
     }
@@ -711,7 +725,7 @@ public class ActivityScheduleService {
         int n = 0;
         for (Long id : scheduleRepository.findDraftActivityIds(activityId)) {
             Schedule draft = lockSchedule(id, true);
-            if (!Schedule.STATUS_DRAFT.equals(draft.getStatus())) continue;
+            if (!Schedule.STATUS_DRAFT.equals(draft.getStatus()) || !hasLiveActivity(draft)) continue;
             publishLocked(draft);
             n++;
         }
@@ -842,6 +856,8 @@ public class ActivityScheduleService {
         validate(req.getScheduleDate() != null, "请选择日期");
         validate(req.getStartTime() != null && req.getEndTime() != null && req.getEndTime().isAfter(req.getStartTime()),
                 "请选择有效的班次起止时间");
+        activityRepository.lockById(req.getActivityId())
+                .orElseThrow(() -> new BizException(2001, "活动不存在"));
         Schedule s = new Schedule();
         s.setScheduleType(Schedule.TYPE_ACTIVITY);
         s.setActivityId(req.getActivityId());
@@ -902,9 +918,20 @@ public class ActivityScheduleService {
     private void requirePublishedMutation(Schedule s) {
         validate(Schedule.STATUS_DRAFT.equals(s.getStatus()) || Schedule.STATUS_PUBLISHED.equals(s.getStatus()),
                 "已结束或已取消班次不可修改");
+        requireLiveActivity(s);
         if (Schedule.STATUS_PUBLISHED.equals(s.getStatus())
                 && !com.pams.module.agent.core.ToolContext.current(null,null).hasPermission("schedule:publish"))
             throw new BizException(403,"修改已发布班次需要排班发布权限");
+    }
+
+    boolean hasLiveActivity(Schedule s) {
+        // Keep the schedule lock order: deletion holds the activity lock before waiting for schedules.
+        return !Schedule.TYPE_ACTIVITY.equals(s.getScheduleType()) || s.getActivityId() == null
+                || activityRepository.existsById(s.getActivityId());
+    }
+
+    private void requireLiveActivity(Schedule s) {
+        if (!hasLiveActivity(s)) throw new BizException(2001, "活动不存在");
     }
     void validateForPublication(Schedule s) {
         validate(s.getScheduleDate() != null && s.getStartTime() != null && s.getEndTime() != null

@@ -5,12 +5,15 @@ import com.pams.common.OrgContext;
 import com.pams.module.agent.entity.AgentBenchmark;
 import com.pams.module.agent.repository.AgentBenchmarkRepository;
 import com.pams.security.LoginUser;
+import com.pams.support.PostgresqlAcceptanceDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -32,6 +35,11 @@ class BenchmarkIsolationTest {
     @Autowired AgentBenchmarkRepository repository;
     @Autowired MockMvc mvc;
     private final List<Map.Entry<Long, Long>> created = new ArrayList<>();
+
+    @DynamicPropertySource
+    static void optionalPostgres(DynamicPropertyRegistry registry) {
+        PostgresqlAcceptanceDatabase.registerIfRequested(registry);
+    }
 
     @AfterEach
     void cleanup() {
