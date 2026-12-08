@@ -302,10 +302,17 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_RABBIT_TRUST_STORE": trust.as_uri(), "PAMS_RABBIT_TRUST_STORE_PASSWORD": passwords["trust"],
         }
         preflight = ["java", "-jar", str(jar), "check-postgresql"]
+        schema_version = int(sql("""
+            SELECT version FROM pams_flyway.flyway_schema_history
+            WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1
+            """))
+        current = str(schema_version)
+        previous = str(schema_version - 1)
+        preflight_env = {**os.environ, **java_env}
         with pytest.raises(subprocess.CalledProcessError) as incompatible:
-            run(*preflight, "80", "80", env={**os.environ, **java_env}, cwd=tmp_path, timeout=20)
-        assert "outside 80" in incompatible.value.stderr
-        assert "passed at V81" in run(*preflight, "81", "81", env={**os.environ, **java_env}, cwd=tmp_path, timeout=20)
+            run(*preflight, previous, previous, env=preflight_env, cwd=tmp_path, timeout=20)
+        assert f"outside {previous}" in incompatible.value.stderr
+        assert f"passed at V{current}" in run(*preflight, current, current, env=preflight_env, cwd=tmp_path, timeout=20)
 
         def start_java(name, **overrides):
             return start(name, ["java", "-jar", str(jar), f"--server.port={http_port}", "--pams.agent.provider=stub",
