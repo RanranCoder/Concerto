@@ -34,6 +34,7 @@ import GlassModal from '@/components/glass/GlassModal'
 import LongImageUpload from '@/components/glass/LongImageUpload'
 import {
   listArticles,
+  getArticle,
   createArticle,
   updateArticle,
   submitArticle,
@@ -48,7 +49,8 @@ import {
   type ArticleVO,
 } from '@/api/article'
 import { listUsers, type UserVO } from '@/api/user'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
+import { useContentDraft } from '@/hooks/useContentDraft'
 import type { ActivityVO } from '@/api/activity'
 
 const ARTICLE_STATUS_COLOR: Record<string, string> = {
@@ -94,6 +96,29 @@ export default function ActivityArticlesTab({
   const [editing, setEditing] = useState<ArticleVO | null>(null)
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<ArticleFormValues>()
+  const canEditArticle = (record: ArticleVO) =>
+    record.activityId === activityId && (record.status === 'DRAFT' || record.status === 'REJECTED') &&
+    canOperate('article:edit', record.authorId)
+  const draft = useContentDraft({
+    path: `/activities/${activityId}?tab=articles`, open: modalOpen, form,
+    canCreate: permissions.includes('article:create'),
+    edit: { record: editing, canEdit: canEditArticle, load: getArticle },
+    reopen: record => { setEditing(record); setModalOpen(true) },
+  })
+  const closeEditor = () => {
+    draft.reset(true)
+    setModalOpen(false)
+  }
+  const discardEditor = () => {
+    if (saving) return
+    if (!draft.hasChanges()) return closeEditor()
+    modal.confirm({
+      title: '放弃未保存的稿件修改？',
+      okText: '放弃修改',
+      cancelText: '继续编辑',
+      onOk: closeEditor,
+    })
+  }
 
   const [reviewTarget, setReviewTarget] = useState<ArticleVO | null>(null)
   const [reviewing, setReviewing] = useState(false)
@@ -145,11 +170,13 @@ export default function ActivityArticlesTab({
   }
 
   const openCreate = () => {
+    draft.reset()
     setEditing(null)
     setModalOpen(true)
   }
 
   const openEdit = (a: ArticleVO) => {
+    draft.reset()
     setEditing(a)
     setModalOpen(true)
   }
@@ -188,14 +215,11 @@ export default function ActivityArticlesTab({
   }
 
   const handleSave = async () => {
-    let values
+    const session = getAuthSessionVersion()
     try {
-      values = await form.validateFields()
-    } catch {
-      return
-    }
-    setSaving(true)
-    try {
+      const values = await form.validateFields()
+      if (session !== getAuthSessionVersion()) return
+      setSaving(true)
       const payload: ArticleSave = {
         title: values.title.trim(),
         articleType: values.articleType,
@@ -208,12 +232,14 @@ export default function ActivityArticlesTab({
       }
       if (editing) {
         await updateArticle(editing.id, payload)
+        if (session !== getAuthSessionVersion()) return
         message.success('推文已更新')
       } else {
         await createArticle(payload)
+        if (session !== getAuthSessionVersion()) return
         message.success('推文已创建')
       }
-      setModalOpen(false)
+      closeEditor()
       fetchList()
     } catch {
       /* 校验失败或 http 拦截已提示 */
@@ -321,32 +347,10 @@ export default function ActivityArticlesTab({
       description="先确定活动与负责人，再补充底稿、摘要和排版长图。"
       title={editing ? '编辑推文' : '新建推文'}
       open={modalOpen}
-      onCancel={() => {
-        if (saving) return
-        if (form.isFieldsTouched())
-          modal.confirm({
-            title: '放弃未保存的稿件修改？',
-            okText: '放弃修改',
-            cancelText: '继续编辑',
-            onOk: () => setModalOpen(false),
-          })
-        else setModalOpen(false)
-      }}
+      onCancel={discardEditor}
       footer={
         <Space>
-          <Button
-            onClick={() => {
-              if (saving) return
-              if (form.isFieldsTouched())
-                modal.confirm({
-                  title: '放弃未保存的稿件修改？',
-                  okText: '放弃修改',
-                  cancelText: '继续编辑',
-                  onOk: () => setModalOpen(false),
-                })
-              else setModalOpen(false)
-            }}
-          >
+          <Button onClick={discardEditor}>
             取消
           </Button>
           <Button type="primary" loading={saving} onClick={handleSave}>
@@ -355,13 +359,14 @@ export default function ActivityArticlesTab({
         </Space>
       }
     >
+      {draft.notice && <p role="status">{draft.notice}</p>}
       <Form
         form={form}
         layout="vertical"
         preserve={false}
         key={editing ? `article-edit-${editing.id}` : 'article-create'}
-        initialValues={
-          editing
+        initialValues={{
+          ...(editing
             ? {
                 title: editing.title,
                 articleType: editing.articleType,
@@ -373,8 +378,9 @@ export default function ActivityArticlesTab({
                 content: editing.content ?? undefined,
                 imageUrls: editing.imageUrls ?? [],
               }
-            : { articleType: 'REPORT', deadline: dayjs().endOf('day') }
-        }
+            : { articleType: 'REPORT', deadline: dayjs().endOf('day') }),
+          ...draft.fields,
+        }}
       >
         <FormSection title="稿件信息">
           <Form.Item
@@ -515,6 +521,7 @@ export default function ActivityArticlesTab({
           <p>跟进预热、撰写、审核与发布</p>
         </div>
       </header>
+      {!modalOpen && draft.notice && <p role="status">{draft.notice}</p>}
       <Space style={{ marginBottom: 16 }} wrap>
         {permissions.includes('article:create') && (
           <>

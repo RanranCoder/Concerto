@@ -27,6 +27,7 @@ import PageHeader from '@/components/glass/PageHeader'
 import StatusTag from '@/components/glass/StatusTag'
 import {
   listNews,
+  getNews,
   createNews,
   updateNews,
   publishNews,
@@ -35,7 +36,8 @@ import {
   type NewsVO,
 } from '@/api/news'
 import { listUsers, type UserVO } from '@/api/user'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
+import { useContentDraft } from '@/hooks/useContentDraft'
 
 type NewsRecord = NewsVO & { key: number }
 
@@ -69,6 +71,15 @@ export default function NewsList() {
   const [editing, setEditing] = useState<NewsVO | null>(null)
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<NewsFormValues>()
+  const draft = useContentDraft({
+    path: '/content/news', open: modalOpen, form, canCreate: isMinisterOrAbove,
+    edit: { record: editing, canEdit: () => isMinisterOrAbove, load: getNews },
+    reopen: record => { setEditing(record); setModalOpen(true) },
+  })
+  const closeEditor = () => {
+    draft.reset(true)
+    setModalOpen(false)
+  }
   const [preview, setPreview] = useState<NewsVO | null>(null)
 
   const fetchList = useCallback(async () => {
@@ -102,20 +113,24 @@ export default function NewsList() {
   }
 
   const openCreate = () => {
+    draft.reset()
     setEditing(null)
     form.resetFields()
     setModalOpen(true)
   }
 
   const openEdit = (record: NewsVO) => {
+    draft.reset()
     setEditing(record)
     setModalOpen(true)
   }
 
   const handleSave = async () => {
-    const values = await form.validateFields()
-    setSaving(true)
+    const session = getAuthSessionVersion()
     try {
+      const values = await form.validateFields()
+      if (session !== getAuthSessionVersion()) return
+      setSaving(true)
       const payload: NewsSave = {
         title: values.title.trim(),
         subtitle: values.subtitle?.trim() || undefined,
@@ -124,13 +139,15 @@ export default function NewsList() {
       }
       if (editing) {
         await updateNews(editing.id, payload)
+        if (session !== getAuthSessionVersion()) return
         message.success('保存成功')
       } else {
         await createNews(payload)
+        if (session !== getAuthSessionVersion()) return
         message.success('新闻稿已创建')
         setPage(1)
       }
-      setModalOpen(false)
+      closeEditor()
       fetchList()
     } catch {
       /* 校验失败或 http 拦截已提示 */
@@ -248,30 +265,32 @@ export default function NewsList() {
         description="关联活动后撰写正文，保存后可在列表中预览与发布。"
         title={editing ? '编辑新闻稿' : '撰写新闻稿'}
         open={modalOpen}
-        onCancel={() => setModalOpen(false)}
+        onCancel={closeEditor}
         footer={
           <Space>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={closeEditor}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
               保存
             </Button>
           </Space>
         }
       >
+        {draft.notice && <p role="status">{draft.notice}</p>}
         <Form
           form={form}
           layout="vertical"
           preserve={false}
-          initialValues={
-            editing
+          initialValues={{
+            ...(editing
               ? {
                   title: editing.title,
                   subtitle: editing.subtitle ?? undefined,
                   content: editing.content ?? undefined,
                   activityId: editing.activityId ?? undefined,
                 }
-              : undefined
-          }
+              : {}),
+            ...draft.fields,
+          }}
         >
           <FormSection title="稿件信息">
             <Form.Item
@@ -332,6 +351,7 @@ export default function NewsList() {
         }
       />
       <RecordsNav section="content" />
+      {draft.notice && <p role="status">{draft.notice}</p>}
       <div className="records-flow">
         <div>
           <strong>新闻稿独立维护</strong>

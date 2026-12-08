@@ -51,7 +51,8 @@ import {
 } from '@/api/article'
 import { listActivities, type ActivityVO } from '@/api/activity'
 import { listUsers, type UserVO } from '@/api/user'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
+import { useContentDraft } from '@/hooks/useContentDraft'
 
 type ArticleRecord = ArticleVO & { key: number }
 
@@ -97,6 +98,18 @@ export default function ArticleList() {
   const [editing, setEditing] = useState<ArticleVO | null>(null)
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<ArticleFormValues>()
+  const canEditArticle = (record: ArticleVO) =>
+    (record.status === 'DRAFT' || record.status === 'REJECTED') &&
+    permissions.includes('article:edit') && (canManageOthers || record.authorId === user?.id)
+  const draft = useContentDraft({
+    path: '/content/articles', open: editorOpen, form, canCreate,
+    edit: { record: editing, canEdit: canEditArticle, load: getArticle },
+    reopen: record => { setEditing(record); setEditorOpen(true) },
+  })
+  const closeEditor = () => {
+    draft.reset(true)
+    setEditorOpen(false)
+  }
 
   const [preview, setPreview] = useState<ArticleVO | null>(null)
   const [params] = useSearchParams()
@@ -194,19 +207,23 @@ export default function ArticleList() {
   }
 
   const openCreate = () => {
+    draft.reset()
     setEditing(null)
     setEditorOpen(true)
   }
 
   const openEdit = (record: ArticleVO) => {
+    draft.reset()
     setEditing(record)
     setEditorOpen(true)
   }
 
   const handleSave = async () => {
-    const values = await form.validateFields()
-    setSaving(true)
+    const session = getAuthSessionVersion()
     try {
+      const values = await form.validateFields()
+      if (session !== getAuthSessionVersion()) return
+      setSaving(true)
       const payload: ArticleSave = {
         title: values.title.trim(),
         summary: values.summary?.trim() || undefined,
@@ -220,13 +237,15 @@ export default function ArticleList() {
       }
       if (editing) {
         await updateArticle(editing.id, payload)
+        if (session !== getAuthSessionVersion()) return
         message.success('保存成功')
       } else {
         await createArticle(payload)
+        if (session !== getAuthSessionVersion()) return
         message.success('草稿已创建')
         setPage(1)
       }
-      setEditorOpen(false)
+      closeEditor()
       fetchList()
     } catch {
       /* 校验失败或 http 拦截已提示 */
@@ -383,8 +402,7 @@ export default function ArticleList() {
           >
             预览
           </Button>
-          {(r.status === 'DRAFT' || r.status === 'REJECTED') &&
-            permissions.includes('article:edit') && (canManageOthers || r.authorId === user?.id) && (
+          {canEditArticle(r) && (
               <Button
                 type="link"
                 size="small"
@@ -467,23 +485,24 @@ export default function ArticleList() {
         description="先确定活动与负责人，再补充底稿、摘要和排版长图。"
         title={editing ? '编辑推文' : '撰写推文'}
         open={editorOpen}
-        onCancel={() => setEditorOpen(false)}
+        onCancel={closeEditor}
         footer={
           <Space>
-            <Button onClick={() => setEditorOpen(false)}>取消</Button>
+            <Button onClick={closeEditor}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
               保存
             </Button>
           </Space>
         }
       >
+        {draft.notice && <p role="status">{draft.notice}</p>}
         <Form
           form={form}
           layout="vertical"
           preserve={false}
           key={editing ? `article-edit-${editing.id}` : 'article-create'}
-          initialValues={
-            editing
+          initialValues={{
+            ...(editing
               ? {
                   title: editing.title,
                   articleType: editing.articleType,
@@ -497,8 +516,9 @@ export default function ArticleList() {
                   coverUrl: editing.coverUrl || undefined,
                   imageUrls: editing.imageUrls ?? [],
                 }
-              : { articleType: 'REPORT', deadline: dayjs().endOf('day') }
-          }
+              : { articleType: 'REPORT', deadline: dayjs().endOf('day') }),
+            ...draft.fields,
+          }}
         >
           <FormSection title="稿件信息">
             <Form.Item
@@ -673,6 +693,7 @@ export default function ArticleList() {
         }
       />
       <RecordsNav section="content" />
+      {draft.notice && <p role="status">{draft.notice}</p>}
       <RecordsSummary
         items={['全部推文', '草稿', '待审', '待发布'].map((label, i) => ({
           label,

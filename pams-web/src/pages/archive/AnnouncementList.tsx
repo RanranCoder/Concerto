@@ -31,7 +31,8 @@ import {
   type AnnouncementVO,
 } from '@/api/announcement'
 import { listUsers, type UserVO } from '@/api/user'
-import { useAuthStore } from '@/stores/auth'
+import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
+import { useContentDraft } from '@/hooks/useContentDraft'
 import { useHasPerm } from '@/components/glass/RequireRole'
 
 interface AnnouncementFormValues {
@@ -56,6 +57,14 @@ export default function AnnouncementList() {
   const [publishOpen, setPublishOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<AnnouncementFormValues>()
+  const draft = useContentDraft({
+    path: '/archive/announcements', open: publishOpen, form, canCreate: hasPerm('notice:publish'),
+    reopen: () => setPublishOpen(true),
+  })
+  const closePublish = () => {
+    draft.reset(true)
+    setPublishOpen(false)
+  }
   const [detail, setDetail] = useState<AnnouncementVO | null>(null)
   const [confirmation, setConfirmation] = useState<{ version: number; confirmed_at: string | null } | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -116,15 +125,18 @@ export default function AnnouncementList() {
   }
 
   const openPublish = () => {
+    draft.reset()
     form.resetFields()
     form.setFieldsValue({ audienceAll: true, important: false, requireConfirmation: false })
     setPublishOpen(true)
   }
 
   const handlePublish = async () => {
-    const values = await form.validateFields()
-    setSaving(true)
+    const session = getAuthSessionVersion()
     try {
+      const values = await form.validateFields()
+      if (session !== getAuthSessionVersion()) return
+      setSaving(true)
       await createAnnouncement({
         title: values.title.trim(),
         content: values.content.trim(),
@@ -133,8 +145,9 @@ export default function AnnouncementList() {
         audienceAll: values.audienceAll,
         audienceUserIds: values.audienceAll ? [] : values.audienceUserIds,
       })
+      if (session !== getAuthSessionVersion()) return
       message.success('公告已发布')
-      setPublishOpen(false)
+      closePublish()
       fetchList()
     } catch {
       /* 校验失败或 http 拦截已提示 */
@@ -257,7 +270,7 @@ export default function AnnouncementList() {
         }
       />
       <RecordsNav section="archive" />
-
+      {!publishOpen && draft.notice && <p role="status">{draft.notice}</p>}
 
       <GlassTable<AnnouncementVO>
         scroll={{ x: 900 }}
@@ -274,10 +287,10 @@ export default function AnnouncementList() {
         description="填写公告标题与内容，发布后成员可在公告列表查看。"
         title="发布公告"
         open={publishOpen}
-        onCancel={() => setPublishOpen(false)}
+        onCancel={closePublish}
         footer={
           <Space>
-            <Button onClick={() => setPublishOpen(false)}>取消</Button>
+            <Button onClick={closePublish}>取消</Button>
             <Button
               type="primary"
               icon={<BellOutlined />}
@@ -289,7 +302,10 @@ export default function AnnouncementList() {
           </Space>
         }
       >
-        <Form form={form} layout="vertical" preserve={false} initialValues={{ audienceAll: true, important: false, requireConfirmation: false }}>
+        {draft.notice && <p role="status">{draft.notice}</p>}
+        <Form form={form} layout="vertical" preserve={false} initialValues={{
+          audienceAll: true, important: false, requireConfirmation: false, ...draft.fields,
+        }}>
           <Form.Item
             name="title"
             label="标题"

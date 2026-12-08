@@ -71,6 +71,12 @@ public class NewsService {
         return repository.findById(id).orElseThrow(() -> new BizException(2001, "新闻稿不存在"));
     }
 
+    public Map<String, Object> detail(Long id, Long orgId) {
+        if (orgId == null) throw new BizException(2001, "新闻稿不存在");
+        return toVo(repository.findByIdAndOrgId(id, orgId)
+                .orElseThrow(() -> new BizException(2001, "新闻稿不存在")));
+    }
+
     @Transactional
     public News create(Long authorId, NewsRequest req) {
         News n = new News();

@@ -2,7 +2,6 @@ package com.pams.module.content.controller;
 
 import com.pams.common.PageResult;
 import com.pams.common.Result;
-import com.pams.module.activity.controller.ActivityController;
 import com.pams.module.content.dto.NewsRequest;
 import com.pams.module.content.entity.News;
 import com.pams.module.content.service.NewsService;
@@ -26,6 +25,12 @@ public class NewsController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
         return Result.ok(service.page(keyword, page, size));
+    }
+
+    @PreAuthorize("hasAuthority('news:manage')")
+    @GetMapping("/{id}")
+    public Result<Map<String, Object>> detail(@PathVariable Long id, @AuthenticationPrincipal LoginUser current) {
+        return Result.ok(service.detail(id, current == null ? null : current.getOrgId()));
     }
 
     /** 新闻的增删改限干部，登录即可查询 */

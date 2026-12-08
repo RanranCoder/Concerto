@@ -1,12 +1,16 @@
 package com.pams.module.org;
 
 import com.pams.common.OrgContext;
+import com.pams.common.BizException;
 import com.pams.entity.Department;
 import com.pams.entity.Role;
 import com.pams.entity.User;
 import com.pams.module.activity.entity.Activity;
 import com.pams.module.activity.entity.ActivityStatus;
 import com.pams.module.activity.repository.ActivityRepository;
+import com.pams.module.content.entity.News;
+import com.pams.module.content.repository.NewsRepository;
+import com.pams.module.content.service.NewsService;
 import com.pams.repository.DepartmentRepository;
 import com.pams.repository.RoleRepository;
 import com.pams.repository.UserRepository;
@@ -14,12 +18,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 跨组织隔离矩阵（A3 收尾）：业务实体（{@code @TenantId} 自动过滤）
@@ -39,6 +45,9 @@ class CrossOrgIsolationTest {
     @Autowired DepartmentRepository departmentRepository;
     @Autowired UserRepository userRepository;
     @Autowired RoleRepository roleRepository;
+    @Autowired NewsRepository newsRepository;
+    @Autowired NewsService newsService;
+    @Autowired JdbcTemplate db;
 
     @AfterEach
     void clear() {
@@ -65,6 +74,27 @@ class CrossOrgIsolationTest {
         } finally {
             OrgContext.set(ORG_B);
             activityRepository.deleteById(id);
+        }
+    }
+
+    @Test
+    void newsDraftDetailRequiresTheOwnersOrganizationAndAnActiveRecord() {
+        OrgContext.set(ORG_B);
+        News news = new News();
+        news.setTitle("租户 B 新闻");
+        news.setContent("租户 B 的未公开正文");
+        news.setDeleted(0);
+        Long id = newsRepository.save(news).getId();
+        try {
+            assertThat(newsService.detail(id, ORG_B)).containsEntry("content", news.getContent());
+            assertThatThrownBy(() -> newsService.detail(id, null)).isInstanceOf(BizException.class);
+            OrgContext.set(ORG_A);
+            assertThatThrownBy(() -> newsService.detail(id, ORG_A)).isInstanceOf(BizException.class);
+            OrgContext.set(ORG_B);
+            newsService.delete(id);
+            assertThatThrownBy(() -> newsService.detail(id, ORG_B)).isInstanceOf(BizException.class);
+        } finally {
+            db.update("delete from news where id=? and org_id=?", id, ORG_B);
         }
     }
 

@@ -15,14 +15,14 @@
 | Controller 类 | 56 |
 | Controller 源码文件 | 56 |
 | 业务模块 | 18 |
-| HTTP 端点总数 | **353** |
-| ├ GET / POST / PUT / DELETE | 147 / 110 / 55 / 41 |
-| 带 `@PreAuthorize`（方法级或类级） | 237 |
+| HTTP 端点总数 | **354** |
+| ├ GET / POST / PUT / DELETE | 148 / 110 / 55 / 41 |
+| 带 `@PreAuthorize`（方法级或类级） | 238 |
 | 无 `@PreAuthorize`（含公开端点） | 116 |
 | 免登录公开端点 | 8 |
-| 返回 `Result<T>` / `PageResult<T>` 包装 | 343 |
+| 返回 `Result<T>` / `PageResult<T>` 包装 | 344 |
 | 非标准响应（文件流 / SSE / ResponseEntity 包装） | 10 |
-| 说明列：源码注释摘录 / 由动词与路径推断（†） | 120 / 233 |
+| 说明列：源码注释摘录 / 由动词与路径推断（†） | 120 / 234 |
 
 ### 1.1 按模块分布
 
@@ -39,7 +39,7 @@
 | `routine` | 日常事务（考勤 / 日程 / 活动排期） | 3 | **27** | 10 | 11 | 3 | 3 | 24 | 3 |
 | `schedule` | 课表 | 1 | **9** | 6 | 2 | 1 | 0 | 8 | 1 |
 | `archive` | 档案 / 材料 / 文件 / 公告 / 学分 / 模板 | 6 | **28** | 10 | 9 | 4 | 5 | 16 | 12 |
-| `content` | 内容（文章 / 新闻） | 2 | **14** | 3 | 3 | 6 | 2 | 11 | 3 |
+| `content` | 内容（文章 / 新闻） | 2 | **15** | 4 | 3 | 6 | 2 | 12 | 3 |
 | `notification` | 通知 / 待办 / 流式推送 | 4 | **18** | 12 | 1 | 5 | 0 | 0 | 18 |
 | `chat` | 群组聊天 | 1 | **11** | 3 | 3 | 3 | 2 | 8 | 3 |
 | `dashboard` | 首页仪表盘 | 1 | **1** | 1 | 0 | 0 | 0 | 0 | 1 |
@@ -495,7 +495,7 @@ Controller：`AnnouncementController`、`CreditController`、`FileController`、
 | **DELETE** | `/api/templates/{id}` | templates/{id} · 删除（delete） **†** | @Path id: Long | `Result<Void>` | `template:manage` |
 | **PUT** | `/api/templates/{id}` | templates/{id} · 更新（update） **†** | @Path id: Long, @Body req: TemplateRequest | `Result<Void>` | `template:manage` |
 
-### 4.12 内容（文章 / 新闻） · `content`（14 个）
+### 4.12 内容（文章 / 新闻） · `content`（15 个）
 
 Controller：`ArticleController`、`NewsController`
 
@@ -513,6 +513,7 @@ Controller：`ArticleController`、`NewsController`
 | GET | `/api/news` | news · 分页查询（page） **†** | @Query keyword: String, @Query page: int, @Query size: int | `Result<PageResult<Map<String, Object>>>` | — |
 | **POST** | `/api/news` | 新闻的增删改限干部，登录即可查询 | @Body req: NewsRequest | `Result<News>` | `news:manage` |
 | **DELETE** | `/api/news/{id}` | news/{id} · 删除（delete） **†** | @Path id: Long | `Result<Void>` | `news:manage` |
+| GET | `/api/news/{id}` | 读取当前组织的单篇新闻稿和更新时间，供恢复编辑前核对原稿 **†** | @Path id: Long | `Result<Map<String, Object>>` | `news:manage` |
 | **PUT** | `/api/news/{id}` | news/{id} · 更新（update） **†** | @Path id: Long, @Body req: NewsRequest | `Result<Void>` | `news:manage` |
 | **POST** | `/api/news/{id}/publish` | 发布新闻稿（DRAFT → PUBLISHED，记录发布日期） | @Path id: Long | `Result<Void>` | `news:publish` |
 
@@ -699,7 +700,7 @@ Controller：`AgentArtifactController`、`AgentBenchController`、`AgentControll
 | `archive` | `MaterialController` | `…/module/archive/controller/MaterialController.java` | 6 |
 | `archive` | `TemplateController` | `…/module/archive/controller/TemplateController.java` | 4 |
 | `content` | `ArticleController` | `…/module/content/controller/ArticleController.java` | 9 |
-| `content` | `NewsController` | `…/module/content/controller/NewsController.java` | 5 |
+| `content` | `NewsController` | `…/module/content/controller/NewsController.java` | 6 |
 | `notification` | `NotificationController` | `…/module/notification/controller/NotificationController.java` | 7 |
 | `notification` | `NotificationOperationsController` | `…/module/notification/controller/NotificationOperationsController.java` | 9 |
 | `notification` | `NotificationStreamController` | `…/module/notification/controller/NotificationStreamController.java` | 1 |

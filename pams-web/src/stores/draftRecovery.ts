@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { KbDocumentRequest } from '@/api/knowledge'
+import type { Dayjs } from 'dayjs'
 
 type Owner = { id: number; orgId: number | null }
 type PlanDraft = { kind: 'plan'; activityId: number; version: string; document: Blob }
@@ -9,7 +10,29 @@ type KnowledgeDraft = {
   updatedAt?: string | null
   fields: Partial<KbDocumentRequest>
 }
-type Draft = PlanDraft | KnowledgeDraft
+export interface ContentDraftFields {
+  title?: string
+  summary?: string
+  subtitle?: string
+  content?: string
+  coverUrl?: string
+  activityId?: number
+  authorId?: number
+  articleType?: string
+  deadline?: Dayjs
+  imageUrls?: string[]
+  important?: boolean
+  requireConfirmation?: boolean
+  audienceAll?: boolean
+  audienceUserIds?: number[]
+}
+type ContentDraft = {
+  kind: 'content'
+  recordId?: number
+  version?: string
+  fields: ContentDraftFields
+}
+type Draft = PlanDraft | KnowledgeDraft | ContentDraft
 type Capture = () => Draft | Promise<Draft> | null
 
 const RETENTION_MS = 15 * 60_000

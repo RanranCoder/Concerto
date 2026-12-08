@@ -3,6 +3,7 @@ import type { PageResult } from './types'
 
 export interface ArticleVO {
   id: number
+  revision?: number | null
   title: string
   summary: string
   content: string
