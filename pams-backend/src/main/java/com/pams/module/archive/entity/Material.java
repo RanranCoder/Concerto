@@ -1,5 +1,6 @@
 package com.pams.module.archive.entity;
 import com.pams.common.OrgScoped;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
 import org.hibernate.annotations.SQLRestriction;
@@ -25,6 +26,15 @@ public class Material implements OrgScoped {
     @Column(length = 500)
     private String description;
     private Long fileId;
+    @JsonIgnore
+    @Column(updatable = false)
+    private Long createFileId;
+    @JsonIgnore
+    @Column(length = 36, updatable = false)
+    private String createRequestId;
+    @JsonIgnore
+    @Column(length = 64, updatable = false)
+    private String createRequestHash;
     private LocalDateTime createdAt;
     private Integer deleted;
     @org.hibernate.annotations.TenantId

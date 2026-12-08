@@ -142,7 +142,7 @@ bash /opt/concerto/deploy.sh concerto /opt/releases/concerto-approved https://co
 
 更新应用前，按批准的迁移批次完成数据库迁移和恢复演练。部署脚本核验发布包及获批提交 `approved_commit`、更新应用镜像并检查 `/api/ready`。宿主机 Nginx 示例的 `concerto_web` 上游与 `PAMS_WEB_PORT` 默认端口均为 3000，使用其他端口时同步调整。 [发布包与部署](scripts/release/README.md) · [宿主机 Nginx 配置](scripts/notification-acceptance/concerto-domain.conf)
 
-- PostgreSQL 结构由一次性 Flyway 任务更新，当前发布要求 V84。V84 增加策划书交接字段。已有数据库升级时沿用现有初始化记录。 [迁移与兼容范围](scripts/postgresql/README.md) · [备份和恢复](scripts/postgresql/recovery.md)
+- PostgreSQL 结构由一次性 Flyway 任务更新，当前发布要求 V85。V85 记录活动材料的关联提交回执。已有数据库升级时沿用现有初始化记录。 [迁移与兼容范围](scripts/postgresql/README.md) · [备份和恢复](scripts/postgresql/recovery.md)
 - PostgreSQL 数据、附件和自动生成的 AI 密钥保存在各自的 Compose 卷中。恢复时关联数据库恢复点、附件快照和加密密钥版本。 [Compose 配置](docker-compose.postgresql.yml)
 - PostgreSQL Compose 服务默认轮转容器日志。Java 后端默认限制为 2 GiB 内存和 256 个进程及线程，可按预发实测调整。 [运维检查与预发验收](docs/Concerto-批次4生产放量操作手册.md#运维检查与预发验收)
 - SuperDoc 许可证通过 `VITE_SUPERDOC_LICENSE_KEY` 在前端构建时注入。Compose 本地构建读取根 `.env`，Vite 开发服务可在 `pams-web/.env.local` 中配置。更新部署许可证后需要重新构建前端。 [前端 Dockerfile](pams-web/Dockerfile)

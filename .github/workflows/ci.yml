@@ -148,13 +148,13 @@ jobs:
           PAMS_REDIS_ACCEPTANCE: '1'
           PAMS_REDIS_ACCEPTANCE_PORT: ${{ job.services.redis.ports['6379'] }}
         run: mvn -B -pl pams-backend -Dtest=RedisBatchAcceptanceTest test
-      - name: Run PostgreSQL search, isolation, plan handoff and attendance acceptance
+      - name: Run PostgreSQL business acceptance
         env:
           PAMS_PG_ACCEPTANCE_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pams_acceptance_redis
           PAMS_PG_ACCEPTANCE_USER: pams_runtime
           PAMS_PG_ACCEPTANCE_PASSWORD: acceptance-runtime-only
           PAMS_POSTGRESQL_ACCEPTANCE: '1'
-        run: mvn -B -pl pams-backend -Duser.timezone=Pacific/Honolulu -Dtest=BusinessTimeTest,UserSearchPostgresqlTest,TemplateIsolationTest,BenchmarkIsolationTest,PlanHandoffTest,NotificationPageQueryTest,NotificationServiceTest,SigninRosterWorkflowTest,RoutinePostgresqlConcurrencyTest test
+        run: mvn -B -pl pams-backend -Duser.timezone=Pacific/Honolulu -Dtest=BusinessTimeTest,UserSearchPostgresqlTest,TemplateIsolationTest,BenchmarkIsolationTest,PlanHandoffTest,NotificationPageQueryTest,NotificationServiceTest,SigninRosterWorkflowTest,RoutinePostgresqlConcurrencyTest,MaterialCreateReplayTest test
 
   python:
     name: Python contract and static checks (${{ matrix.python }})

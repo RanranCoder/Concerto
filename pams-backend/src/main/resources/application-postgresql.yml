@@ -79,5 +79,5 @@ pams:
   notification:
     rabbit-enabled: ${PAMS_NOTIFICATION_RABBIT_ENABLED:false}
   postgresql:
-    min-schema-version: '84'
-    max-schema-version: '84'
+    min-schema-version: '85'
+    max-schema-version: '85'

@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Set;
 import java.util.List;
+import java.util.Optional;
 
 public interface MaterialRepository extends JpaRepository<Material, Long>,
         JpaSpecificationExecutor<Material> {
@@ -27,4 +28,17 @@ public interface MaterialRepository extends JpaRepository<Material, Long>,
             """, nativeQuery = true)
     boolean hasSensitiveFileReference(@Param("org") Long orgId, @Param("file") Long fileId,
                                       @Param("types") Set<String> types);
+
+    @Query(value = """
+            select id, create_request_hash as "requestHash" from material
+            where org_id = :org and uploader_id = :uploader and create_file_id = :file
+              and create_request_id = :requestId
+            """, nativeQuery = true)
+    Optional<CreateReceipt> findCreateReceipt(@Param("org") Long orgId, @Param("uploader") Long uploaderId,
+                                              @Param("file") Long fileId, @Param("requestId") String requestId);
+
+    interface CreateReceipt {
+        Long getId();
+        String getRequestHash();
+    }
 }

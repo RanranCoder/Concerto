@@ -75,10 +75,10 @@ test('预览可以中止，重试后下载等待超过旧的 30 秒上限', asyn
   }
 })
 
-test('活动材料取消上传时不执行关联，关联失败后的重试复用上传结果', async ({ page }) => {
+test('活动材料取消上传时不执行关联，关联回执丢失后重试复用原提交', async ({ page }) => {
   await prepare(page)
   let uploads = 0
-  const links: number[] = []
+  const links: { fileId: number; createRequestId: string }[] = []
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
   await page.route('**/api/files/upload', async route => {
@@ -88,8 +88,8 @@ test('活动材料取消上传时不执行关联，关联失败后的重试复�
   })
   await page.route('**/api/materials', async route => {
     if (route.request().method() === 'GET') return route.fallback()
-    links.push(route.request().postDataJSON().fileId)
-    if (links.length === 1) return route.fulfill({ status: 500, json: { message: '夹具关联失败' } })
+    links.push(route.request().postDataJSON())
+    if (links.length === 1) return route.abort('connectionreset')
     return route.fulfill({ json: { code: 200, data: null } })
   })
   try {
@@ -107,12 +107,14 @@ test('活动材料取消上传时不执行关联，关联失败后的重试复�
     release()
     expect(links).toEqual([])
     await save.click()
-    await expect.poll(() => links).toEqual([111])
-    await expect(page.getByText('夹具关联失败')).toBeVisible()
-    await save.click()
+    await expect.poll(() => links.length).toBe(1)
+    await expect(drawer.getByText('未收到关联确认，请重试当前提交。')).toBeVisible()
+    await expect(drawer.getByRole('button', { name: '选择文件' })).toBeDisabled()
+    await drawer.getByRole('button', { name: '重试关联' }).click()
     await expect(drawer).toBeHidden()
     expect(uploads).toBe(2)
-    expect(links).toEqual([111, 111])
+    expect(links[0]).toMatchObject({ fileId: 111, createRequestId: expect.stringMatching(/^[a-f0-9-]{36}$/) })
+    expect(links).toEqual([links[0], links[0]])
   } finally { release() }
 })
 

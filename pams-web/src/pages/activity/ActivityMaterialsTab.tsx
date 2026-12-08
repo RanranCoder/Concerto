@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { App, Button, Form, Input, Select, Space, Upload } from 'antd'
 import { FileTextOutlined, PlusOutlined } from '@ant-design/icons'
-import { isCancel } from 'axios'
+import { isAxiosError, isCancel } from 'axios'
 import {
   listMaterials,
   createMaterial,
@@ -19,6 +19,7 @@ import GlassTable from './ActivityTable'
 import FilePreviewModal from '@/components/file/FilePreviewModal'
 import FormSurface from '@/components/form/FormSurface'
 import { useHasPerm } from '@/components/glass/RequireRole'
+import { createRequestId } from '@/utils/requestId'
 
 export default function ActivityMaterialsTab({
   activityId,
@@ -43,6 +44,7 @@ export default function ActivityMaterialsTab({
     [file, setFile] = useState<File | null>(null)
   const upload = useFileTransfer()
   const uploadedFile = useRef<{ file: File; bizType: string; id: number }>()
+  const association = useRef<Parameters<typeof createMaterial>[0]>()
   const savingRef = useRef(false)
   const load = useCallback(async () => {
     setLoading(true)
@@ -69,15 +71,23 @@ export default function ActivityMaterialsTab({
   const close = () => {
     if (saving) return
     const discard = () => {
+      const refresh = !!association.current
       setOpen(false)
       setFile(null)
       uploadedFile.current = undefined
+      association.current = undefined
       form.resetFields()
+      if (refresh) {
+        void load()
+        onChanged()
+      }
     }
     if (file || form.isFieldsTouched())
       modal.confirm({
         title: '放弃未上传的材料？',
-        content: '所选文件和材料说明尚未保存。',
+        content: association.current
+          ? '本次关联可能已保存。关闭后可在活动材料列表中查看。'
+          : '所选文件和材料说明尚未保存。',
         okText: '放弃修改',
         cancelText: '继续编辑',
         onOk: discard,
@@ -107,17 +117,26 @@ export default function ActivityMaterialsTab({
           return
         } finally { request.finish() }
       }
-      await createMaterial({
+      association.current ??= {
         activityId,
         fileId: uploaded.id,
+        createRequestId: createRequestId(),
         bizType: values.bizType,
         name: file.name,
         description: values.description,
-      })
+      }
+      try {
+        await createMaterial(association.current)
+      } catch (error) {
+        const status = isAxiosError(error) ? error.response?.status : undefined
+        if (status === 400 || status === 403 || status === 409) association.current = undefined
+        return
+      }
       if (session !== getAuthSessionVersion()) return
       setOpen(false)
       setFile(null)
       uploadedFile.current = undefined
+      association.current = undefined
       form.resetFields()
       await load()
       onChanged()
@@ -258,7 +277,7 @@ export default function ActivityMaterialsTab({
               取消
             </Button>
             <Button type="primary" loading={saving} onClick={save}>
-              上传并关联
+              {association.current ? '重试关联' : '上传并关联'}
             </Button>
           </Space>
         }
@@ -268,15 +287,16 @@ export default function ActivityMaterialsTab({
           <Button type="link" onClick={upload.cancel}>取消上传</Button>
         </Space>}
         {saving && !upload.transfer && <p role="status">正在关联活动材料</p>}
+        {!saving && association.current && <p role="status">未收到关联确认，请重试当前提交。</p>}
         <Form
           form={form}
           layout="vertical"
-          disabled={saving}
+          disabled={saving || !!association.current}
           initialValues={{ bizType: 'OTHER' }}
         >
           <Form.Item label="文件" required>
             <Upload
-              disabled={saving}
+              disabled={saving || !!association.current}
               beforeUpload={() => false}
               onChange={(info) =>
                 setFile(info.fileList.at(-1)?.originFileObj ?? null)

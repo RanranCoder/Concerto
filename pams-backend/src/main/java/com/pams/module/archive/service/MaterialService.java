@@ -1,5 +1,7 @@
 package com.pams.module.archive.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.PageBounds;
 
 import com.pams.common.BizException;
@@ -19,8 +21,12 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +34,7 @@ import java.util.Objects;
 
 @Service
 public class MaterialService {
+    private static final ObjectMapper REQUEST_JSON = new ObjectMapper();
     private final MaterialRepository repository;
     private final FileRecordRepository fileRecordRepository;
     private final FileService files;
@@ -102,10 +109,47 @@ public class MaterialService {
     public Material create(Long uploaderId, MaterialRequest req) {
         Material m = new Material();
         m.setUploaderId(uploaderId);
+        if (req.getCreateRequestId() != null) {
+            Long org = OrgContext.get();
+            var current = ToolContext.current(null, null).getLoginUser();
+            if (org == null || current == null || !org.equals(current.getOrgId()) || !current.getId().equals(uploaderId)) {
+                throw new BizException(403, "无权限上传材料");
+            }
+            Long fileId = req.getFileId();
+            if (fileId == null) throw new BizException(400, "重试标识需要已上传的文件");
+            // 同一原始附件上的重试在检查回执之前串行化，回执随材料一同提交。
+            fileRecordRepository.findByIdAndOrgId(fileId, org)
+                    .orElseThrow(() -> new BizException(4001, "文件不存在"));
+            String requestId = req.getCreateRequestId().toString();
+            String requestHash = createRequestHash(req);
+            var receipt = repository.findCreateReceipt(org, uploaderId, fileId, requestId);
+            if (receipt.isPresent()) {
+                var previous = receipt.get();
+                if (!requestHash.equals(previous.getRequestHash())) {
+                    throw new BizException(409, "此次提交已使用其他材料信息");
+                }
+                return repository.findById(previous.getId())
+                        .orElseThrow(() -> new BizException(409, "该次提交的材料已删除"));
+            }
+            m.setCreateFileId(fileId);
+            m.setCreateRequestId(requestId);
+            m.setCreateRequestHash(requestHash);
+        }
         apply(m, req);
         m.setDeleted(0);
         m.setCreatedAt(LocalDateTime.now());
         return repository.save(m);
+    }
+
+    private String createRequestHash(MaterialRequest req) {
+        try {
+            byte[] bytes = REQUEST_JSON.writeValueAsBytes(Arrays.asList(
+                    req.getName(), req.getBizType(), req.getActivityId(), req.getDeptId(),
+                    req.getTag(), req.getDescription()));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (JsonProcessingException | NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("无法生成材料提交摘要", ex);
+        }
     }
 
     @Transactional

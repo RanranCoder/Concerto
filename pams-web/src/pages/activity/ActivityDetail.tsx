@@ -844,6 +844,7 @@ export default function ActivityDetail({
       ),
       children: (
         <ActivityMaterialsTab
+          key={activityId}
           activityId={activityId}
           onChanged={fetchMaterials}
         />

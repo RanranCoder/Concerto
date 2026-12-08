@@ -2,6 +2,7 @@ package com.pams.module.archive.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
+import java.util.UUID;
 
 @Data
 public class MaterialRequest {
@@ -14,4 +15,5 @@ public class MaterialRequest {
     private String tag;
     private String description;
     private Long fileId;
+    private UUID createRequestId;
 }
