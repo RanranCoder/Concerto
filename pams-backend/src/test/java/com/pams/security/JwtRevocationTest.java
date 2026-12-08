@@ -55,6 +55,7 @@ class JwtRevocationTest {
 
     private String loginToken(String username, String password) throws Exception {
         String body = mvc.perform(post("/api/auth/login")
+                        .with(request -> { request.setRemoteAddr("198.51.100.22"); return request; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
                 .andExpect(status().isOk())

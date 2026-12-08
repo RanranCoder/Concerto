@@ -28,9 +28,14 @@ class PermissionGuardIntegrationTest {
     MockMvc mvc;
 
     private String login(String username) throws Exception {
+        return login(username, "123456");
+    }
+
+    private String login(String username, String password) throws Exception {
         MvcResult res = mvc.perform(post("/api/auth/login")
+                .with(request -> { request.setRemoteAddr("198.51.100.21"); return request; })
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"username\":\"" + username + "\",\"password\":\"123456\"}"))
+                .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
             .andExpect(jsonPath("$.data.token").isNotEmpty())
             .andReturn();
         String body = res.getResponse().getContentAsString();
@@ -134,7 +139,7 @@ class PermissionGuardIntegrationTest {
         mvc.perform(post("/api/users").header("Authorization", bearer("zhuren"))
                 .contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isOk());
-        mvc.perform(get("/api/roles").header("Authorization", "Bearer " + new com.fasterxml.jackson.databind.ObjectMapper().readTree(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"permup\",\"password\":\"InitialPass88\"}")).andReturn().getResponse().getContentAsString()).path("data").path("token").asText()))
+        mvc.perform(get("/api/roles").header("Authorization", "Bearer " + login("permup", "InitialPass88")))
             .andExpect(status().isForbidden());
     }
 

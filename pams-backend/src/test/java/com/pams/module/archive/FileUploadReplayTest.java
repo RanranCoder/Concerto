@@ -122,6 +122,7 @@ class FileUploadReplayTest {
 
     private String login(String username) throws Exception {
         return "Bearer " + JSON.readTree(mvc.perform(post("/api/auth/login")
+                .with(request -> { request.setRemoteAddr("198.51.100.23"); return request; })
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"username":"%s","password":"123456"}

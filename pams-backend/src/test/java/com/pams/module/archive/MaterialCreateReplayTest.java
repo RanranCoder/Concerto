@@ -94,6 +94,7 @@ class MaterialCreateReplayTest {
 
     private String login() throws Exception {
         return "Bearer " + JSON.readTree(mvc.perform(post("/api/auth/login")
+                .with(request -> { request.setRemoteAddr("198.51.100.24"); return request; })
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"username":"admin","password":"123456"}
