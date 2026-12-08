@@ -1,10 +1,10 @@
 package com.pams.module.agent.python;
 
 import com.pams.common.OrgContext;
-import com.pams.module.agent.provider.AgentProviderService.WorkerCredential;
 import com.pams.module.agent.python.PythonJobContract.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -45,9 +45,9 @@ class PythonWorkerController {
     }
 
     @PostMapping("jobs/{id}/credential")
-    ResponseEntity<WorkerCredential> credential(@PathVariable UUID id, @RequestBody LeaseProof proof) {
-        var credential = jobs.credential(id, proof);
-        return credential == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(credential);
+    ResponseEntity<Void> credential(@PathVariable UUID id, @RequestBody LeaseProof proof) {
+        jobs.checkRuleLease(id, proof);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("jobs/{id}/complete")
@@ -57,7 +57,11 @@ class PythonWorkerController {
 
     @PostMapping("jobs/{id}/model-turn")
     ResponseEntity<ModelTurn> modelTurn(@PathVariable UUID id, @RequestBody ModelInput input) {
-        return inOrganization(input.lease(), () -> result(jobs.modelTurn(id, input)));
+        return inOrganization(input.lease(), () -> {
+            var turn = jobs.modelTurn(id, input);
+            return turn == null ? ResponseEntity.status(409).build()
+                    : ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(turn);
+        });
     }
 
     @PostMapping("jobs/{id}/model-tool")

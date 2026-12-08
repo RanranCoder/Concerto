@@ -6,7 +6,7 @@ Java 按组织接收无附加引用的只读聊天。受理时选择引擎和输
 
 ## 3C 模型与人工确认
 
-Python 协调 Agent 提炼用户目标，Java 复核模型摘要并再次脱敏，查询专家随后选用活动概览或本人待办工具。Java 用当前权限执行只读查询并裁剪、脱敏结果。Worker 使用租约领取指定服务商版本的凭据，按 Java 审批的 IP 连接 HTTPS，并校验配置域名的证书。支持 Responses 和 Chat Completions，模型请求使用有界历史，受限历史会在构建快照时剔除。模型摘要、工具事实与应答分别经过 Java 的出站或回写处理。
+Python 协调 Agent 提炼用户目标，Java 复核模型摘要并再次脱敏，查询专家随后选用活动概览或本人待办工具。Java 用当前权限执行只读查询并裁剪、脱敏结果。模型任务的 Worker 使用租约领取指定组织和服务商版本的凭据，按 Java 审批的 IP 连接 HTTPS，并校验配置域名的证书。规则任务的旧版凭据接口只验证租约，成功返回空响应。支持 Responses 和 Chat Completions，模型请求使用有界历史，受限历史会在构建快照时剔除。模型摘要、工具事实与应答分别经过 Java 的出站或回写处理。
 
 额外配置写操作试点组织后，标准模式可为创建活动生成补全表单或待确认清单。等待时 Java 保存待办并关闭当前 SSE 流，Worker 释放租约。确认时 Java 核验当前授权和确认令牌，在同一事务执行创建、保存业务回执和登记唯一续跑。原请求状态和确认回执都带有续跑请求与新流，工作台从持久会话恢复。知识问答、带附件引用的聊天及试点外的标准模式继续走原 Java 流程。
 
@@ -32,6 +32,7 @@ Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目�
 - 用现有 PostgreSQL 迁移入口更新到 V81。运行使用 `postgresql` profile 与运行角色。V78 的待处理 stub 任务保留 v1 兼容契约。
 - 合并 `docker-compose.postgresql.yml` 和 `docker-compose.agent-python.yml`。通过 `PAMS_RABBIT_HOST` 和 `PAMS_RABBIT_PORT` 指定内部网络可达的 AMQPS Broker。Java 使用可发布与声明拓扑的账号和 PKCS#12 信任库，Worker 使用仅能消费工作队列的账号和 CA 文件。Java Worker 接口与 Python API 分别配置服务令牌，服务证书 SAN 覆盖实际 DNS 名。Python API 容器以 UID 10001 读取自己的证书文件，各内部 TLS 端口都只在服务网开放。
 - 用 `PAMS_AGENT_PYTHON_ORG_IDS` 配置 stub 组织，用 `PAMS_AGENT_PYTHON_MODEL_ORG_IDS` 配置模型测试组织。模型路由需要 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`、`PAMS_AI_MODEL_WORKER_ENABLED=true` 及组织已选用的 HTTPS 服务商。Worker 的 RabbitMQ 账号需要能够消费 v2 工作队列，使用私有 CA 时可设置容器内的 `PAMS_AI_MODEL_CA_FILE`。模型测试组织没有默认服务商时，只读请求使用 stub。
+- 共享模型 Worker 在任务运行时会收到服务商密钥。租约限制向 Java 领取凭据，服务商密钥的有效期和额度由服务商管理。预发配置按组织使用专用推理密钥，并在服务商支持时限制模型和用量。
 - `PAMS_AGENT_PYTHON_WRITE_ORG_IDS` 必须是模型组织列表的子集，默认留空。HTTPS 标准模式可预览创建活动。gRPC 标准模式按能力清单开放更多写预览及明确授权的 Word 草稿保存，由 Java 核验权限与回执。确认后的续跑使用同一服务商版本及只读模式。 [批次 7 工具目录与草稿](../docs/Concerto-平台升级-批次7.md)
 - 清空 Agent stub、模型、写入和问答组织列表可停止新聊天进入 Python。保留 Worker、凭据导出和原服务商版本处理既有任务。退出 Worker 前同时检查 `QUEUED`、`RUNNING`、`WAITING_INPUT` 和 `WAITING_CONFIRM`，确认类任务仍可能登记续跑。
 

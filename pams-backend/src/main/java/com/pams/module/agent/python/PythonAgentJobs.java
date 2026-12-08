@@ -14,7 +14,6 @@ import com.pams.module.agent.core.ToolResult;
 import com.pams.module.agent.entity.AgentMessage;
 import com.pams.module.agent.entity.AgentRequest;
 import com.pams.module.agent.provider.AgentProviderService;
-import com.pams.module.agent.provider.AgentProviderService.WorkerCredential;
 import com.pams.module.agent.provider.AgentProviderService.WorkerModelConnection;
 import com.pams.module.agent.orchestration.ControlledBindings;
 import com.pams.module.agent.orchestration.CollaborationRouter;
@@ -170,8 +169,8 @@ public class PythonAgentJobs {
         }
         // Persist only the approved model input. Retries use the same bounded conversation snapshot.
         String prompt = policy.egressText(Sensitivity.SENSITIVE, message);
-        var provider = exportCredentials ? providers.workerProvider(org) : null;
-        boolean model = modelOrganizations.contains(org) && provider != null;
+        var provider = modelOrganizations.contains(org) ? providers.workerProvider(org) : null;
+        boolean model = provider != null;
         if ((!ctx.isReadonly() || !refs.isEmpty()) && !model)
             throw new BizException(409, "模型配置已变化，请重新发起");
         var attached = refsResolver.resolve(refs, bound);
@@ -267,15 +266,12 @@ public class PythonAgentJobs {
     }
 
     @Transactional
-    public WorkerCredential credential(UUID id, LeaseProof proof) {
+    public void checkRuleLease(UUID id, LeaseProof proof) {
         Job job = leased(id, proof);
         if (job == null || job.model()) throw new BizException(409, "执行租约已失效");
         var authority = authority(job);
-        // Credential access has no lifecycle side effects.
         if (!authority.authorized() || authority.cancelled() || !leaseLive(id))
             throw new BizException(409, "执行租约已失效");
-        if (!exportCredentials || job.provider() == null) return null;
-        return providers.workerCredential(job.org(), job.provider(), job.providerVersion());
     }
 
     long workerOrganization(UUID id) {
@@ -296,8 +292,14 @@ public class PythonAgentJobs {
         if (job == null || !job.model() || !exportCredentials || ToolContext.MODE_KB.equals(job.mode())) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
+        return issueModelConnection(job, identity);
+    }
+
+    private WorkerModelConnection issueModelConnection(Job job, Authority identity) {
         try {
-            return providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
+            var connection = providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
+            // Endpoint resolution may outlast the lease even while the job row is locked.
+            return leaseLive(job.id()) ? connection : null;
         } catch (BizException unavailable) {
             terminal(job, "FAILED", identity.username(), false);
             return null;
@@ -342,12 +344,8 @@ public class PythonAgentJobs {
         }
         WorkerModelConnection connection = null;
         if (operation == null) {
-            try {
-                connection = providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
-            } catch (BizException unavailable) {
-                terminal(job, "FAILED", identity.username(), false);
-                return null;
-            }
+            connection = issueModelConnection(job, identity);
+            if (connection == null) return null;
         }
         if (operation != null && !replay) saveReceipt(id, input.lease(), "turn", operation, hash, null);
         var history = readHistory(job.history());
@@ -412,12 +410,7 @@ public class PythonAgentJobs {
             terminal(job, "FAILED", identity.username(), false);
             return null;
         }
-        try {
-            return providers.workerModelConnection(job.org(), job.provider(), job.providerVersion());
-        } catch (BizException unavailable) {
-            terminal(job, "FAILED", identity.username(), false);
-            return null;
-        }
+        return issueModelConnection(job, identity);
     }
 
     private KnowledgeWork knowledgeWork(Job job) {

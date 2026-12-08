@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -513,6 +514,27 @@ ssl_options.fail_if_no_peer_cert = false
                                  "status": "SUCCESS", "reply": "forged"}).status_code == 409
             assert internal.post(route + "credential", json={**old, "lease_token": str(uuid4())}).status_code == 409
             assert internal.post(route + "credential", json=old).status_code == 204
+            # A job queued by an older backend could still have a current model binding.
+            legacy_provider = int(sql(f"""
+                INSERT INTO pams.agent_provider_config
+                    (org_id, display_name, protocol, base_url, model_id, api_key_ciphertext, version)
+                VALUES (1, 'Legacy fixture', 'openai_responses', 'https://127.0.0.1/v1', 'fixture', '{SYNTHETIC_CIPHERTEXT}', 1)
+                RETURNING id
+                """))
+            sql(f"INSERT INTO pams.agent_provider_default (org_id, config_id) VALUES (1, {legacy_provider});"
+                f"UPDATE pams.agent_python_job SET provider_id = {legacy_provider}, provider_version = 1 "
+                f"WHERE id = '{job['id']}'")
+            assert internal.post(route + "credential", json=old).status_code == 204
+            assert internal.post(route + "model-turn", json={"lease": old}).status_code == 409
+            if worker_grpc:
+                lease = agent_rpc.AgentLease(job_id=job["id"], event_id=event["event_id"],
+                                            dispatch_version=1, attempt=1, lease_token=old_token)
+                with worker_channel(worker_target, cert, agent_token) as channel:
+                    rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, AgentWorkerServiceStub(channel).GetModelConnection,
+                                agent_rpc.GetModelConnectionRequest(lease=lease))
+            sql(f"UPDATE pams.agent_python_job SET provider_id = NULL, provider_version = NULL WHERE id = '{job['id']}';"
+                "DELETE FROM pams.agent_provider_default WHERE org_id = 1;"
+                f"DELETE FROM pams.agent_provider_config WHERE id = {legacy_provider}")
             stop(started)
             sql(f"UPDATE pams.agent_python_job SET lease_until = clock_timestamp() - interval '1 second'"
                 f" WHERE id = '{job['id']}'")
@@ -587,6 +609,61 @@ ssl_options.fail_if_no_peer_cert = false
                             await asyncio.sleep(0.25)
                     raise AssertionError("Java did not publish v2 model work")
 
+                def verify_connection_fence(change):
+                    probe = submit("查询活动，验证模型凭据领取")
+                    probe_job = dbjob(probe["requestId"])["id"]
+                    delivery = asyncio.run(inspect_model_delivery(probe_job, requeue=False))
+                    probe_route = f"jobs/{probe_job}/"
+                    channel_context = worker_channel(worker_target, cert, agent_token) if worker_grpc else nullcontext()
+                    with channel_context as channel:
+                        if worker_grpc:
+                            stub = AgentWorkerServiceStub(channel)
+                            lease = claim_agent_rpc(stub, delivery)
+                            wrong_job = agent_rpc.AgentLease.FromString(lease.SerializeToString())
+                            wrong_job.job_id = str(uuid4())
+                            rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.GetModelConnection,
+                                        agent_rpc.GetModelConnectionRequest(lease=wrong_job))
+
+                            def check_connection(*, allowed):
+                                request = agent_rpc.GetModelConnectionRequest(lease=lease)
+                                if allowed:
+                                    connection = stub.GetModelConnection(request, timeout=5).connection
+                                    assert hmac.compare_digest(connection.api_key, SYNTHETIC_MODEL_KEY) is True
+                                else:
+                                    rejects_rpc(grpc.StatusCode.FAILED_PRECONDITION, stub.GetModelConnection, request)
+                        else:
+                            body = internal.post(probe_route + "claim", json=delivery).raise_for_status().json()
+                            proof = {key: delivery[key] for key in ("event_id", "dispatch_version", "org_id")}
+                            proof.update(attempt=body["attempt"], lease_token=body["lease_token"])
+                            assert internal.post(probe_route + "credential", json=proof).status_code == 409
+                            assert internal.post(probe_route + "model-turn",
+                                                 json={"lease": {**proof, "org_id": 99}}).status_code == 409
+
+                            def check_connection(*, allowed):
+                                response = internal.post(probe_route + "model-turn", json={"lease": proof})
+                                if allowed:
+                                    assert response.status_code == 200
+                                    assert response.headers["cache-control"] == "no-store"
+                                    secret = response.json()["connection"]["credential"]["api_key"]
+                                    assert hmac.compare_digest(secret, SYNTHETIC_MODEL_KEY) is True
+                                else:
+                                    assert response.status_code == 409
+
+                        check_connection(allowed=True)
+                        if change == "expire":
+                            sql("UPDATE pams.agent_python_job SET lease_until = clock_timestamp() - interval '1 second' "
+                                f"WHERE id = '{probe_job}'")
+                        elif change == "provider":
+                            sql(f"UPDATE pams.agent_provider_config SET version = version + 1 WHERE id = {provider}")
+                        else:
+                            sql("UPDATE pams.organization SET authz_version = authz_version + 1 WHERE id = 1")
+                        check_connection(allowed=False)
+                    if change == "expire":
+                        public.post(f"agent/chat/{probe['streamId']}/abort").raise_for_status()
+
+                for change in ("expire", "provider", "authorization"):
+                    verify_connection_fence(change)
+
                 next_job = submit("查询我的活动，号码 13812345678", conversation)
                 asyncio.run(inspect_model_delivery(dbjob(next_job["requestId"])["id"]))
                 model_worker = worker("worker-model", 0, model=True, knowledge=worker_grpc)
@@ -612,6 +689,7 @@ ssl_options.fail_if_no_peer_cert = false
                     assert facts["tool_results"][0]["tool"] == "queryActivityOverview"
                     frames = public.get(f"agent/streams/{next_job['streamId']}/events").text
                     assert "event:MESSAGE_DONE" in frames and "137****5678" in frames and "13712345678" not in frames
+                    assert SYNTHETIC_MODEL_KEY not in frames
                     assert "Python Worker 正在处理，完成后显示完整答复。" in frames
 
                 if worker_grpc:

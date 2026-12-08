@@ -251,7 +251,7 @@ public class AgentProviderService {
                 """, (rs, i) -> new WorkerProvider(rs.getLong(1), rs.getLong(2)), org).stream().findFirst().orElse(null);
     }
 
-    public WorkerCredential workerCredential(long org, long id, long version) {
+    WorkerCredential workerCredential(long org, long id, long version) {
         var config = workerConfig(org, id, version);
         return new WorkerCredential(config.protocol, urls.validate(config.url), config.model,
                 secrets.decrypt(config.ciphertext));

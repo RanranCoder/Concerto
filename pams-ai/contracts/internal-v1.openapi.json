@@ -180,17 +180,7 @@
             "description": "Worker identity required"
           },
           "409": {
-            "description": "Attempt fenced or provider configuration changed"
-          },
-          "200": {
-            "description": "Result",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Credential"
-                }
-              }
-            }
+            "description": "Attempt fenced or job is not a rule task"
           }
         }
       }
@@ -485,30 +475,6 @@
             ]
           }
         }
-      },
-      "Credential": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "protocol": {
-            "type": "string"
-          },
-          "base_url": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "api_key": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "protocol",
-          "base_url",
-          "model",
-          "api_key"
-        ]
       }
     }
   }
