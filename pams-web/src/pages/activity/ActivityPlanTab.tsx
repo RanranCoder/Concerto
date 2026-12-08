@@ -214,11 +214,12 @@ export default function ActivityPlanTab({
   )
   useEffect(() => {
     let cancelled = false
+    const controller = new AbortController()
     setBlob(null)
     setPreviewBusy(true)
     setPreviewError(false)
     const prepare = latest?.documentFileId
-      ? fetchPlanDocument(latest.id)
+      ? fetchPlanDocument(latest.id, { signal: controller.signal, silentError: true })
       : planToDocx(fromPlan(latest), meta, fromOverrides(latest), latest ? parseSectionOrder(latest.sectionOrder) : [{ label: '正文', field: 'content' }])
     prepare
       .then((data) => {
@@ -232,6 +233,7 @@ export default function ActivityPlanTab({
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [latest, meta])
   const openEditor = () => {

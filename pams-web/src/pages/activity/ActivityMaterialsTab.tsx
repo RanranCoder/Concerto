@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { App, Button, Form, Input, Select, Space, Upload } from 'antd'
 import { FileTextOutlined, PlusOutlined } from '@ant-design/icons'
+import { isCancel } from 'axios'
 import {
   listMaterials,
   createMaterial,
@@ -8,7 +9,11 @@ import {
   MATERIAL_BIZ_TYPE_OPTIONS,
   type MaterialVO,
 } from '@/api/material'
-import { uploadFile, downloadFile } from '@/api/file'
+import { uploadFile } from '@/api/file'
+import { getAuthSessionVersion } from '@/stores/auth'
+import { useFileTransfer } from '@/hooks/useFileTransfer'
+import FileTransferProgress from '@/components/file/FileTransferProgress'
+import FileDownloadButton from '@/components/file/FileDownloadButton'
 import GlassCard from '@/components/glass/GlassCard'
 import GlassTable from './ActivityTable'
 import FilePreviewModal from '@/components/file/FilePreviewModal'
@@ -36,6 +41,9 @@ export default function ActivityMaterialsTab({
     [open, setOpen] = useState(false),
     [saving, setSaving] = useState(false),
     [file, setFile] = useState<File | null>(null)
+  const upload = useFileTransfer()
+  const uploadedFile = useRef<{ file: File; bizType: string; id: number }>()
+  const savingRef = useRef(false)
   const load = useCallback(async () => {
     setLoading(true)
     setFailed(false)
@@ -63,6 +71,7 @@ export default function ActivityMaterialsTab({
     const discard = () => {
       setOpen(false)
       setFile(null)
+      uploadedFile.current = undefined
       form.resetFields()
     }
     if (file || form.isFieldsTouched())
@@ -76,19 +85,28 @@ export default function ActivityMaterialsTab({
     else discard()
   }
   const save = async () => {
-    let values
+    if (savingRef.current) return
+    const session = getAuthSessionVersion()
+    savingRef.current = true
     try {
-      values = await form.validateFields()
-    } catch {
-      return
-    }
-    if (!file) {
-      message.warning('请选择文件')
-      return
-    }
-    setSaving(true)
-    try {
-      const uploaded = await uploadFile(file, values.bizType)
+      const values = await form.validateFields()
+      if (session !== getAuthSessionVersion()) return
+      if (!file) { message.warning('请选择文件'); return }
+      setSaving(true)
+      let uploaded = uploadedFile.current
+      if (uploaded?.file !== file || uploaded.bizType !== values.bizType) {
+        const request = upload.start()
+        if (!request) return
+        try {
+          const record = await uploadFile(file, values.bizType, request.options)
+          if (!request.isCurrent() || session !== getAuthSessionVersion()) return
+          uploaded = { file, bizType: values.bizType, id: record.id }
+          uploadedFile.current = uploaded
+        } catch (error) {
+          if (request.isCurrent() && !isCancel(error)) message.error('上传未完成，请重试')
+          return
+        } finally { request.finish() }
+      }
       await createMaterial({
         activityId,
         fileId: uploaded.id,
@@ -96,8 +114,10 @@ export default function ActivityMaterialsTab({
         name: file.name,
         description: values.description,
       })
+      if (session !== getAuthSessionVersion()) return
       setOpen(false)
       setFile(null)
+      uploadedFile.current = undefined
       form.resetFields()
       await load()
       onChanged()
@@ -105,6 +125,7 @@ export default function ActivityMaterialsTab({
     } catch {
       /* Keep the selected file and metadata so the upload can be retried. */
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -206,16 +227,11 @@ export default function ActivityMaterialsTab({
                 >
                   预览
                 </Button>
-                <Button
+                <FileDownloadButton
                   type="link"
-                  disabled={!r.fileId}
-                  onClick={() =>
-                    r.fileId &&
-                    downloadFile(r.fileId, r.originFilename || r.name)
-                  }
-                >
-                  下载
-                </Button>
+                  fileId={r.fileId}
+                  fileName={r.originFilename || r.name}
+                />
               </Space>
             ),
           },
@@ -247,13 +263,20 @@ export default function ActivityMaterialsTab({
           </Space>
         }
       >
+        {upload.transfer && <Space size="small" wrap>
+          <FileTransferProgress label="正在上传材料" percent={upload.transfer.percent} />
+          <Button type="link" onClick={upload.cancel}>取消上传</Button>
+        </Space>}
+        {saving && !upload.transfer && <p role="status">正在关联活动材料</p>}
         <Form
           form={form}
           layout="vertical"
+          disabled={saving}
           initialValues={{ bizType: 'OTHER' }}
         >
           <Form.Item label="文件" required>
             <Upload
+              disabled={saving}
               beforeUpload={() => false}
               onChange={(info) =>
                 setFile(info.fileList.at(-1)?.originFileObj ?? null)

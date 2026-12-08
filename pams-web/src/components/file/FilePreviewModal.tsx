@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button, Empty, Modal, Space, Spin } from 'antd'
 import { DownloadOutlined, EyeOutlined } from '@ant-design/icons'
-import { downloadFile } from '@/api/file'
+import { fetchFileBlob } from '@/api/file'
 import DOMPurify from 'dompurify'
-import { fetchFileBlob } from './httpBlob'
+import FileDownloadButton from './FileDownloadButton'
+import FileTransferProgress from './FileTransferProgress'
 
 /**
  * 文件预览组件（PRD F03/F04）
@@ -49,9 +50,7 @@ export default function FilePreviewModal({ open, onClose, fileId, fileName, extr
       footer={
         <Space>
           {extra}
-          <Button icon={<DownloadOutlined />} type="primary" onClick={() => downloadFile(fileId, fileName)}>
-            下载
-          </Button>
+          {open && <FileDownloadButton key={fileId} icon={<DownloadOutlined />} type="primary" fileId={fileId} fileName={fileName} />}
           <Button onClick={onClose}>关闭</Button>
         </Space>
       }
@@ -63,6 +62,10 @@ export default function FilePreviewModal({ open, onClose, fileId, fileName, extr
 
 function FilePreviewContent({ fileId, fileName, ext }: { fileId: number; fileName: string; ext: string }) {
   const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
+  const [percent, setPercent] = useState<number | null>(null)
+  const [received, setReceived] = useState(false)
+  const request = useRef<AbortController>()
   const [wordHtml, setWordHtml] = useState<string | null>(null)
   const [excelRows, setExcelRows] = useState<{ headers: string[]; rows: string[][] } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -82,11 +85,21 @@ function FilePreviewContent({ fileId, fileName, ext }: { fileId: number; fileNam
     }
 
     const controller = new AbortController()
+    request.current = controller
+    setLoading(true)
+    setError(null)
+    setPercent(null)
+    setReceived(false)
     let objectUrl: string | null = null
     async function load() {
       try {
-        const blob = await fetchFileBlob(fileId, controller.signal)
+        const blob = await fetchFileBlob(fileId, {
+          signal: controller.signal,
+          silentError: true,
+          onProgress: value => { if (!controller.signal.aborted) setPercent(value) },
+        })
         if (controller.signal.aborted) return
+        setReceived(true)
         if (isImage) {
           objectUrl = URL.createObjectURL(blob)
           setBlobUrl(objectUrl)
@@ -131,28 +144,40 @@ function FilePreviewContent({ fileId, fileName, ext }: { fileId: number; fileNam
       } catch {
         if (!controller.signal.aborted) setError('文件预览失败，请下载后查看')
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted) {
+          request.current = undefined
+          setLoading(false)
+        }
       }
     }
     void load()
     return () => {
       controller.abort()
+      if (request.current === controller) request.current = undefined
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [fileId, isImage, isPdf, isWord, isExcel])
+  }, [attempt, fileId, isImage, isPdf, isWord, isExcel])
+
+  const cancelPreview = () => {
+    request.current?.abort()
+    request.current = undefined
+    setError('已取消预览')
+    setLoading(false)
+  }
 
   return (
       <div style={{ minHeight: 320, maxHeight: '70vh', overflow: 'auto' }}>
         {loading && (
           <div style={{ textAlign: 'center', padding: 80 }}>
-            <Spin />
+            <Space direction="vertical">
+              {received ? <span role="status">正在准备预览</span> : <FileTransferProgress label="正在读取文件" percent={percent} />}
+              <Button type="link" onClick={cancelPreview}>取消预览</Button>
+            </Space>
           </div>
         )}
         {!loading && error && (
           <Empty description={error}>
-            <Button icon={<DownloadOutlined />} onClick={() => downloadFile(fileId, fileName)}>
-              下载文件
-            </Button>
+            <Button onClick={() => setAttempt(n => n + 1)}>重试预览</Button>
           </Empty>
         )}
         {!loading && !error && isImage && blobUrl && (
@@ -189,11 +214,7 @@ function FilePreviewContent({ fileId, fileName, ext }: { fileId: number; fileNam
           </table>
         )}
         {!loading && !error && !isImage && !isPdf && !isWord && !isExcel && (
-          <Empty description={`暂不支持 ${ext || '未知'} 格式在线预览`}>
-            <Button icon={<DownloadOutlined />} onClick={() => downloadFile(fileId, fileName)}>
-              下载文件
-            </Button>
-          </Empty>
+          <Empty description={`暂不支持 ${ext || '未知'} 格式在线预览`} />
         )}
       </div>
   )

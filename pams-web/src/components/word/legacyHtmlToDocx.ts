@@ -255,9 +255,8 @@ async function defaultFetchBlob(url: string): Promise<Blob | null> {
   const m = /\/api\/files\/(\d+)\/download/.exec(url)
   if (m) {
     try {
-      const { http } = await import('@/api/http')
-      const res = (await http.get(`/files/${Number(m[1])}/download`, { responseType: 'blob' })) as unknown as { data: Blob }
-      return res.data
+      const { fetchFileBlob } = await import('@/api/file')
+      return await fetchFileBlob(Number(m[1]), { silentError: true })
     } catch {
       return null
     }

@@ -38,6 +38,7 @@ import {
   type TemplateVO,
 } from '@/api/template'
 import { downloadFile } from '@/api/file'
+import FileDownloadButton from '@/components/file/FileDownloadButton'
 import { listUsers, type UserVO } from '@/api/user'
 
 interface TemplateFormValues {
@@ -147,7 +148,11 @@ export default function TemplateList() {
       message.warning('该模板未关联文件')
       return
     }
-    await downloadFile(r.fileId, r.name)
+    try {
+      await downloadFile(r.fileId, r.name)
+    } catch {
+      return
+    }
     const guide: Record<string, string> = {
       SEAT: '模板已下载：可在活动详情座位表 Tab 参考搭建，或直接打印使用',
       AGENDA: '模板已下载：填写后可在活动详情议程 Tab 对照录入',
@@ -220,16 +225,13 @@ export default function TemplateList() {
                       >
                         使用
                       </Button>
-                      <Button
+                      <FileDownloadButton
                         type="link"
                         size="small"
                         icon={<DownloadOutlined />}
-                        onClick={() =>
-                          downloadFile(r.fileId!, r.originFilename || r.name)
-                        }
-                      >
-                        下载
-                      </Button>
+                        fileId={r.fileId}
+                        fileName={r.originFilename || r.name}
+                      />
                     </>
                   )}
                   {hasPerm('template:manage') && (
@@ -304,7 +306,7 @@ export default function TemplateList() {
             />
           </Form.Item>
           <Form.Item label="文件" required>
-            <UploadFile onUploaded={(id) => setFileId(id)} />
+            <UploadFile onUploadStart={() => setFileId(null)} onUploaded={setFileId} />
           </Form.Item>
         </Form>
       </FormSurface>

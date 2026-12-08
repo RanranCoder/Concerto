@@ -151,7 +151,9 @@ describe('策划书文档工作区', () => {
 
   it('原生版本直接获取 DOCX，不再走 HTML 重建', async () => {
     mount(workspace({ ...saved, documentFileId: 88, documentText: '原生正文' }))
-    await waitFor(() => expect(api.fetchPlanDocument).toHaveBeenCalledWith(11))
+    await waitFor(() => expect(api.fetchPlanDocument).toHaveBeenCalledWith(11, {
+      signal: expect.any(AbortSignal), silentError: true,
+    }))
     expect(planToDocx).not.toHaveBeenCalled()
     await edit()
     expect((screen.getByRole('textbox', { name: '文档正文' }) as HTMLTextAreaElement).value).toBe('已保存的原生文档')

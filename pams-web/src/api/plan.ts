@@ -1,4 +1,5 @@
-import { get, post, put, http } from './http'
+import { get, post, put } from './http'
+import { requestFile, type FileTransferOptions } from './file'
 import type { ActivityDetail, ActivityPlanVO } from './activity'
 
 export interface PlanSave {
@@ -34,8 +35,8 @@ export const latestPlan = (activityId: number) =>
   get<ActivityPlanVO | null>('/plans', { activityId })
 export const getPlan = (id: number) => get<ActivityPlanVO>(`/plans/${id}`)
 /** Version policy is sufficient; unrelated archive download permissions are not required. */
-export const fetchPlanDocument = async (id: number): Promise<Blob> => {
-  const response = await http.get(`/plans/${id}/document`, { responseType: 'blob' }) as unknown as { data: Blob }
+export const fetchPlanDocument = async (id: number, options?: FileTransferOptions): Promise<Blob> => {
+  const response = await requestFile(`/plans/${id}/document`, options)
   return response.data
 }
 export const createPlan = (data: PlanSave) =>

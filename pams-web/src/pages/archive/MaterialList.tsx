@@ -44,7 +44,7 @@ import {
 } from '@/api/material'
 import { listActivities, type ActivityVO } from '@/api/activity'
 import { listDepts, type DeptVO } from '@/api/dept'
-import { downloadFile } from '@/api/file'
+import FileDownloadButton from '@/components/file/FileDownloadButton'
 
 interface MaterialFormValues {
   name: string
@@ -310,16 +310,13 @@ export default function MaterialList() {
                       </Button>
                     )}
                     {r.fileId && (
-                      <Button
+                      <FileDownloadButton
                         type="link"
                         size="small"
                         icon={<DownloadOutlined />}
-                        onClick={() =>
-                          downloadFile(r.fileId!, r.originFilename || r.name)
-                        }
-                      >
-                        下载
-                      </Button>
+                        fileId={r.fileId}
+                        fileName={r.originFilename || r.name}
+                      />
                     )}
                     {hasPerm('material:upload') && (
                       <Button
@@ -431,7 +428,7 @@ export default function MaterialList() {
           <FormSection title="材料文件">
             {!editing ? (
               <Form.Item label="文件" required>
-                <UploadFile onUploaded={setFileId} />
+                <UploadFile onUploadStart={() => setFileId(null)} onUploaded={setFileId} />
               </Form.Item>
             ) : (
               <p className="records-note">

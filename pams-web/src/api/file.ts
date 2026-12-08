@@ -1,4 +1,6 @@
-import { http } from './http'
+import type { AxiosProgressEvent } from 'axios'
+import { http, post } from './http'
+import { getAuthSessionSignal } from '@/stores/auth'
 
 /** 文件记录（后端 FileRecord 实体） */
 export interface FileRec {
@@ -13,29 +15,46 @@ export interface FileRec {
   createdAt: string
 }
 
-/**
- * multipart 上传，返回后端 FileRecord（含新生成的 fileId）。
- * onProgress 可选：上传字节百分比（0~100），用于进度条。
- */
-export const uploadFile = (file: File, bizType?: string, onProgress?: (percent: number) => void) => {
+export interface FileTransferOptions {
+  signal?: AbortSignal
+  onProgress?: (percent: number | null) => void
+  silentError?: boolean
+}
+
+export const FILE_TRANSFER_TIMEOUT_MS = 20 * 60_000
+
+function transferConfig({ signal, silentError, onProgress }: FileTransferOptions) {
+  const session = getAuthSessionSignal()
+  return {
+    timeout: FILE_TRANSFER_TIMEOUT_MS,
+    signal: signal ? AbortSignal.any([signal, session]) : session,
+    silentError,
+    progress: onProgress && ((event: AxiosProgressEvent) => {
+      onProgress(event.total && event.total > 0 ? Math.min(100, Math.floor(event.loaded / event.total * 100)) : null)
+    }),
+  }
+}
+
+/** multipart 上传，返回后端 FileRecord（含新生成的 fileId）。 */
+export const uploadFile = (file: File, bizType?: string, options: FileTransferOptions = {}) => {
   const form = new FormData()
   form.append('file', file)
   if (bizType) form.append('bizType', bizType)
-  return http
-    .post('/files/upload', form, {
-      onUploadProgress: (e) => {
-        if (e.total) onProgress?.(Math.round((e.loaded / e.total) * 100))
-      },
-    })
-    .then((r) => r as unknown as FileRec)
+  const { progress, ...config } = transferConfig(options)
+  return post<FileRec>('/files/upload', form, { ...config, onUploadProgress: progress })
 }
 
-/** 下载地址（公开 URL，供新窗口打开等场景；需认证时请用 downloadFile） */
+/** 下载地址，浏览器直链沿用文件服务的权限校验。 */
 export const downloadUrl = (id: number) => `/api/files/${id}/download`
 
 /** 走 axios + JWT 拉取文件二进制（不触发浏览器保存），供「从模板导入」等需程序化处理的场景 */
-export const fetchFileBlob = async (id: number): Promise<Blob> => {
-  const res = (await http.get(`/files/${id}/download`, { responseType: 'blob' })) as unknown as { data: Blob }
+export function requestFile(path: string, options: FileTransferOptions = {}) {
+  const { progress, ...config } = transferConfig(options)
+  return http.get<Blob>(path, { ...config, responseType: 'blob', onDownloadProgress: progress })
+}
+
+export const fetchFileBlob = async (id: number, options?: FileTransferOptions): Promise<Blob> => {
+  const res = await requestFile(`/files/${id}/download`, options)
   return res.data
 }
 
@@ -43,11 +62,8 @@ export const fetchFileBlob = async (id: number): Promise<Blob> => {
  * 走 axios + JWT 下载：window.open 新窗口不携带 Authorization 头会 401，
  * 这里用 responseType blob 拉取后触发浏览器保存。文件名优先取 Content-Disposition。
  */
-export const downloadFile = async (id: number, fallbackName = '下载文件') => {
-  const res = (await http.get(`/files/${id}/download`, { responseType: 'blob' })) as unknown as {
-    data: Blob
-    headers: Record<string, string>
-  }
+export const downloadFile = async (id: number, fallbackName = '下载文件', options?: FileTransferOptions) => {
+  const res = await requestFile(`/files/${id}/download`, options)
   let filename = fallbackName
   try {
     const cd = res.headers?.['content-disposition']
@@ -65,5 +81,5 @@ export const downloadFile = async (id: number, fallbackName = '下载文件') =>
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

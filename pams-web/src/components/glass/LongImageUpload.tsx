@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { App, Upload } from 'antd'
+import { isCancel } from 'axios'
 import { PlusOutlined } from '@ant-design/icons'
 import { uploadFile, downloadUrl } from '@/api/file'
 
@@ -39,7 +40,7 @@ export default function LongImageUpload({
             onChange?.(next)
             message.success('长图已上传')
           })
-          .catch(() => message.error('长图上传失败'))
+          .catch(error => { if (!isCancel(error)) message.error('长图上传失败') })
         return false
       }}
       onRemove={(file) => {
