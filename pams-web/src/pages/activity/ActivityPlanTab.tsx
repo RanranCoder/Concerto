@@ -25,7 +25,11 @@ import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { clearDraftRecovery, readDraftRecovery, useDraftCapture } from '@/stores/draftRecovery'
 import { useHasPerm } from '@/components/glass/RequireRole'
 import FormSurface from '@/components/form/FormSurface'
+import FileUploadProgress from '@/components/file/FileUploadProgress'
 import type { SuperDocDocumentHandle } from '@/components/word/SuperDocDocument'
+import { useFileTransfer } from '@/hooks/useFileTransfer'
+import { createRequestId } from '@/utils/requestId'
+import { isCancel } from 'axios'
 import PlanInspector from './PlanInspector'
 import PlanHandoffButton from './PlanHandoffButton'
 import {
@@ -165,6 +169,8 @@ export default function ActivityPlanTab({
   const [recoveryNotice, setRecoveryNotice] = useState('')
   const [documentReady, setDocumentReady] = useState(false)
   const documentEditor = useRef<SuperDocDocumentHandle>(null)
+  const documentUpload = useFileTransfer()
+  const pendingUpload = useRef<{ file: File; requestId: string; session: number; id?: number }>()
   const dirtyDraft = useRef(false)
   const editedBody = useRef(false)
   const editedVersion = useRef('')
@@ -240,6 +246,7 @@ export default function ActivityPlanTab({
     if (!blob || previewBusy || versionBusy) return
     editedVersion.current = draftVersion
     editedBody.current = false
+    pendingUpload.current = undefined
     setEditBlob(blob)
     setDocumentReady(false)
     markDirty(false)
@@ -253,6 +260,7 @@ export default function ActivityPlanTab({
       return
     }
     const discard = () => {
+      pendingUpload.current = undefined
       markDirty(false)
       setEditor(false)
       setEditBlob(null)
@@ -276,11 +284,27 @@ export default function ActivityPlanTab({
     const session = getAuthSessionVersion()
     setSaving(true)
     try {
-      const nativeDocx = await documentEditor.current.exportDocx()
-      if (session !== getAuthSessionVersion()) return
-      const uploaded = await uploadFile(new File([nativeDocx], '策划书.docx', {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      }), 'PLAN')
+      let uploaded = pendingUpload.current
+      if (uploaded?.session !== session) {
+        const nativeDocx = await documentEditor.current.exportDocx()
+        if (session !== getAuthSessionVersion()) return
+        const file = new File([nativeDocx], '策划书.docx', {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        })
+        uploaded = { file, requestId: createRequestId(), session }
+        pendingUpload.current = uploaded
+      }
+      if (uploaded.id == null) {
+        const request = documentUpload.start()
+        if (!request) return
+        try {
+          const record = await uploadFile(uploaded.file, 'PLAN', {
+            ...request.options, uploadRequestId: uploaded.requestId,
+          })
+          if (!request.isCurrent() || request.options.signal?.aborted || session !== getAuthSessionVersion()) return
+          uploaded.id = record.id
+        } finally { request.finish() }
+      }
       if (session !== getAuthSessionVersion()) return
       const data: PlanSave = {
         activityId,
@@ -292,14 +316,17 @@ export default function ActivityPlanTab({
       if (!latest) await createPlan(data)
       else await updatePlan(latest.id, data)
       if (session !== getAuthSessionVersion()) return
+      pendingUpload.current = undefined
       markDirty(false)
       setRecoveryNotice('')
       await refresh()
       setEditor(false)
       setEditBlob(null)
       message.success('策划书已保存')
-    } catch {
-      if (session === getAuthSessionVersion()) message.error('保存未完成，您的修改仍保留在编辑器中，请重试')
+    } catch (error) {
+      if (!isCancel(error) && session === getAuthSessionVersion()) {
+        message.error('保存未完成，您的修改仍保留在编辑器中，请重试')
+      }
     } finally { setSaving(false) }
   }
   const importContent = async (selected: File) => {
@@ -310,6 +337,7 @@ export default function ActivityPlanTab({
       await validateDocx(selected)
       editedVersion.current = draftVersion
       editedBody.current = false
+      pendingUpload.current = undefined
       setEditBlob(selected)
       setDocumentReady(false)
       markDirty(true)
@@ -397,6 +425,7 @@ export default function ActivityPlanTab({
       } else {
         editedVersion.current = draft.version
         editedBody.current = false
+        pendingUpload.current = undefined
         setEditBlob(draft.document)
         setDocumentReady(false)
         markDirty(true)
@@ -572,10 +601,12 @@ export default function ActivityPlanTab({
                   </Button>
                 </Space>
               </div>
+              <FileUploadProgress label="正在上传策划书" transfer={documentUpload.transfer} cancel={documentUpload.cancel} />
               {editBlob && <Suspense fallback={<div className="activity-plan-loading">正在加载文档编辑器…</div>}>
                 <SuperDocDocument ref={documentEditor} document={editBlob} editing disabled={saving}
                   author={authorName}
                   onReady={setDocumentReady} onChange={() => {
+                    pendingUpload.current = undefined
                     editedBody.current = true
                     markDirty(true)
                   }} />

@@ -43,7 +43,7 @@ export default function ActivityMaterialsTab({
     [saving, setSaving] = useState(false),
     [file, setFile] = useState<File | null>(null)
   const upload = useFileTransfer()
-  const uploadedFile = useRef<{ file: File; bizType: string; id: number }>()
+  const uploadedFile = useRef<{ file: File; bizType: string; requestId: string; id?: number }>()
   const association = useRef<Parameters<typeof createMaterial>[0]>()
   const savingRef = useRef(false)
   const load = useCallback(async () => {
@@ -103,15 +103,19 @@ export default function ActivityMaterialsTab({
       if (session !== getAuthSessionVersion()) return
       if (!file) { message.warning('请选择文件'); return }
       setSaving(true)
-      let uploaded = uploadedFile.current
-      if (uploaded?.file !== file || uploaded.bizType !== values.bizType) {
+      const previous = uploadedFile.current
+      const uploaded: NonNullable<typeof uploadedFile.current> = previous?.file === file && previous.bizType === values.bizType
+        ? previous : { file, bizType: values.bizType, requestId: createRequestId() }
+      uploadedFile.current = uploaded
+      if (uploaded.id == null) {
         const request = upload.start()
         if (!request) return
         try {
-          const record = await uploadFile(file, values.bizType, request.options)
-          if (!request.isCurrent() || session !== getAuthSessionVersion()) return
-          uploaded = { file, bizType: values.bizType, id: record.id }
-          uploadedFile.current = uploaded
+          const record = await uploadFile(file, values.bizType, {
+            ...request.options, uploadRequestId: uploaded.requestId,
+          })
+          if (!request.isCurrent() || request.options.signal?.aborted || session !== getAuthSessionVersion()) return
+          uploaded.id = record.id
         } catch (error) {
           if (request.isCurrent() && !isCancel(error)) message.error('上传未完成，请重试')
           return

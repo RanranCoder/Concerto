@@ -280,6 +280,22 @@ describe('策划书文档工作区', () => {
         .value,
     ).toBe('保留输入')
   })
+  it('上传回执丢失后使用原 DOCX 和提交标识重试', async () => {
+    vi.mocked(uploadFile).mockRejectedValueOnce(new Error('upload disconnected'))
+    mount()
+    await edit()
+    const save = screen.getByRole('button', { name: '保存策划书' })
+    fireEvent.click(save)
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(save.classList.contains('ant-btn-loading')).toBe(false))
+    expect(api.updatePlan).not.toHaveBeenCalled()
+    fireEvent.click(save)
+    await waitFor(() => expect(api.updatePlan).toHaveBeenCalled())
+    const [[original, , options], [retried, , retryOptions]] = vi.mocked(uploadFile).mock.calls
+    expect(retried).toBe(original)
+    expect(options?.uploadRequestId).toEqual(expect.any(String))
+    expect(retryOptions?.uploadRequestId).toBe(options?.uploadRequestId)
+  })
   it('勾选多个审核人后准确提交 ID 列表', async () => {
     vi.mocked(api.planReviewers).mockResolvedValue([
       { id: 2, name: '审核甲', deptName: '组织部', roleName: '部长' },

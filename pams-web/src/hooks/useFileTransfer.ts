@@ -32,5 +32,11 @@ export function useFileTransfer() {
       },
     }
   }
-  return { transfer, start, cancel: () => active.current?.abort() }
+  const reset = () => {
+    const controller = active.current
+    active.current = undefined
+    controller?.abort()
+    setTransfer(undefined)
+  }
+  return { transfer, start, reset, cancel: () => active.current?.abort() }
 }

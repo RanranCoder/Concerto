@@ -1,4 +1,5 @@
 package com.pams.module.archive.entity;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.pams.common.OrgScoped;
 import jakarta.persistence.*;
 import lombok.Data;
@@ -23,6 +24,12 @@ public class FileRecord implements OrgScoped {
     @Column(length = 30)
     private String bizType;
     private Long uploaderId;
+    @JsonIgnore
+    @Column(length = 36, updatable = false)
+    private String uploadRequestId;
+    @JsonIgnore
+    @Column(length = 64, updatable = false)
+    private String uploadRequestHash;
     private LocalDateTime createdAt;
     @org.hibernate.annotations.TenantId
     private Long orgId;

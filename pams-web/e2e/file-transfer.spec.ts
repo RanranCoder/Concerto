@@ -3,7 +3,8 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 
 test.use({ channel: process.platform === 'win32' ? 'msedge' : undefined })
-const permissions = ['activity:view', 'material:view', 'material:upload']
+const permissions = ['activity:view', 'material:view', 'material:upload', 'content:view', 'article:create',
+  'chat:view', 'chat:manage']
 const user = {
   id: 1, orgId: 1, username: 'editor', realName: '材料管理员',
   roleCode: 'DIRECTOR', roleLevel: 4, permissions,
@@ -23,12 +24,17 @@ async function prepare(page: Page) {
     if (url.pathname === '/api/orgs/current') return reply({ id: 1, name: '测试组织', enabledPacks: '[]' })
     if (url.pathname === '/api/notifications/unread-count') return reply(0)
     if (url.pathname === '/api/materials') return reply({ records: [material], total: 1 })
+    if (url.pathname === '/api/articles' || url.pathname === '/api/activities') return reply({ records: [], total: 0 })
     if (url.pathname === '/api/activities/7') return reply(activity)
     if (url.pathname === '/api/activities/7/detail') {
       return reply({ activity, plan: null, agendas: [], seatZones: {}, score: { rules: [], records: [] }, tasks: [], signinCount: 0 })
     }
     return reply([])
   })
+}
+
+function uploadKey(body: string) {
+  return /name="uploadRequestId"\r\n\r\n([a-f0-9-]{36})/.exec(body)?.[1]
 }
 
 test('预览可以中止，重试后下载等待超过旧的 30 秒上限', async ({ page }) => {
@@ -77,13 +83,13 @@ test('预览可以中止，重试后下载等待超过旧的 30 秒上限', asyn
 
 test('活动材料取消上传时不执行关联，关联回执丢失后重试复用原提交', async ({ page }) => {
   await prepare(page)
-  let uploads = 0
+  const uploads: (string | undefined)[] = []
   const links: { fileId: number; createRequestId: string }[] = []
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
   await page.route('**/api/files/upload', async route => {
-    uploads++
-    if (uploads === 1) await blocked
+    uploads.push(uploadKey(route.request().postData() ?? ''))
+    if (uploads.length === 1) await blocked
     await route.fulfill({ json: { code: 200, data: { id: 111, filename: '材料.txt' } } }).catch(() => {})
   })
   await page.route('**/api/materials', async route => {
@@ -101,7 +107,7 @@ test('活动材料取消上传时不执行关联，关联回执丢失后重试�
     })
     const save = drawer.getByRole('button', { name: '上传并关联', exact: true })
     await save.click()
-    await expect.poll(() => uploads).toBe(1)
+    await expect.poll(() => uploads.length).toBe(1)
     await drawer.getByRole('button', { name: '取消上传' }).click()
     await expect(drawer.getByRole('button', { name: '取消上传' })).toHaveCount(0)
     release()
@@ -112,7 +118,7 @@ test('活动材料取消上传时不执行关联，关联回执丢失后重试�
     await expect(drawer.getByRole('button', { name: '选择文件' })).toBeDisabled()
     await drawer.getByRole('button', { name: '重试关联' }).click()
     await expect(drawer).toBeHidden()
-    expect(uploads).toBe(2)
+    expect(uploads).toEqual([expect.any(String), uploads[0]])
     expect(links[0]).toMatchObject({ fileId: 111, createRequestId: expect.stringMatching(/^[a-f0-9-]{36}$/) })
     expect(links).toEqual([links[0], links[0]])
   } finally { release() }
@@ -123,7 +129,7 @@ test('资料归档的上传失败后可以重试原文件', async ({ page }) => 
   const payloads: string[] = []
   await page.route('**/api/files/upload', async route => {
     payloads.push(route.request().postData() ?? '')
-    if (payloads.length === 1) return route.fulfill({ status: 503, json: { message: '隔离上传故障' } })
+    if (payloads.length === 1) return route.abort('connectionreset')
     return route.fulfill({ json: { code: 200, data: { id: 111, filename: '归档.txt' } } })
   })
   await page.goto('/archive/materials')
@@ -136,4 +142,52 @@ test('资料归档的上传失败后可以重试原文件', async ({ page }) => 
   await expect(page.getByText('文件 归档.txt 上传成功')).toBeVisible()
   expect(payloads).toHaveLength(2)
   expect(payloads.every(body => body.includes('original selected attachment'))).toBe(true)
+  expect(payloads.map(uploadKey)).toEqual([expect.any(String), uploadKey(payloads[0])])
+})
+
+test('推文长图可以取消，重试沿用上传标识并只添加一次', async ({ page }) => {
+  await prepare(page)
+  const uploads: (string | undefined)[] = []
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/files/upload', async route => {
+    uploads.push(uploadKey(route.request().postData() ?? ''))
+    if (uploads.length === 1) await blocked
+    await route.fulfill({ json: { code: 200, data: { id: 101, filename: '长图.png' } } }).catch(() => {})
+  })
+  await page.route('**/api/files/101/download', route => route.fulfill({ contentType: 'image/png', body: png }))
+  try {
+    await page.goto('/content/articles')
+    await page.getByRole('button', { name: /撰写推文$/ }).click()
+    const workspace = page.locator('.form-workspace')
+    await workspace.locator('input[type="file"]').setInputFiles({ name: '长图.png', mimeType: 'image/png', buffer: png })
+    await expect(workspace.getByRole('progressbar', { name: '正在上传长图' })).toBeVisible()
+    const save = workspace.getByRole('button', { name: /^保\s*存$/ })
+    await expect(save).toBeDisabled()
+    await expect.poll(() => uploads.length).toBe(1)
+    await workspace.getByRole('button', { name: '取消上传' }).click()
+    await expect(workspace.locator('img[src="/api/files/101/download"]')).toHaveCount(0)
+    release()
+    await workspace.getByRole('button', { name: '重试上传' }).click()
+    await expect(workspace.locator('img[src="/api/files/101/download"]')).toHaveCount(1)
+    await expect(save).toBeEnabled()
+    expect(uploads).toEqual([expect.any(String), uploads[0]])
+  } finally { release() }
+})
+
+test('群聊二维码断线后重试时复用上传标识', async ({ page }) => {
+  await prepare(page)
+  const uploads: (string | undefined)[] = []
+  await page.route('**/api/files/upload', route => {
+    uploads.push(uploadKey(route.request().postData() ?? ''))
+    if (uploads.length === 1) return route.abort('connectionreset')
+    return route.fulfill({ json: { code: 200, data: { id: 102, filename: '群聊.png' } } })
+  })
+  await page.goto('/archive/group-chats')
+  await page.getByRole('button', { name: /新增群聊/ }).click()
+  const drawer = page.getByRole('dialog', { name: '新增群聊' })
+  await drawer.locator('input[type="file"]').setInputFiles({ name: '群聊.png', mimeType: 'image/png', buffer: png })
+  await drawer.getByRole('button', { name: '重试上传' }).click()
+  await expect(drawer.getByText('已上传', { exact: true })).toBeVisible()
+  expect(uploads).toEqual([expect.any(String), uploads[0]])
 })

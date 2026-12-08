@@ -3,11 +3,14 @@ package com.pams.module.archive.service;
 import com.pams.common.BizException;
 import com.pams.module.archive.entity.FileRecord;
 import com.pams.module.archive.repository.FileRecordRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.MediaTypeFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -21,6 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
+@Slf4j
 public class FileStorageService {
     /**
      * 上传扩展名白名单（PRD-v5 S4，替代单一黑名单）：Office 文档 / 图片 / 文本 / 压缩包。
@@ -96,6 +100,10 @@ public class FileStorageService {
     }
 
     public FileRecord store(MultipartFile file, String bizType, Long uploaderId) {
+        return store(file, bizType, uploaderId, null, null);
+    }
+
+    FileRecord store(MultipartFile file, String bizType, Long uploaderId, String requestId, String requestHash) {
         String original = sanitize(file.getOriginalFilename() == null ? "unnamed" : file.getOriginalFilename());
         // 扩展名判定（基于 sanitize 后的文件名）
         String ext = original.contains(".")
@@ -111,10 +119,11 @@ public class FileStorageService {
         }
         String sub = LocalDate.now().toString();
         String storedName = UUID.randomUUID().toString().replace("-", "") + "-" + original;
+        Path dir = uploadDir.resolve(sub);
+        Path target = dir.resolve(storedName);
+        boolean retained = false;
         try {
-            Path dir = uploadDir.resolve(sub);
             Files.createDirectories(dir);
-            Path target = dir.resolve(storedName);
             file.transferTo(target);
             FileRecord rec = new FileRecord();
             rec.setFilename(original);
@@ -129,9 +138,34 @@ public class FileStorageService {
             rec.setBizType(bizType == null || (!explicitSensitive && inferredSensitive)
                     ? inferred : bizType);
             rec.setUploaderId(uploaderId);
-            return fileRecordRepository.save(rec);
+            FileRecord saved;
+            if (requestId == null) {
+                saved = fileRecordRepository.save(rec);
+            } else {
+                rec.setUploadRequestId(requestId);
+                rec.setUploadRequestHash(requestHash);
+                saved = fileRecordRepository.saveAndFlush(rec);
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == STATUS_ROLLED_BACK) discard(target);
+                    }
+                });
+            }
+            retained = true;
+            return saved;
         } catch (IOException e) {
             throw new BizException(4001, "文件保存失败");
+        } finally {
+            if (!retained) discard(target);
+        }
+    }
+
+    private void discard(Path target) {
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException e) {
+            log.warn("未能清理失败上传的文件");
         }
     }
 

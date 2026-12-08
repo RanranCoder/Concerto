@@ -71,7 +71,7 @@ interface ArticleFormValues {
   imageUrls?: string[]
 }
 
-/** 长图上传：使用共享 LongImageUpload 组件（手动上传回填 URL，并发不丢） */
+/** 长图上传通过共享组件回填文件下载地址。 */
 
 export default function ActivityArticlesTab({
   activityId,
@@ -95,6 +95,7 @@ export default function ActivityArticlesTab({
   const [reading, setReading] = useState<ArticleVO | null>(null)
   const [editing, setEditing] = useState<ArticleVO | null>(null)
   const [saving, setSaving] = useState(false)
+  const [imageUploading, setImageUploading] = useState(false)
   const [form] = Form.useForm<ArticleFormValues>()
   const canEditArticle = (record: ArticleVO) =>
     record.activityId === activityId && (record.status === 'DRAFT' || record.status === 'REJECTED') &&
@@ -215,6 +216,7 @@ export default function ActivityArticlesTab({
   }
 
   const handleSave = async () => {
+    if (imageUploading) return
     const session = getAuthSessionVersion()
     try {
       const values = await form.validateFields()
@@ -353,7 +355,7 @@ export default function ActivityArticlesTab({
           <Button onClick={discardEditor}>
             取消
           </Button>
-          <Button type="primary" loading={saving} onClick={handleSave}>
+          <Button type="primary" loading={saving} disabled={imageUploading} onClick={handleSave}>
             保存
           </Button>
         </Space>
@@ -440,7 +442,7 @@ export default function ActivityArticlesTab({
             name="imageUrls"
             label="长图截图"
           >
-            <LongImageUpload />
+            <LongImageUpload onUploadingChange={setImageUploading} />
           </Form.Item>
         </FormSection>
       </Form>

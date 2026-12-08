@@ -154,7 +154,7 @@ jobs:
           PAMS_PG_ACCEPTANCE_USER: pams_runtime
           PAMS_PG_ACCEPTANCE_PASSWORD: acceptance-runtime-only
           PAMS_POSTGRESQL_ACCEPTANCE: '1'
-        run: mvn -B -pl pams-backend -Duser.timezone=Pacific/Honolulu -Dtest=BusinessTimeTest,UserSearchPostgresqlTest,TemplateIsolationTest,BenchmarkIsolationTest,PlanHandoffTest,NotificationPageQueryTest,NotificationServiceTest,SigninRosterWorkflowTest,RoutinePostgresqlConcurrencyTest,MaterialCreateReplayTest test
+        run: mvn -B -pl pams-backend -Duser.timezone=Pacific/Honolulu -Dtest=BusinessTimeTest,UserSearchPostgresqlTest,TemplateIsolationTest,BenchmarkIsolationTest,PlanHandoffTest,NotificationPageQueryTest,NotificationServiceTest,SigninRosterWorkflowTest,RoutinePostgresqlConcurrencyTest,MaterialCreateReplayTest,FileUploadReplayTest test
 
   python:
     name: Python contract and static checks (${{ matrix.python }})

@@ -13,6 +13,7 @@ public interface FileRecordRepository extends JpaRepository<FileRecord, Long> {
     java.util.Optional<FileRecord> findFirstByPath(String path);
 
     List<FileRecord> findAllByIdIn(Collection<Long> ids);
+    Optional<FileRecord> findByOrgIdAndUploaderIdAndUploadRequestId(Long orgId, Long uploaderId, String requestId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<FileRecord> findByIdAndOrgId(Long id, Long orgId);

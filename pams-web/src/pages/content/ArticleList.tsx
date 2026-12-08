@@ -97,6 +97,7 @@ export default function ArticleList() {
   const [editorOpen, setEditorOpen] = useState(false)
   const [editing, setEditing] = useState<ArticleVO | null>(null)
   const [saving, setSaving] = useState(false)
+  const [imageUploading, setImageUploading] = useState(false)
   const [form] = Form.useForm<ArticleFormValues>()
   const canEditArticle = (record: ArticleVO) =>
     (record.status === 'DRAFT' || record.status === 'REJECTED') &&
@@ -219,6 +220,7 @@ export default function ArticleList() {
   }
 
   const handleSave = async () => {
+    if (imageUploading) return
     const session = getAuthSessionVersion()
     try {
       const values = await form.validateFields()
@@ -489,7 +491,7 @@ export default function ArticleList() {
         footer={
           <Space>
             <Button onClick={closeEditor}>取消</Button>
-            <Button type="primary" loading={saving} onClick={handleSave}>
+            <Button type="primary" loading={saving} disabled={imageUploading} onClick={handleSave}>
               保存
             </Button>
           </Space>
@@ -601,7 +603,7 @@ export default function ArticleList() {
               name="imageUrls"
               label="长图截图"
             >
-              <LongImageUpload />
+              <LongImageUpload onUploadingChange={setImageUploading} />
             </Form.Item>
             <Form.Item
               className="form-field-wide"

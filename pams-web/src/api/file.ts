@@ -36,10 +36,11 @@ function transferConfig({ signal, silentError, onProgress }: FileTransferOptions
 }
 
 /** multipart 上传，返回后端 FileRecord（含新生成的 fileId）。 */
-export const uploadFile = (file: File, bizType?: string, options: FileTransferOptions = {}) => {
+export const uploadFile = (file: File, bizType?: string, options: FileTransferOptions & { uploadRequestId?: string } = {}) => {
   const form = new FormData()
   form.append('file', file)
   if (bizType) form.append('bizType', bizType)
+  if (options.uploadRequestId) form.append('uploadRequestId', options.uploadRequestId)
   const { progress, ...config } = transferConfig(options)
   return post<FileRec>('/files/upload', form, { ...config, onUploadProgress: progress })
 }

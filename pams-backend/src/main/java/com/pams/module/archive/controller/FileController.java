@@ -6,6 +6,7 @@ import com.pams.common.Result;
 import com.pams.module.archive.entity.FileRecord;
 import com.pams.module.archive.service.FileService;
 import com.pams.module.archive.service.FileStorageService;
+import com.pams.module.archive.service.FileUploadService;
 import com.pams.module.party.service.RosterImportService;
 import com.pams.module.party.service.RosterImportService.RosterImportResult;
 import com.pams.security.LoginUser;
@@ -21,27 +22,32 @@ import org.springframework.web.multipart.MultipartFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/files")
 public class FileController {
     private final FileStorageService storageService;
+    private final FileUploadService uploads;
     private final FileService fileService;
     private final RosterImportService rosterImportService;
 
     public FileController(FileStorageService storageService, FileService fileService,
-                          RosterImportService rosterImportService) {
+                          RosterImportService rosterImportService, FileUploadService uploads) {
         this.storageService = storageService;
         this.fileService = fileService;
         this.rosterImportService = rosterImportService;
+        this.uploads = uploads;
     }
 
     @PostMapping("/upload")
     public Result<FileRecord> upload(@RequestParam("file") MultipartFile file,
                                      @RequestParam(required = false) String bizType,
+                                     @RequestParam(required = false) UUID uploadRequestId,
                                      @AuthenticationPrincipal LoginUser current) {
         Long uploaderId = current == null ? null : current.getId();
-        FileRecord rec = storageService.store(file, bizType, uploaderId);
+        FileRecord rec = uploadRequestId == null ? storageService.store(file, bizType, uploaderId)
+                : uploads.upload(file, bizType, current, uploadRequestId);
         return Result.ok(rec);
     }
 

@@ -45,7 +45,9 @@ import {
 import { listActivities, type ActivityVO } from '@/api/activity'
 import { listUsers, type UserVO } from '@/api/user'
 import { listDepts, type DeptVO } from '@/api/dept'
-import { uploadFile, downloadUrl } from '@/api/file'
+import { downloadUrl } from '@/api/file'
+import FileUploadProgress from '@/components/file/FileUploadProgress'
+import { useRetriableUpload } from '@/hooks/useRetriableUpload'
 
 const STATUS_MAP: Record<string, { label: string; color: string }> = {
   ACTIVE: { label: '活跃', color: 'green' },
@@ -82,6 +84,16 @@ export default function GroupChatList() {
   const [saving, setSaving] = useState(false)
   const [qrUrl, setQrUrl] = useState<string | null>(null)
   const [form] = Form.useForm<ChatFormValues>()
+  const qrUpload = useRetriableUpload({
+    bizType: 'OTHER',
+    onUploaded: rec => {
+      const url = downloadUrl(rec.id)
+      setQrUrl(url)
+      form.setFieldsValue({ qrCodeUrl: url })
+      message.success('二维码已上传')
+    },
+    onFailure: () => message.error('二维码上传未完成，请重试或重新选择图片'),
+  })
 
   // 分类管理
   const [categoryOpen, setCategoryOpen] = useState(false)
@@ -166,20 +178,13 @@ export default function GroupChatList() {
     }, 0)
   }
 
-  const handleQrUpload = async (file: File) => {
-    try {
-      const rec = await uploadFile(file, 'OTHER')
-      // 存下载地址而非 /uploads 直链：静态目录已收紧鉴权，统一走带 Cookie 兜底的下载端点
-      const url = downloadUrl(rec.id)
-      setQrUrl(url)
-      form.setFieldsValue({ qrCodeUrl: url })
-      message.success('二维码已上传')
-    } catch {
-      /* http 拦截已提示 */
-    }
+  const closeChat = () => {
+    qrUpload.reset()
+    setModalOpen(false)
   }
 
   const handleSave = async () => {
+    if (qrUpload.transfer) return
     const values = await form.validateFields()
     setSaving(true)
     try {
@@ -200,7 +205,7 @@ export default function GroupChatList() {
         await createGroupChat(payload)
         message.success('群聊已创建')
       }
-      setModalOpen(false)
+      closeChat()
       fetchAll()
     } catch {
       /* http 拦截已提示 */
@@ -612,12 +617,12 @@ export default function GroupChatList() {
         description="维护群聊用途、负责人和加入方式。"
         title={editing ? '编辑群聊' : '新增群聊'}
         open={modalOpen}
-        onCancel={() => setModalOpen(false)}
+        onCancel={closeChat}
         width={560}
         footer={
           <Space>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
-            <Button type="primary" loading={saving} onClick={handleSave}>
+            <Button onClick={closeChat}>取消</Button>
+            <Button type="primary" loading={saving} disabled={!!qrUpload.transfer} onClick={handleSave}>
               保存
             </Button>
           </Space>
@@ -725,10 +730,11 @@ export default function GroupChatList() {
                   <input
                     type="file"
                     accept="image/*"
+                    disabled={saving || !!qrUpload.transfer}
                     style={{ display: 'none' }}
                     onChange={(e) => {
                       const f = e.target.files?.[0]
-                      if (f) handleQrUpload(f)
+                      if (f) qrUpload.upload(f)
                       e.target.value = ''
                     }}
                   />
@@ -744,6 +750,8 @@ export default function GroupChatList() {
                     已上传
                   </span>
                 )}
+                <FileUploadProgress label="正在上传二维码" transfer={qrUpload.transfer}
+                  cancel={qrUpload.cancel} retry={qrUpload.retry} />
               </div>
             </Form.Item>
             <Form.Item name="remark" label="备注">
