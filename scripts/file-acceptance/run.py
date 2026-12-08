@@ -137,16 +137,17 @@ def run(origin, user, password, size, rate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", required=True, help="Origin of a dedicated test deployment")
+    parser.add_argument("--allow-http", action="store_true", help="Allow HTTP for a dedicated internal test deployment")
     parser.add_argument("--size-mib", type=int, default=96, choices=range(1, 101), metavar="1–100")
     parser.add_argument("--rate-mib", type=float, default=2, help="Upload limit in MiB/s, at least 0.1")
     args = parser.parse_args()
     origin = urlsplit(args.site)
+    allow_http = args.allow_http or origin.hostname in ("127.0.0.1", "::1", "localhost")
     if (not origin.hostname or origin.username or origin.password or origin.path not in ("", "/")
             or origin.query or origin.fragment or not (
-                origin.scheme == "https"
-                or origin.scheme == "http" and origin.hostname in ("127.0.0.1", "::1", "localhost")
+                origin.scheme == "https" or origin.scheme == "http" and allow_http
             )):
-        parser.error("provide an HTTPS origin or loopback HTTP origin")
+        parser.error("provide an HTTPS origin, a loopback HTTP origin, or use --allow-http for an internal test origin")
     if not 0.1 <= args.rate_mib < float("inf"):
         parser.error("--rate-mib must be finite and at least 0.1")
     user = os.getenv("CONCERTO_FILE_ACCEPTANCE_USER")
