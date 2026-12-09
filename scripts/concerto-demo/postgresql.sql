@@ -1,28 +1,55 @@
--- 原 MySQL 演示数据的 PostgreSQL 版本。仅在独立空库完成 V75 和基础字典初始化后使用。
+-- 原 MySQL 演示数据的 PostgreSQL 版本。仅在完成迁移和基础字典初始化的空库中使用。
 \set ON_ERROR_STOP on
+\if :{?demo_seed_transaction}
+\else
 BEGIN;
+\endif
 SET LOCAL search_path TO pams;
 SET LOCAL client_encoding TO 'UTF8';
 SET LOCAL TIME ZONE 'Asia/Shanghai';
 
+\if :{?demo_database}
+\else
+\set demo_database pams_concerto_demo
+\endif
+\getenv demo_password_hash CONCERTO_DEMO_PASSWORD_HASH
+\if :{?demo_password_hash}
+\else
+\set demo_password_hash '$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm'
+\endif
+SELECT set_config('concerto.demo_database', :'demo_database', true) AS selected_database,
+       set_config('concerto.demo_password_hash', :'demo_password_hash', true) AS selected_hash \gset
+LOCK TABLE organization IN SHARE ROW EXCLUSIVE MODE;
+
 DO $$
 BEGIN
-    IF current_database() <> 'pams_concerto_demo' OR
+    IF current_database() <> current_setting('concerto.demo_database') OR
        NOT EXISTS (SELECT 1 FROM pams_flyway.bootstrap_mode WHERE mode = 'empty-seed') OR
        EXISTS (SELECT 1 FROM organization WHERE id <> 1) OR
+       NOT EXISTS (SELECT 1 FROM organization WHERE id = 1 AND name = '默认组织' AND owner_user_id IS NULL AND deleted = 0) OR
        EXISTS (SELECT 1 FROM sys_user) OR
        EXISTS (SELECT 1 FROM member) OR
-       EXISTS (SELECT 1 FROM activity) THEN
-        RAISE EXCEPTION 'A newly initialized pams_concerto_demo database is required';
+       EXISTS (SELECT 1 FROM activity) OR
+       EXISTS (SELECT 1 FROM file_record) OR
+       EXISTS (SELECT 1 FROM announcement) OR
+       EXISTS (SELECT 1 FROM schedule) OR
+       EXISTS (SELECT 1 FROM kb_document) OR
+       EXISTS (SELECT 1 FROM agent_conversation) THEN
+        RAISE EXCEPTION 'A newly initialized Concerto database with only the unclaimed default organization is required';
+    END IF;
+    IF current_setting('concerto.demo_password_hash') !~ '^\$2[aby]\$(1[0-9]|2[0-9]|3[01])\$[./A-Za-z0-9]{53}$' OR
+       (current_database() <> 'pams_concerto_demo' AND
+        current_setting('concerto.demo_password_hash') = '$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm') THEN
+        RAISE EXCEPTION 'Provide a dedicated bcrypt demo password hash via CONCERTO_DEMO_PASSWORD_HASH';
     END IF;
 END
 $$;
 
-DELETE FROM member_session;
-DELETE FROM org_position;
-DELETE FROM sys_department;
+DELETE FROM member_session WHERE org_id=1;
+DELETE FROM org_position WHERE org_id=1;
+DELETE FROM sys_department WHERE org_id=1;
 UPDATE organization SET name='协奏演示组织', short_name='协奏', type='OTHER',
-  theme_json='{"primaryColor":"#315F9B"}', enabled_packs='["party","volunteer","club"]',
+  theme_json='{"primaryColor":"#315F9B"}', enabled_packs='["party","volunteer"]',
   terminology_json='{"activity":"活动","member":"成员"}', status=1, owner_user_id=1, updated_at=NOW() WHERE id=1;
 UPDATE org_domain_pack SET enabled=1 WHERE org_id=1 AND pack_code IN ('party','volunteer','club');
 UPDATE sys_role SET name='宣传部长' WHERE code='MEDIA_LEADER' AND org_id=1;
@@ -32,24 +59,24 @@ INSERT INTO sys_department (id,org_id,parent_id,name,unit_type,code,level,path,l
 (2,1,NULL,'宣传部','部门','MEDIA',1,'/2',2,2,NOW(),NOW()),
 (3,1,NULL,'组织部','部门','ORG',1,'/3',3,3,NOW(),NOW()),
 (4,1,NULL,'秘书处','部门','SECRETARY',1,'/4',4,4,NOW(),NOW());
--- 所有账号密码为 123456，演示专用。
+-- 使用当前演示环境专用的密码散列。
 INSERT INTO sys_user (id,org_id,username,password,real_name,student_no,phone,dept_id,role_id,status,created_at,updated_at,deleted) VALUES
-(1,1,'admin','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','陈知远','20260001','13800000001',1,2,1,NOW(),NOW(),0),
-(2,1,'media','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','林若宁','20260002','13800000002',2,5,1,NOW(),NOW(),0),
-(3,1,'org','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','周明轩','20260003','13800000003',3,3,1,NOW(),NOW(),0),
-(4,1,'secretary','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','许清禾','20260004','13800000004',4,4,1,NOW(),NOW(),0),
-(5,1,'media01','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','苏言','20260005','13800000005',2,7,1,NOW(),NOW(),0),
-(6,1,'media02','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','宋雨桐','20260006','13800000006',2,7,1,NOW(),NOW(),0),
-(7,1,'media03','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','叶星辰','20260007','13800000007',2,7,1,NOW(),NOW(),0),
-(8,1,'media04','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','唐悦','20260008','13800000008',2,7,1,NOW(),NOW(),0),
-(9,1,'org01','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','顾嘉宁','20260009','13800000009',3,7,1,NOW(),NOW(),0),
-(10,1,'org02','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','沈亦航','20260010','13800000010',3,7,1,NOW(),NOW(),0),
-(11,1,'org03','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','江小满','20260011','13800000011',3,7,1,NOW(),NOW(),0),
-(12,1,'org04','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','陆言川','20260012','13800000012',3,7,1,NOW(),NOW(),0),
-(13,1,'sec01','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','方可欣','20260013','13800000013',4,7,1,NOW(),NOW(),0),
-(14,1,'sec02','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','夏沐阳','20260014','13800000014',4,7,1,NOW(),NOW(),0),
-(15,1,'sec03','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','白静宜','20260015','13800000015',4,7,1,NOW(),NOW(),0),
-(16,1,'sec04','$2a$10$HVoJNSAoRvgntUtU2VkDUeQnj7XjvHpViuGNbPllT9cryVMxYGYFm','韩景行','20260016','13800000016',4,7,1,NOW(),NOW(),0);
+(1,1,'admin', :'demo_password_hash','陈知远','20260001','13800000001',1,2,1,NOW(),NOW(),0),
+(2,1,'media', :'demo_password_hash','林若宁','20260002','13800000002',2,5,1,NOW(),NOW(),0),
+(3,1,'org', :'demo_password_hash','周明轩','20260003','13800000003',3,3,1,NOW(),NOW(),0),
+(4,1,'secretary', :'demo_password_hash','许清禾','20260004','13800000004',4,4,1,NOW(),NOW(),0),
+(5,1,'media01', :'demo_password_hash','苏言','20260005','13800000005',2,7,1,NOW(),NOW(),0),
+(6,1,'media02', :'demo_password_hash','宋雨桐','20260006','13800000006',2,7,1,NOW(),NOW(),0),
+(7,1,'media03', :'demo_password_hash','叶星辰','20260007','13800000007',2,7,1,NOW(),NOW(),0),
+(8,1,'media04', :'demo_password_hash','唐悦','20260008','13800000008',2,7,1,NOW(),NOW(),0),
+(9,1,'org01', :'demo_password_hash','顾嘉宁','20260009','13800000009',3,7,1,NOW(),NOW(),0),
+(10,1,'org02', :'demo_password_hash','沈亦航','20260010','13800000010',3,7,1,NOW(),NOW(),0),
+(11,1,'org03', :'demo_password_hash','江小满','20260011','13800000011',3,7,1,NOW(),NOW(),0),
+(12,1,'org04', :'demo_password_hash','陆言川','20260012','13800000012',3,7,1,NOW(),NOW(),0),
+(13,1,'sec01', :'demo_password_hash','方可欣','20260013','13800000013',4,7,1,NOW(),NOW(),0),
+(14,1,'sec02', :'demo_password_hash','夏沐阳','20260014','13800000014',4,7,1,NOW(),NOW(),0),
+(15,1,'sec03', :'demo_password_hash','白静宜','20260015','13800000015',4,7,1,NOW(),NOW(),0),
+(16,1,'sec04', :'demo_password_hash','韩景行','20260016','13800000016',4,7,1,NOW(),NOW(),0);
 INSERT INTO org_position (org_id,name,level,role_code,sort_order) VALUES
 (1,'主任',4,'DIRECTOR',1),(1,'宣传部长',3,'MEDIA_LEADER',2),(1,'组织部长',3,'ORG_LEADER',3),(1,'秘书长',3,'SECRETARY_LEADER',4),(1,'干事',1,'STAFF',5);
 INSERT INTO member_session (id,name,is_current,sort_order,remark,created_at,updated_at,deleted,org_id)
@@ -153,4 +180,7 @@ SELECT setval(pg_get_serial_sequence('pams.sys_user', 'id'), (SELECT MAX(id) FRO
 SELECT setval(pg_get_serial_sequence('pams.member_session', 'id'), (SELECT MAX(id) FROM member_session));
 SELECT setval(pg_get_serial_sequence('pams.member', 'id'), (SELECT MAX(id) FROM member));
 SELECT setval(pg_get_serial_sequence('pams.notification', 'id'), (SELECT MAX(id) FROM notification));
+\if :{?demo_seed_transaction}
+\else
 COMMIT;
+\endif

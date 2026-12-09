@@ -1,20 +1,28 @@
 # 协奏演示组织数据库
 
-这套数据用于本地演示，人员、联系方式与业务内容均为虚构。当前独立库为 `pams_concerto_demo`，不替换项目默认的 `pams_db`。部门为主任、宣传部、组织部和秘书处。
+这套数据用于隔离的本地或内网演示，人员、联系方式与业务内容均为虚构。默认使用独立的 `pams_concerto_demo`。部门为主任、宣传部、组织部和秘书处。
 
-演示账号：`admin`（主任及组织所有者）、`media`（宣传部负责人）、`org`（组织部负责人）、`secretary`（秘书处负责人）；其他成员账号为 `media01`–`media04`、`org01`–`org04`、`sec01`–`sec04`。密码均为 `123456`。这是弱口令，仅限隔离的演示环境，禁止用于生产或开放到公网。
+演示账号包括 `admin`（主任及组织所有者）、`media`（宣传部负责人）、`org`（组织部负责人）、`secretary`（秘书处负责人）和其他成员 `media01`–`media04`、`org01`–`org04`、`sec01`–`sec04`。本地独立演示库的默认密码为 `123456`，仅限隔离的本地环境。
 
 ## 准备和启动 PostgreSQL 演示库
 
-PostgreSQL 演示使用独立的 `pams_concerto_demo`。按 PostgreSQL 指引准备空库并执行 `empty-seed` 迁移。先用运行账号和 `postgresql` profile 启动一次后端，完成基础字典初始化，再停止后端。以迁移账号导入演示数据，然后用运行账号重新启动。 [PostgreSQL 迁移指引](../postgresql/README.md)
+按 PostgreSQL 指引准备空库并执行 `empty-seed` 迁移。先用运行账号和 `postgresql` profile 启动一次后端，完成基础字典初始化，再停止后端。以迁移账号执行完整导入，随后用运行账号启动后端。 [PostgreSQL 迁移指引](../postgresql/README.md)
 
 ```bash
-psql -X -U pams_migrator -d pams_concerto_demo -f scripts/concerto-demo/postgresql.sql
+psql -X -U pams_migrator -d pams_concerto_demo -f scripts/concerto-demo/postgresql-full.sql
 ```
 
-SQL 只适用于完成初始化的独立演示库。用指向演示库的 `PAMS_PG_URL` 和运行角色启动后端，设置 `PAMS_AGENT_PROVIDER=stub` 即可离线演示 Agent。前端可按仓库开发说明启动。材料和模板的示例记录只有元数据，演示预览或下载时需先上传附件。 [本地开发](../../README.md#本地开发)
+完整导入使用单个事务，要求数据库只包含尚未认领的默认组织和基础字典。若内网开发实例使用其他专用空库，先备份，再用 `--set=demo_database=<数据库名>` 显式指定它，并通过环境变量 `CONCERTO_DEMO_PASSWORD_HASH` 提供演示专用强口令的 bcrypt 散列。
 
-活动、任务和排班的部分日期按导入当天生成，不会随时间自动滚动。可选字段按业务需要留空；系统运行日志、真实投递历史和外部 AI 服务等不会凭空生成，因此并非每张内部表和每个字段均有演示值。
+已经存在对应演示组织时，用 `postgresql-coverage.sql` 补充数据。该脚本查验组织、所有者及示例活动，重复执行会跳过已有示例。同样可用 `--set=demo_database=<数据库名>` 指定预期的数据库。
+
+演示覆盖活动策划与议程、甘特图、座位、评分和签到、常规与活动排班、考勤、课表与无课表、党务、团务、志愿服务、内容、档案、消息、知识库及灵思对话历史。日期以导入时为基准。灵思评估页的样本为虚构记录。用 `PAMS_AGENT_PROVIDER=stub` 启动后端可离线体验灵思。 [本地开发](../../README.md#本地开发)
+
+后端和站点启动后，可以为两条材料和两条模板上传文本附件。脚本会提示输入演示组织管理员密码，并验证文件可下载。
+
+```bash
+python scripts/concerto-demo/attachments.py http://127.0.0.1:3000
+```
 
 ## 配置内网演示入口
 
