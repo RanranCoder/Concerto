@@ -1,3 +1,4 @@
+SET LOCAL search_path=pams;
 ALTER TABLE activity ADD COLUMN plan_required boolean;
 ALTER TABLE activity ADD COLUMN effective_plan_id bigint;
 ALTER TABLE activity ADD COLUMN cancelled_at timestamp;
