@@ -344,6 +344,8 @@ async function setup(page: Page, viewer = manager) {
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         })
         return
+      } else if (path === '/api/schedules/22/change-requests' && method === 'POST') {
+        data = 41
       } else if (path === '/api/schedules/my')
         data = schedules.filter((s) =>
           s.persons.some((p: any) => p.userId === 1),
@@ -952,5 +954,49 @@ test('生成草稿及重新生成将部门、学期、开学日期传给后端�
     .poll(() => state.attendance.find((r) => r.id === 106).status)
     .toBe('CANCELED')
   expect(manual.status).toBe('LEAVE')
+  expect(state.errors).toEqual([])
+})
+
+test('S3 手机替班确认只提交当前申请和版本', async ({ page }) => {
+  await setup(page,{...member,permissions:[...member.permissions,'schedule:self:view']})
+  await page.setViewportSize({width:390,height:844})
+  await page.route('**/api/schedule-change-requests',route=>route.fulfill({json:{code:200,data:[
+    {id:41,scheduleId:12,requesterId:2,requester:'陈同学',replacementId:1,replacement:'林同学',type:'SWAP',
+      status:'OFFERED',revision:3,expiresAt:'2026-10-15T08:00:00',reason:'课程调整'},
+  ]}}))
+  const writes: unknown[]=[]
+  await page.route('**/api/schedule-change-requests/41/decisions',async route=>{
+    writes.push(route.request().postDataJSON())
+    await route.fulfill({json:{code:200,data:41}})
+  })
+  await page.goto('/routine/my-schedules')
+  await page.getByRole('button',{name:'请假与换班'}).click()
+  await expect(page.getByText('课程调整')).toBeVisible()
+  await expect(page.getByRole('button',{name:'批准'})).toHaveCount(0)
+  await page.getByRole('button',{name:'接受替班'}).click()
+  const modal=page.getByRole('dialog',{name:'接受替班'})
+  await modal.getByRole('textbox').fill('已确认时段')
+  await modal.locator('button.ant-btn-primary').click()
+  await expect(modal).toBeHidden()
+  expect(writes).toEqual([{action:'ACCEPT',operationId:expect.any(String),reason:'已确认时段',revision:3}])
+})
+
+test('S3 按账号发起换班，保留原班次直到批准', async ({ page }) => {
+  const state=await setup(page,{...member,permissions:[...member.permissions,'schedule:self:view']})
+  await page.goto('/routine/my-schedules')
+  await expect.poll(()=>state.reads.includes('/api/schedules/my')).toBe(true)
+  await page.getByRole('button',{name:'请假与换班'}).click()
+  await page.getByRole('button',{name:/^换\s*班$/}).click()
+  const modal=page.getByRole('dialog',{name:/^换\s*班$/})
+  await modal.getByRole('combobox').first().click()
+  await page.locator('.ant-select-item-option:visible').filter({hasText:'#22'}).click()
+  await modal.getByRole('combobox').last().click()
+  await page.locator('.ant-select-item-option:visible').filter({hasText:'周同学'}).click()
+  await modal.getByRole('textbox').fill('与课程冲突')
+  await modal.locator('button.ant-btn-primary').click()
+  await expect(modal).toBeHidden()
+  expect(state.writes.map(w=>w.path)).toContain('/api/schedules/22/change-requests')
+  expect(state.writes.find(w=>w.path.endsWith('/change-requests'))?.body)
+    .toMatchObject({action:'SWAP',operationId:expect.any(String),replacementId:3,reason:'与课程冲突'})
   expect(state.errors).toEqual([])
 })

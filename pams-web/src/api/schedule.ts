@@ -56,6 +56,7 @@ export interface SchedulePersonVO {
 }
 
 export interface ScheduleVO {
+  revision?: number
   id: number
   scheduleType: string
   activityId: number | null

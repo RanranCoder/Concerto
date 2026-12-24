@@ -9,14 +9,15 @@ import PageHeader from '@/components/glass/PageHeader'
 import { useAuthStore } from '@/stores/auth'
 import { ChoiceSelect, dateLabel, downloadText, PackDialog, RecordList, usePackQuery } from './PackSurface'
 
-const STATES = { REGISTERED: '已报名', PENDING: '待审核', RETURNED: '已退回', APPROVED: '已确认' }
+const STATES = { OPEN:'未结清单', REVIEW:'待复核', WITHDRAWN:'已撤销', ABSENT:'未参加', CANCELLED:'活动取消', REGISTERED: '已报名', PENDING: '待审核', RETURNED: '已退回', APPROVED: '已确认' }
 type State = keyof typeof STATES
 type Event = { id: number; activityId: number; name: string; startDate?: string; activityDeleted: number;
   status: string; maxMinutes: number; registered: number; pending: number; approvedMinutes: number }
 type Volunteer = { id: number; memberName: string; studentNo: string; signinAt?: string; hasSignin: number;
-  serviceMinutes?: number; status: State; decision?: string; reviewedAt?: string; version: number }
+  reviewRequired?: boolean; previousMinutes?: number; terminalReason?: string; serviceMinutes?: number; status: State; decision?: string; reviewedAt?: string; version: number }
 type Details = { activity: Pick<Event, 'activityId' | 'name' | 'maxMinutes' | 'activityDeleted'>; records: PageResult<Volunteer> }
 type Editor = { type: 'event' } | { type: 'register'; activity: number } | { type: 'submit'; row: Volunteer; maximum: number }
+  | { type: 'adjust'; row: Volunteer; action: 'CORRECT'|'ABSENT'|'WITHDRAWN'; maximum:number }
   | { type: 'review'; row: Volunteer; approved: boolean }
 
 const needed = (message: string) => [{ required: true, message }]
@@ -71,10 +72,16 @@ export default function VolunteerWorkspace() {
         <RecordList result={detail.records} reload={query.reload} page={page} onPage={setPage} empty={status ? '暂无此状态的记录' : '暂无报名记录'}
           render={row => <><div><h4>{row.memberName}</h4><p>{row.studentNo} · {row.signinAt ? `签到 ${dateLabel(row.signinAt)}` : row.hasSignin ? '已匹配签到' : '未匹配签到'}
             {row.serviceMinutes != null && ` · ${minutes(row.serviceMinutes)}`}</p>
+            {row.reviewRequired && <p>待复核 · 保留当前核定值</p>}
+            {row.terminalReason && <p>{row.terminalReason}</p>}
+            {row.previousMinutes != null && <p>上次修正 · {row.previousMinutes} → {row.serviceMinutes} 分钟</p>}
             {row.decision && <p>{row.status === 'PENDING' ? '上次审核' : '审核意见'}：{row.decision}</p>}</div>
             <div className="pack-row-actions"><StatusTag tone={row.status === 'APPROVED' ? 'success' : row.status === 'RETURNED' ? 'warning' : 'neutral'}>{STATES[row.status]}</StatusTag>
               {canManage && !detail.activity.activityDeleted && ['REGISTERED', 'RETURNED'].includes(row.status) && !!row.hasSignin &&
                 <Button onClick={() => setEditor({ type: 'submit', row, maximum: detail.activity.maxMinutes })}>{row.status === 'RETURNED' ? '重新核定' : '核定时长'}</Button>}
+              {canReview && row.status==='APPROVED' && <Button onClick={()=>setEditor({type:'adjust',row,action:'CORRECT',maximum:detail.activity.maxMinutes})}>修正时长</Button>}
+              {canReview && ['REGISTERED','RETURNED'].includes(row.status) && (['WITHDRAWN','ABSENT'] as const).map(action=>
+                <Button key={action} onClick={()=>setEditor({type:'adjust',row,action,maximum:detail.activity.maxMinutes})}>{action==='ABSENT'?'未参加':'撤销报名'}</Button>)}
               {canReview && row.status === 'PENDING' && <><Button onClick={() => setEditor({ type: 'review', row, approved: true })}>确认时长</Button>
                 <Button onClick={() => setEditor({ type: 'review', row, approved: false })}>退回</Button></>}
             </div></>} />
@@ -93,6 +100,7 @@ function VolunteerEditor({ editor, onClose, reload, canCreate }: {
   editor: Editor; onClose: () => void; reload: () => void; canCreate: boolean
 }) {
   const [form] = Form.useForm()
+  const [operationId] = useState(()=>crypto.randomUUID())
   const [create, setCreate] = useState(false)
   async function save() {
     const values = await form.validateFields()
@@ -100,11 +108,12 @@ function VolunteerEditor({ editor, onClose, reload, canCreate }: {
       case 'event': await post('/volunteer/activities', create ? { ...values, activityId: undefined } : { ...values, name: undefined, date: undefined }); break
       case 'register': await post(`/volunteer/activities/${editor.activity}/registrations`, values); break
       case 'submit': await put(`/volunteer/records/${editor.row.id}/submit`, { ...values, version: editor.row.version }); break
+      case 'adjust': await post(`/volunteer/records/${editor.row.id}/corrections`, {...values,action:editor.action,operationId,version:editor.row.version}); break
       case 'review': await put(`/volunteer/records/${editor.row.id}/review`, { ...values, version: editor.row.version, approved: editor.approved }); break
     }
     reload()
   }
-  const title = editor.type === 'event' ? '添加志愿活动' : editor.type === 'register' ? '登记志愿者报名' :
+  const title = editor.type==='adjust' ? (editor.action==='CORRECT'?'修正时长':editor.action==='ABSENT'?'未参加':'撤销报名') : editor.type === 'event' ? '添加志愿活动' : editor.type === 'register' ? '登记志愿者报名' :
     editor.type === 'submit' ? '核定服务时长' : editor.approved ? '确认服务时长' : '退回服务记录'
   const action = editor.type === 'submit' ? '提交审核' : editor.type === 'review' ? (editor.approved ? '确认时长' : '确认退回') : '保存'
   const initialValues = editor.type === 'submit' ? { minutes: editor.row.serviceMinutes } : undefined
@@ -125,6 +134,10 @@ function VolunteerEditor({ editor, onClose, reload, canCreate }: {
       {editor.type === 'submit' && <><p>{editor.row.memberName} · {editor.row.studentNo}</p>
         <Form.Item name="minutes" label="核定时长（分钟）" extra={`按实际服务填写，上限 ${editor.maximum} 分钟。`}
           rules={needed('请填写服务时长')}><InputNumber min={1} max={editor.maximum} precision={0} /></Form.Item></>}
+      {editor.type==='adjust' && <><p>{editor.row.memberName} · 原值 {editor.row.serviceMinutes??0} 分钟</p>
+        {editor.action==='CORRECT' && <Form.Item name="minutes" label="修正后分钟" rules={needed('请填写分钟')}>
+          <InputNumber min={0} max={editor.maximum} precision={0}/></Form.Item>}
+        <Form.Item name="reason" label="处理原因" rules={needed('请填写处理原因')}><Input.TextArea maxLength={255}/></Form.Item></>}
       {editor.type === 'review' && <><p>{editor.row.memberName} · {minutes(editor.row.serviceMinutes ?? 0)} · 签到 {dateLabel(editor.row.signinAt)}</p>
         <Form.Item name="decision" label={editor.approved ? '审核意见（选填）' : '退回原因'} rules={editor.approved ? undefined : needed('请填写退回原因')}>
           <Input.TextArea rows={4} maxLength={4000} />

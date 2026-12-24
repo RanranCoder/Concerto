@@ -80,7 +80,8 @@ public class AttendanceManageService {
 
         Map<Long, List<Signin>> signsByActivity = activityIds.isEmpty() ? Map.of()
                 : signinRepository.findByActivityIdIn(activityIds).stream()
-                    .filter(signin -> !signin.isSelfReported())
+                    .filter(signin -> !signin.isSelfReported() && !"ATTEND".equals(signin.getPurpose())
+                            && !"INVALID".equals(signin.getEvidenceStatus()))
                     .collect(Collectors.groupingBy(Signin::getActivityId));
         List<AttendanceVO> out = new ArrayList<>();
         for (Attendance a : all) {
@@ -205,7 +206,7 @@ public class AttendanceManageService {
                 actor == null ? null : actor.getId(), actor == null ? "系统" : actor.getRealName(), reason);
     }
 
-    private Attendance lockAttendance(Long id) {
+    Attendance lockAttendance(Long id) {
         Attendance row = getAttendance(id);
         if (row.getScheduleId() != null) scheduleRepository.lockById(row.getScheduleId())
                 .orElseThrow(() -> new BizException(409, "关联班次已变更，请刷新"));

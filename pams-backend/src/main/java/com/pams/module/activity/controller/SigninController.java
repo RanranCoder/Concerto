@@ -133,7 +133,13 @@ public class SigninController {
         try {
             com.pams.common.OrgContext.set(service.resolveOrgByToken(token));
             if (scanLimiter != null) scanLimiter.code(token);
-            return Result.ok(service.scanSignin(token, name, studentNo, fields, current));
+            if (body.get("purpose")==null && body.get("scheduleId")==null)
+                return Result.ok(service.scanSignin(token, name, studentNo, fields, current));
+            Long scheduleId = null;
+            try {
+                if (body.get("scheduleId")!=null) scheduleId=Long.valueOf(body.get("scheduleId").toString());
+            } catch (NumberFormatException e) { throw new BizException(400,"班次编号无效"); }
+            return Result.ok(service.scanSignin(token,name,studentNo,fields,current,asString(body.get("purpose")),scheduleId));
         } finally {
             if(previous==null)com.pams.common.OrgContext.clear();else com.pams.common.OrgContext.set(previous);
         }
@@ -159,6 +165,7 @@ public class SigninController {
             resp.put("activityId", activityId);
             resp.put("orgId", orgId);
             resp.put("accountRequired", service.scanRequiresAccount(activityId));
+            if (Boolean.TRUE.equals(resp.get("accountRequired"))) resp.put("shifts",service.openShifts(activityId));
             resp.put("fields", fields);
             return Result.ok(resp);
         } finally {

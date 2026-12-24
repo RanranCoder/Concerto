@@ -19,6 +19,7 @@ import { DownloadOutlined, SearchOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
+import DutyPanel from './DutyPanel'
 import PageHeader from '@/components/glass/PageHeader'
 import GlassCard from '@/components/glass/GlassCard'
 import RoutineLayout, {
@@ -410,6 +411,10 @@ export default function AttendanceList() {
   )
   return (
     <RoutineLayout>
+      {(canManage || canViewMine) && <DutyPanel appeals refresh={()=>setRevision(v=>v+1)}
+        targets={scope==='mine' ? rows.filter(r=>!['PENDING','CANCELED'].includes(r.status)).map(r=>({
+          value:r.id,label:'#'+r.id+' · '+(r.activityName??'值班')+' · '+ATTENDANCE_STATUS_MAP[r.status]
+        })) : undefined}/>}
       <PageHeader
         title={scope === 'mine' ? '我的考勤' : '考勤中心'}
         help={{ label: '考勤修正说明', text: '人工修正会保留原因和操作记录。' }}

@@ -61,7 +61,15 @@ public class AttendanceAutoJob {
                 OrgContext.set(orgId);
                 // A late legacy import can arrive after V87. Do not create attendance to fill the gap.
                 try {
-                    transactions.executeWithoutResult(status -> quarantine(orgId));
+                    transactions.executeWithoutResult(status -> {
+                        quarantine(orgId);
+                        if (com.pams.config.SqlDialect.postgresql(jdbc)) {
+                            jdbc.update("""
+                                    UPDATE schedule_change_request SET status='EXPIRED',revision=revision+1,updated_at=CURRENT_TIMESTAMP
+                                    WHERE org_id=? AND status IN ('OFFERED','PENDING') AND expires_at<=?
+                                    """,orgId,now);
+                        }
+                    });
                 } catch (RuntimeException failure) {
                     log.warn("归档班次核对失败 org={}",orgId,failure);
                 }

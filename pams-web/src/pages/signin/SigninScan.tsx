@@ -24,7 +24,10 @@ function SigninForm({ token }: { token?: string }) {
   const { message } = App.useApp()
   const navigate = useNavigate()
   const account = useAuthStore((s) => s.token ? s.user : null)
+  const [shift, setShift] = useState<number>()
+  const [receipt, setReceipt] = useState('')
   const [done, setDone] = useState(false)
+  const [retry, setRetry] = useState(false)
   const [saving, setSaving] = useState(false)
   const [config, setConfig] = useState<ScanConfigVO | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -60,6 +63,7 @@ function SigninForm({ token }: { token?: string }) {
       message.error('活动核验字段配置缺少「姓名」字段，请联系管理员在签到页的核验字段配置中补上「姓名」')
       return
     }
+    setRetry(false)
     setSaving(true)
     try {
       const fields: Record<string, string> = {}
@@ -69,10 +73,12 @@ function SigninForm({ token }: { token?: string }) {
           fields[fieldName] = value
         }
       }
-      await scanSignin({ token, fields })
+      const saved = await scanSignin({ token, fields, ...(config?.shifts ? {purpose: shift ? 'SHIFT' : 'ATTEND', scheduleId: shift} : {}) })
+      setReceipt((saved?.scheduleId || shift ? '履职 · 班次 #' + (saved?.scheduleId ?? shift) : '活动到场') + (saved?.evidenceStatus === 'INVALID' ? ' · 凭证已失效' : accountRequired ? ' · 账号已核验' : ' · 访客自报'))
       setDone(true)
       message.success('签到成功')
     } catch (error) {
+      if (isAxiosError(error) && !error.response) setRetry(true)
       if (isAxiosError<{ code?: number }>(error) && error.response?.data?.code === 2307) {
         setLoginRequired(true)
       }
@@ -105,6 +111,7 @@ function SigninForm({ token }: { token?: string }) {
         {done ? (
           <div style={{ textAlign: 'center' }}>
             <div role="status" style={{ fontSize: 'var(--fs-symbol)', color: 'var(--brand-text)', marginBottom: 8 }}>✓ 签到成功</div>
+            <p>{receipt}</p>
             <Button onClick={() => window.location.reload()}>继续</Button>
           </div>
         ) : loadFailed ? (
@@ -123,6 +130,13 @@ function SigninForm({ token }: { token?: string }) {
         ) : (
           <Form form={form} layout="vertical" onFinish={handleSubmit}>
             {accountRequired && <Typography.Paragraph>以 {account?.realName} 的账号签到</Typography.Paragraph>}
+            {config.shifts && <label>签到用途
+              <select style={{width:'100%', minHeight:44}} disabled={saving} value={shift ?? ''} onChange={e=>setShift(Number(e.target.value)||undefined)}>
+                <option value="">活动到场（不核销班次）</option>
+                {config.shifts.map(s=><option key={s.id} value={s.id}>履职 #{s.id} · {s.date} {s.start}–{s.end}</option>)}
+              </select>
+            </label>}
+            <p>错过签到请联系负责人在考勤明细补签。</p>
             {noNameField && (
               <Alert
                 type="warning"
@@ -138,7 +152,8 @@ function SigninForm({ token }: { token?: string }) {
                 {renderControl(fieldType || 'TEXT')}
               </Form.Item>
             ))}
-            <Button type="primary" htmlType="submit" loading={saving} block>
+            {retry && <Alert type="warning" message="网络中断，请保留当前用途重试。重复提交会返回原记录。" />}
+            <Button type="primary" htmlType="submit" aria-label="签到" disabled={saving} loading={saving} block>
               签到
             </Button>
           </Form>

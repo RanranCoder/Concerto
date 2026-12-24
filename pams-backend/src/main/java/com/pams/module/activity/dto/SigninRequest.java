@@ -12,6 +12,7 @@ public class SigninRequest {
     @NotNull(message = "活动ID不能为空")
     private Long activityId;
     private Long personId;
+    private String purpose;
     @NotBlank(message = "姓名不能为空")
     private String name;
     private String studentNo;

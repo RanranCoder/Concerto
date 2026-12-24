@@ -45,6 +45,13 @@ public class FreeSlotMatcher {
         this.userRepo = userRepo;
     }
 
+    private static Long bound(NoClassScheduleCellVO cell, List<com.pams.entity.User> matches) {
+        if (matches.size()!=1) return null;
+        Long id = matches.getFirst().getId();
+        return cell.getMatchStatus()==null || ("BOUND".equals(cell.getMatchStatus())
+                && Objects.equals(cell.getAccountId(),id)) ? id : null;
+    }
+
     public record Candidate(String name, Long userId) {}
 
     /** 一个可排节次：时段 + 该节次空闲候选人员（按节次拆分后每个节次单独排班）。 */
@@ -76,9 +83,9 @@ public class FreeSlotMatcher {
         }
         if (generatedList.isEmpty()) return List.of();
 
-        var accountsByDept = userRepo.findAll().stream()
+        var accountsByDept = userRepo.findByOrgIdOrderByIdAsc(com.pams.common.OrgContext.getOrDefault()).stream()
                 .filter(u -> u.getDept() != null && deptIds.contains(u.getDept().getId())
-                        && Objects.equals(u.getStatus(), 1) && !Objects.equals(u.getDeleted(), 1))
+                        && Objects.equals(u.getStatus(), 1) && !Objects.equals(u.getDeleted(), 1) && Objects.equals(u.getOrgId(), com.pams.common.OrgContext.getOrDefault()))
                 .collect(Collectors.groupingBy(u -> u.getDept().getId()));
         if (semesterStartDate != null && semesterStartDate.getDayOfWeek() != java.time.DayOfWeek.MONDAY)
             throw new BizException(400, "第一教学周起始日期必须是周一");
@@ -102,7 +109,8 @@ public class FreeSlotMatcher {
                     if (week != null && !isFreeOnWeek(cell.getFreeWeeks(), week)) continue;
                     var matches = accountsByDept.getOrDefault(source.getKey(), List.of()).stream()
                             .filter(u -> cell.getName().equals(u.getRealName())).limit(2).toList();
-                    Long id = matches.size() == 1 ? matches.getFirst().getId() : null;
+                    Long id = cells.stream().filter(other -> cell.getName().equals(other.getName())).count()==1
+                            ? bound(cell,matches) : null;
                     periodFree.putIfAbsent(id == null ? source.getKey() + ":" + cell.getName() : "id:" + id,
                             new Candidate(cell.getName(), id));
                 }
@@ -132,7 +140,7 @@ public class FreeSlotMatcher {
                 for (var entry : names.entrySet()) {
                     String name = entry.getKey();
                     var people = accounts.getOrDefault(calendar.department(), Map.of()).getOrDefault(name, List.of());
-                    Long id = people.size() == 1 && entry.getValue().size() == 1 ? people.getFirst().getId() : null;
+                    Long id = entry.getValue().size() == 1 ? bound(entry.getValue().getFirst(),people) : null;
                     String key = id == null ? calendar.department() + ":" + name : "id:" + id;
                     for (var cell : entry.getValue()) cells.add(new Cell(key, new Candidate(name, id), cell.getFreeWeeks()));
                 }
@@ -147,13 +155,13 @@ public class FreeSlotMatcher {
         for (Long id : deptIds.stream().distinct().toList()) {
             var generated = importService.getGenerated(id, semester);
             if (generated != null && generated.getRows() != null && !generated.getRows().isEmpty()) {
-                calendars.add(new Calendar(id, Objects.toString(generated.getCreatedAt(), ""), generated.getRows()));
+                calendars.add(new Calendar(id, Objects.toString(generated.getBatchId(), Objects.toString(generated.getCreatedAt(), "")), generated.getRows()));
             }
         }
         var accounts = calendars.isEmpty() ? Map.<Long, Map<String, List<com.pams.entity.User>>>of()
-                : userRepo.findAll().stream()
+                : userRepo.findByOrgIdOrderByIdAsc(com.pams.common.OrgContext.getOrDefault()).stream()
                         .filter(user -> user.getDept() != null && deptIds.contains(user.getDept().getId())
-                                && Objects.equals(user.getStatus(), 1) && !Objects.equals(user.getDeleted(), 1)
+                                && Objects.equals(user.getStatus(), 1) && !Objects.equals(user.getDeleted(), 1) && Objects.equals(user.getOrgId(), com.pams.common.OrgContext.getOrDefault())
                                 && user.getRealName() != null)
                         .collect(Collectors.groupingBy(user -> user.getDept().getId(),
                                 Collectors.groupingBy(com.pams.entity.User::getRealName)));

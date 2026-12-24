@@ -27,6 +27,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import dayjs, { type Dayjs } from 'dayjs'
 import GlassCard from '@/components/glass/GlassCard'
+import DutyPanel from './DutyPanel'
 import PageHeader from '@/components/glass/PageHeader'
 import RoutineLayout, {
   RoutineNote,
@@ -686,6 +687,7 @@ export default function ActivityScheduleList() {
   )
   return (
     <RoutineLayout>
+      {permissions.includes('schedule:publish') && <DutyPanel refresh={reload}/>}
       <PageHeader
         title="活动排班"
         extra={
@@ -734,7 +736,7 @@ export default function ActivityScheduleList() {
           value={activityId}
           placeholder="选择活动"
           onChange={selectActivity}
-          options={activities.map((a) => ({ value: a.id, label: a.name }))}
+          options={activities.map((a) => ({ value: a.id, label: [a.name, a.startDate, '#' + a.id].filter(Boolean).join(' · ') }))}
         />
       </div>
       <RoutineSummary
@@ -858,7 +860,7 @@ export default function ActivityScheduleList() {
                     optionFilterProp="label"
                     options={activities.map((a) => ({
                       value: a.id,
-                      label: a.name,
+                      label: [a.name, a.startDate, '#' + a.id].filter(Boolean).join(' · '),
                     }))}
                   />
                 </Form.Item>
@@ -955,6 +957,7 @@ export default function ActivityScheduleList() {
         {preview?.review.days.map((r) => (
           <div key={r.date}>
             <h4>{r.date}</h4>
+            {'sourceBatches' in r && <p>部门 / 导入批次 {Object.entries(r.sourceBatches ?? {}).map(([dept,b])=>dept+' / '+(b ?? '未知')).join('，') || '暂无课表'}</p>}
             {r.slots?.length ? (
               r.slots.map((slot) => (
                 <div className="routine-preview-row" key={slot.period}>
@@ -1044,7 +1047,7 @@ export default function ActivityScheduleList() {
               disabled={!!manualEditing}
               showSearch
               optionFilterProp="label"
-              options={activities.map((a) => ({ value: a.id, label: a.name }))}
+              options={activities.map((a) => ({ value: a.id, label: [a.name, a.startDate, '#' + a.id].filter(Boolean).join(' · ') }))}
             />
           </Form.Item>
           <Form.Item

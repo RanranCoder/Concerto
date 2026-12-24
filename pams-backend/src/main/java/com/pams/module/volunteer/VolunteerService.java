@@ -26,13 +26,38 @@ public class VolunteerService {
             + "ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id JOIN member m ON m.org_id=r.org_id AND m.id=r.member_id "
             + "WHERE r.org_id=? AND r.volunteer_activity_id=?";
     private static final String RECORD_FIELDS = "r.id,r.member_id,m.name AS member_name,r.student_no,"
-            + "r.signin_at,r.service_minutes,r.status,r.decision,r.reviewed_at,r.version";
+            + "r.signin_at,r.service_minutes,r.status,r.decision,r.reviewed_at,r.version,r.review_required,r.terminal_reason,"
+            + "(SELECT e.old_minutes FROM volunteer_record_event e WHERE e.org_id=r.org_id AND e.record_id=r.id "
+            + "AND e.action='CORRECT' ORDER BY e.id DESC LIMIT 1) AS previous_minutes";
+
+    private static final String SIGN_MATCH = """
+            FROM signin s JOIN sys_user u ON u.org_id=s.org_id AND u.id=s.person_id
+            WHERE s.org_id=r.org_id AND s.activity_id=v.activity_id AND s.student_no=r.student_no
+            AND m.student_no=r.student_no AND m.deleted=0 AND m.status='ACTIVE'
+            AND u.student_no=r.student_no AND u.status=1 AND u.deleted=0
+            AND s.evidence_status='VALID' AND s.sign_time IS NOT NULL
+            AND (s.scan_verification='ACCOUNT' OR s.sign_type IN ('SELF','MANUAL'))
+            AND NOT EXISTS (SELECT 1 FROM member_account_link l WHERE l.org_id=r.org_id AND l.valid_to IS NULL
+                AND ((l.user_id=u.id AND l.member_id<>m.id) OR (l.member_id=m.id AND l.user_id<>u.id)))
+            AND NOT EXISTS (SELECT 1 FROM sys_user x WHERE x.org_id=u.org_id AND x.student_no=u.student_no
+                AND x.deleted=0 AND x.id<>u.id)
+            """;
+    private static final String EVIDENCE = """
+            FROM volunteer_record r JOIN volunteer_activity v ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id
+            JOIN member m ON m.org_id=r.org_id AND m.id=r.member_id
+            JOIN LATERAL (SELECT s.id,s.sign_time
+            """ + SIGN_MATCH + """
+            ORDER BY s.sign_time,s.id FOR UPDATE OF s,u) matched ON true
+            WHERE r.org_id=? AND r.id=?
+            """;
 
     private final JdbcTemplate db;
     private final PackWorkspace workspace;
     private final ActivityService activities;
+    private final com.pams.module.routine.service.DutyOperations operations;
 
-    public VolunteerService(JdbcTemplate db, PackWorkspace workspace, ActivityService activities) {
+    public VolunteerService(JdbcTemplate db, PackWorkspace workspace, ActivityService activities, com.pams.module.routine.service.DutyOperations operations) {
+        this.operations=operations;
         this.db = db;
         this.workspace = workspace;
         this.activities = activities;
@@ -83,14 +108,15 @@ public class VolunteerService {
     @Transactional(readOnly = true)
     public Map<String, Object> details(long id, int page, String status) {
         var activity = activity(id);
-        if (status != null && !List.of("REGISTERED", "PENDING", "RETURNED", "APPROVED").contains(status)) {
-            throw new BizException(400, "服务记录状态无效");
-        }
-        String select = RECORD_FIELDS + ",CASE WHEN EXISTS (SELECT 1 FROM signin s WHERE s.org_id=r.org_id "
-                + "AND s.activity_id=v.activity_id AND s.student_no=r.student_no AND s.sign_time IS NOT NULL "
-                + "AND s.scan_verification IS DISTINCT FROM 'SELF_REPORTED') THEN 1 ELSE 0 END AS has_signin";
-        PageResult<Map<String, Object>> records = status == null ? workspace.page(select, RECORD_FROM, page, workspace.org(), id)
-                : workspace.page(select, RECORD_FROM + " AND r.status=?", page, workspace.org(), id, status);
+        if (status != null && !List.of("REGISTERED","PENDING","RETURNED","APPROVED","WITHDRAWN","ABSENT","CANCELLED","OPEN","REVIEW").contains(status))
+            throw new BizException(400,"服务记录状态无效");
+        String select = RECORD_FIELDS + ",CASE WHEN EXISTS (SELECT 1 " + SIGN_MATCH + ") THEN 1 ELSE 0 END AS has_signin";
+        String from = RECORD_FROM;
+        boolean exact = status!=null && !"OPEN".equals(status) && !"REVIEW".equals(status);
+        if ("OPEN".equals(status)) from+=" AND (r.status IN ('REGISTERED','PENDING','RETURNED') OR r.review_required)";
+        if ("REVIEW".equals(status)) from+=" AND r.review_required";
+        var records = exact ? workspace.page(select,from+" AND r.status=?",page,workspace.org(),id,status)
+                : workspace.page(select,from,page,workspace.org(),id);
         return Map.of("activity", activity, "records", records);
     }
 
@@ -122,13 +148,12 @@ public class VolunteerService {
                 "服务记录不存在", org, id);
         requireActiveActivity(row);
         if (input.minutes() > ((Number) row.get("maxMinutes")).intValue()) throw new BizException(400, "服务时长超过该活动的核定上限");
-        var signs = workspace.rows("SELECT id,sign_time FROM signin WHERE org_id=? AND activity_id=? AND student_no=? "
-                + "AND sign_time IS NOT NULL AND scan_verification IS DISTINCT FROM 'SELF_REPORTED' "
-                + "ORDER BY sign_time,id LIMIT 1 FOR UPDATE", org, row.get("activityId"), row.get("studentNo"));
+        var signs = workspace.rows("SELECT matched.id,matched.sign_time " + EVIDENCE
+                + " ORDER BY matched.sign_time,matched.id LIMIT 1 FOR UPDATE OF m", org,id);
         if (signs.isEmpty()) throw new BizException(400, "未找到与报名学号匹配的签到记录");
         var sign = signs.getFirst();
         changed(db.update("UPDATE volunteer_record SET signin_id=?,signin_at=?,service_minutes=?,submitted_by=?,"
-                + "submitted_at=CURRENT_TIMESTAMP,status='PENDING',version=version+1 WHERE org_id=? AND id=? "
+                + "submitted_at=CURRENT_TIMESTAMP,review_required=false,status='PENDING',version=version+1 WHERE org_id=? AND id=? "
                 + "AND version=? AND status IN ('REGISTERED','RETURNED')", sign.get("id"), sign.get("signTime"),
                 input.minutes(), actor, org, id, input.version()));
     }
@@ -139,11 +164,8 @@ public class VolunteerService {
         long org = workspace.org();
         String decision = text(input.decision(), 4000, "审核意见", !input.approved());
         if (input.approved()) {
-            workspace.one("SELECT r.id FROM volunteer_record r JOIN volunteer_activity v "
-                    + "ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id JOIN signin s ON s.org_id=r.org_id "
-                    + "AND s.id=r.signin_id AND s.activity_id=v.activity_id AND s.student_no=r.student_no AND s.sign_time=r.signin_at "
-                    + "WHERE r.org_id=? AND r.id=? AND s.scan_verification IS DISTINCT FROM 'SELF_REPORTED' FOR UPDATE",
-                    "核定所依据的签到已变化，请退回后重新核定", org, id);
+            requireActiveActivity(record(id));
+            verify(id);
         }
         changed(db.update("UPDATE volunteer_record SET status=?,decision=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,version=version+1 "
                 + "WHERE org_id=? AND id=? AND version=? AND status='PENDING'",
@@ -164,6 +186,58 @@ public class VolunteerService {
                 + "COALESCE(SUM(CASE WHEN r.status='APPROVED' THEN r.service_minutes ELSE 0 END),0) AS approved_minutes "
                 + "FROM volunteer_activity a LEFT JOIN volunteer_record r ON r.org_id=a.org_id AND r.volunteer_activity_id=a.id "
                 + "WHERE a.org_id=?", "没有志愿服务数据", workspace.org());
+    }
+
+    public record Correction(@NotNull Integer version,String action,String reason,String operationId,Integer minutes) {}
+
+    private Map<String,Object> record(long id) {
+        return workspace.one("""
+                SELECT r.*,v.activity_id,v.max_minutes,a.deleted AS activity_deleted,a.cancelled_at
+                FROM volunteer_record r JOIN volunteer_activity v ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id
+                JOIN activity a ON a.org_id=v.org_id AND a.id=v.activity_id WHERE r.org_id=? AND r.id=?
+                ""","服务记录不存在",workspace.org(),id);
+    }
+
+    private void verify(long id) {
+        if (workspace.rows("SELECT matched.id " + EVIDENCE + """
+                AND matched.id=r.signin_id AND matched.sign_time=r.signin_at AND r.service_minutes BETWEEN 0 AND v.max_minutes
+                FOR UPDATE OF m
+                """,workspace.org(),id).isEmpty()) throw new BizException(409,"核定凭证或报名人员已变化，请重新核对");
+    }
+
+    @Transactional
+    public long correct(long id,Correction input,long actor) {
+        return operations.execute(input.operationId(),actor,"VOLUNTEER",input.reason(),id+":"+input,()->{
+            workspace.lockEnabled(DomainPacks.VOLUNTEER);
+            var row=record(id);
+            long org=workspace.org();
+            String state=(String)row.get("status");
+            Integer minutes=input.minutes();
+            String next;
+            if ("CORRECT".equals(input.action()) && "APPROVED".equals(state)) {
+                if (minutes==null || minutes<0 || minutes>((Number)row.get("maxMinutes")).intValue())
+                    throw new BizException(400,"请核对修正分钟与上限");
+                if (minutes>0) {
+                    if (row.get("cancelledAt")!=null || ((Number)row.get("activityDeleted")).intValue()!=0)
+                        throw new BizException(409,"活动已取消或删除");
+                    verify(id);
+                }
+                next="APPROVED";
+            } else if (("WITHDRAWN".equals(input.action()) || "ABSENT".equals(input.action()))
+                    && List.of("REGISTERED","RETURNED").contains(state)) {
+                next=input.action();
+                minutes=null;
+            } else throw new BizException(409,"服务状态已变化，请刷新");
+            changed(db.update("""
+                    UPDATE volunteer_record SET status=?,service_minutes=?,decision=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,
+                    terminal_reason=?,review_required=false,version=version+1 WHERE org_id=? AND id=? AND version=?
+                    """,next,minutes,input.reason(),actor,minutes==null?input.reason():null,org,id,input.version()));
+            db.update("""
+                    INSERT INTO volunteer_record_event(org_id,record_id,actor_id,old_minutes,new_minutes,reason,signin_id,action)
+                    VALUES(?,?,?,?,?,?,?,?)
+                    """,org,id,actor,row.get("serviceMinutes"),minutes,input.reason(),row.get("signinId"),input.action());
+            return id;
+        });
     }
 
     private void requireActiveActivity(Map<String, Object> activity) {

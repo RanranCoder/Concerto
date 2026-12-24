@@ -3,6 +3,7 @@ import { App, Button, Select, Segmented, Spin } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import GlassCard from '@/components/glass/GlassCard'
+import DutyPanel from './DutyPanel'
 import PageHeader from '@/components/glass/PageHeader'
 import RoutineLayout, {
   RoutineSummary,
@@ -135,6 +136,9 @@ export default function MyScheduleList() {
     )
   return (
     <RoutineLayout>
+      <DutyPanel targets={rows.filter(r=>r.status==='PUBLISHED' && r.scheduleDate).map(r=>({
+        value:r.id,revision:r.revision,label:'#'+r.id+' · '+r.scheduleDate+' '+r.startTime
+      }))} refresh={()=>void listMySchedules().then(setRows)} />
       <PageHeader
         title="我的排班"
         description={[user?.realName, user?.deptName].filter(Boolean).join(' · ')}

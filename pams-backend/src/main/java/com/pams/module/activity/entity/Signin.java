@@ -18,6 +18,15 @@ public class Signin implements OrgScoped {
     private Long id;
     private Long activityId;
     private Long sessionId;
+    private String purpose;
+    private String evidenceStatus = "VALID";
+    @Version
+    private Long revision = 0L;
+
+    @PrePersist
+    void inferPurpose() {
+        if (purpose == null) purpose = scheduleId == null ? "ATTEND" : "SHIFT";
+    }
     private Long scheduleId;
     private Long personId;
     private String name;

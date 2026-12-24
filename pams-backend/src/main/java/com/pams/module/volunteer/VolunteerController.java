@@ -73,6 +73,13 @@ public class VolunteerController {
         return Result.ok();
     }
 
+    @PostMapping("/records/{id}/corrections")
+    @PreAuthorize("hasAuthority('volunteer:review')")
+    public Result<Long> correct(@PathVariable long id,@Valid @RequestBody VolunteerService.Correction input,
+                                @AuthenticationPrincipal LoginUser user) {
+        return Result.ok(service.correct(id,input,user.getId()));
+    }
+
     @GetMapping("/activities/{id}/export")
     @PreAuthorize("hasAuthority('volunteer:review')")
     public Result<List<Map<String, Object>>> export(@PathVariable long id) { return Result.ok(service.approvedRecords(id)); }

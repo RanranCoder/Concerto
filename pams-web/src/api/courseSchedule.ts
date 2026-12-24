@@ -5,6 +5,7 @@ import type { AxiosResponse } from 'axios'
 
 export interface NoClassScheduleCellVO {
   name: string
+  matchStatus?: string
   freeWeeks: string
 }
 export interface NoClassScheduleRowVO {
@@ -20,6 +21,7 @@ export interface ImportFileFailureVO {
   reason: string
 }
 export interface NoClassScheduleImportVO {
+  batchId?: number
   deptId: number
   deptName: string
   semester: string

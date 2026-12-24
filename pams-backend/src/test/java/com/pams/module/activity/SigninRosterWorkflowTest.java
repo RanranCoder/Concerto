@@ -58,6 +58,7 @@ class SigninRosterWorkflowTest {
     @AfterEach
     void cleanup() {
         try {
+            db.update("DELETE FROM activity_participant WHERE activity_id=? AND org_id=1", activity);
             db.update("DELETE FROM signin WHERE activity_id=? AND org_id=1", activity);
             db.update("DELETE FROM signin_roster WHERE activity_id=? AND org_id=1", activity);
             db.update("DELETE FROM activity WHERE id=? AND org_id=1", activity);

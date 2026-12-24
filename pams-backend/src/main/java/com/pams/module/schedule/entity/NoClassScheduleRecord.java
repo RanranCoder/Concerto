@@ -14,6 +14,7 @@ public class NoClassScheduleRecord implements OrgScoped {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long deptId;
+    private Long batchId;
     private String deptName;
     @Column(nullable = false, length = 20)
     private String semester;

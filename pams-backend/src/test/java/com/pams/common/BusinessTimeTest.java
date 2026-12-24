@@ -34,6 +34,10 @@ class BusinessTimeTest {
         shift.setScheduleDate(LocalDate.of(2026, 12, 8));
         shift.setStartTime(LocalTime.MIDNIGHT);
         shift.setEndTime(LocalTime.of(1, 0));
+        var start=shift.getScheduleDate().atStartOfDay();
+        assertThat(AttendanceWindow.status(shift,start.minusMinutes(30))).isEqualTo("NORMAL");
+        assertThat(AttendanceWindow.status(shift,start)).isEqualTo("NORMAL");
+        assertThat(AttendanceWindow.status(shift,start.plusSeconds(1))).isEqualTo("LATE");
         assertThat(AttendanceWindow.isOpen(shift, LocalDateTime.ofInstant(Instant.parse("2026-12-07T15:29:59Z"), SHANGHAI))).isFalse();
         assertThat(AttendanceWindow.isOpen(shift, LocalDateTime.ofInstant(Instant.parse("2026-12-07T15:30:00Z"), SHANGHAI))).isTrue();
         assertThat(AttendanceWindow.isOpen(shift, LocalDateTime.ofInstant(Instant.parse("2026-12-07T17:00:00Z"), SHANGHAI))).isFalse();

@@ -49,6 +49,24 @@
 
 > 注解列统计 Controller 层的 `@PreAuthorize`。实际访问还取决于全局认证、组织归属和业务授权。
 
+### V89 排班与履职认定（S3）
+
+下列写入除扫码外均传 `operationId`（最多 64 字符）、`reason`（1 至 255 字）。同号重试须保留原请求。状态或版本冲突返回 409，刷新后再决定。申请和复核返回记录 ID。
+
+| 方法 | 路径 | 请求和行为 | 权限 |
+| --- | --- | --- | --- |
+| GET | /api/signins/scan-config | 账号码返回当前可签的 shifts，仅含编号和时间 | 有效活动码 |
+| POST | /api/signins/scan | purpose 为 ATTEND 或 SHIFT，后者可带 scheduleId。省略用途兼容旧版。返回 purpose、scheduleId、scanVerification 和 evidenceStatus | 履职限本组织有效账号及本人排班 |
+| GET | /api/schedule-change-requests | 本人的申请与邀请，发布人可查组织记录 | schedule:self:view 或 schedule:publish |
+| POST | /api/schedules/{id}/change-requests | action 为 LEAVE 或 SWAP，后者传 replacementId，可带班次 revision | schedule:self:view 且本人值班 |
+| POST | /api/schedule-change-requests/{id}/decisions | 申请 revision 和 action。替班人 ACCEPT 或 DECLINE，申请人 WITHDRAW，审批人 APPROVE 或 REJECT | 当事人需 schedule:self:view 或 schedule:publish，审批限非当事人的 schedule:publish |
+| GET | /api/attendance-appeals | 本人或管理范围，返回原结论、凭证、关联影响及复核决定 | attendance:self:view 或 attendance:manage |
+| POST | /api/attendances/{id}/appeals | 对本人已出结论的记录提出异议 | attendance:self:view |
+| POST | /api/attendance-appeals/{id}/resolve | 异议 revision 和 action。REJECT 驳回，CORRECT 传 newStatus，INVALIDATE 传 evidenceId | attendance:manage，排除当事人及最近一次人工修正人 |
+| POST | /api/volunteer/records/{id}/corrections | version 和 action。WITHDRAWN 撤销，ABSENT 未参加，CORRECT 传修正后 minutes | volunteer:review，组织已启用志愿服务 |
+
+志愿详情筛选 status 支持 OPEN（未结）及 REVIEW（待复核）。批准后失效的凭证保留已核定分钟，直至复核。无有效证据时修正仅允许归零。课表新导入返回 batchId 和逐格 matchStatus，旧批次 UNKNOWN 需重新导入。详见 [S3 验收记录](Concerto-S3验收记录.md)。
+
 ### V88 活动与成果收尾（S2）
 
 立项可传布尔值 `planRequired`、`articleRequired`、`materialRequired`。活动详情返回 `effectivePlanId`、`revision`、`cancelledAt`、`cancelReason`。已取消保留原阶段，调用方优先展示取消结论。任务写入支持 `requiredForClosure` 和 `requiresAcceptance`。新关联公告可传 `activityId`。

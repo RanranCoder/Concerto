@@ -136,7 +136,7 @@ public class SigninService {
             activity.setCheckinToken(token);
             activity.setCheckinExpiresAt(expiresAt);
             activity.setCheckinMode(mode);
-            activityRepository.save(activity);
+            activityRepository.saveAndFlush(activity);
         }
         SigninTokenDTO dto = new SigninTokenDTO();
         dto.setToken(token);
@@ -194,6 +194,22 @@ public class SigninService {
 
     @Transactional
     public Signin scanSignin(String token, String name, String studentNo, Map<String, String> fields, LoginUser current) {
+        return scanSignin(token,name,studentNo,fields,current,null,null);
+    }
+
+    public List<Map<String,Object>> openShifts(Long activityId) {
+        var now = AttendanceWindow.now();
+        return activitySchedules(activityId).stream().filter(slot -> AttendanceWindow.isOpen(slot,now))
+                .map(slot -> Map.<String,Object>of("id",slot.getId(),"date",slot.getScheduleDate(),
+                        "start",slot.getStartTime(),"end",slot.getEndTime())).toList();
+    }
+
+    @Transactional
+    public Signin scanSignin(String token, String name, String studentNo, Map<String,String> fields,
+                             LoginUser current, String purpose, Long scheduleId) {
+        if (purpose != null && !"SHIFT".equals(purpose) && !"ATTEND".equals(purpose)
+                || scheduleId != null && !"SHIFT".equals(purpose))
+            throw new BizException(400,"签到用途与班次不匹配");
         TokenEntry entry = resolveTokenEntry(token);
         Long activityId = entry.getActivityId();
         Signin.ScanMode configuredMode = entry.mode;
@@ -212,7 +228,13 @@ public class SigninService {
         List<Schedule> schedules = activitySchedules(activityId);
         boolean formal = effectiveMode(configuredMode, !schedules.isEmpty()) == Signin.ScanMode.ACCOUNT;
         LocalDateTime st = AttendanceWindow.now();
+        boolean shift = "SHIFT".equals(purpose) || purpose == null && formal && schedules.stream()
+                .anyMatch(slot -> Schedule.STATUS_PUBLISHED.equals(slot.getStatus())
+                        && slot.getScheduleDate()!=null && slot.getEndTime()!=null
+                        && st.isBefore(slot.getScheduleDate().atTime(slot.getEndTime())));
+        if (shift && !formal) throw new BizException(403,"访客不能核销班次");
         Signin s = new Signin();
+        s.setPurpose(shift ? "SHIFT" : "ATTEND");
         if (formal) {
             long orgId = OrgContext.getOrDefault();
             if (current == null || !Objects.equals(current.getOrgId(), orgId))
@@ -235,7 +257,8 @@ public class SigninService {
                 || tooLong(s.getClassName(), 100) || tooLong(s.getIdentityType(), 30))
             throw new BizException(400, "学号、手机号、班级或身份超过长度限制");
         s.setScanVerification(formal ? Signin.ScanVerification.ACCOUNT : Signin.ScanVerification.SELF_REPORTED);
-        String key = formal ? "account:" + s.getPersonId() : "guest:" + fingerprint(submission);
+        String key = formal ? "account:" + s.getPersonId() : "guest:" + fingerprint(SigninFields.identity(submission));
+        String subject = key;
         if (scanLimiter != null) scanLimiter.identity(activityId, key);
         s.setSignType(Signin.SignType.SCAN);
         s.setSignTime(st);
@@ -244,15 +267,29 @@ public class SigninService {
             s.setRemark("（应签名单）");
         }
 
-        if (formal && !schedules.isEmpty()) {
+        if (shift) {
+            if (scheduleId != null) {
+                schedules = schedules.stream().filter(slot -> scheduleId.equals(slot.getId())).toList();
+                var retry = repository.findByActivityIdAndScanIdentityKey(activityId,"shift:"+scheduleId+":"+s.getPersonId());
+                if (retry.isPresent()) return retry.get();
+            }
             Signin previous = bindScan(s, st, schedules);
             if (previous != null) return previous;
             key = "shift:" + s.getScheduleId() + ":" + s.getPersonId();
         } else {
             var previous = repository.findByActivityIdAndScanIdentityKey(activityId, key);
+            if (previous.isEmpty() && !formal)
+                previous = repository.findByActivityIdAndScanIdentityKey(activityId,"guest:"+fingerprint(submission));
             if (previous.isPresent()) return previous.get();
         }
         s.setScanIdentityKey(key);
+        if (tenantJdbc != null) tenantJdbc.update("""
+                INSERT INTO activity_participant(org_id,activity_id,subject_key,user_id,verification,member_id)
+                SELECT ?,?,?,?,?,(SELECT min(member_id) FROM member_account_link WHERE org_id=? AND user_id=?
+                    AND valid_to IS NULL HAVING count(*)=1)
+                WHERE NOT EXISTS (SELECT 1 FROM activity_participant WHERE org_id=? AND activity_id=? AND subject_key=?)
+                """,OrgContext.getOrDefault(),activityId,subject,s.getPersonId(),s.getScanVerification().name(),
+                OrgContext.getOrDefault(),s.getPersonId(),OrgContext.getOrDefault(),activityId,subject);
 
         Signin saved = repository.save(s);
         if (formal || !requiresVerifiedRosterEvidence(activityId)) maybeNotifyCompleted(activityId);
@@ -284,7 +321,9 @@ public class SigninService {
         if (matches.size() > 1) throw new BizException(409, "同一时间有多个匹配班次，请联系排班负责人核对");
         Assignment assignment = matches.getFirst();
         Schedule slot = lockAssignment(assignment);
-        if (!AttendanceWindow.isOpen(slot, now)) throw new BizException(409, "班次已变更，请重新签到");
+        var lockedAt = AttendanceWindow.now();
+        signin.setSignTime(lockedAt);
+        if (!AttendanceWindow.isOpen(slot, lockedAt)) throw new BizException(409, "班次已变更，请重新签到");
         Attendance existing = personOfAttendance(slot.getId(), assignment.person());
         if (existing != null && Attendance.isSigned(existing.getStatus())) {
             return repository.findFirstByActivityIdAndScheduleIdAndPersonIdAndSignTypeOrderByIdAsc(
@@ -294,14 +333,14 @@ public class SigninService {
         if (existing != null && (Attendance.SOURCE_MANUAL.equals(existing.getStatusSource())
                 || !Attendance.STATUS_PENDING.equals(Attendance.normalizedStatus(existing.getStatus()))))
             throw new BizException(409, "本班次已有考勤结论，请联系管理员核对");
-        applyAssignment(signin, slot, assignment.person(), existing, AttendanceWindow.status(slot, now), false);
+        applyAssignment(signin, slot, assignment.person(), existing, AttendanceWindow.status(slot, lockedAt), false);
         return null;
     }
 
     private List<Schedule> activitySchedules(Long activityId) {
         if (scheduleRepository == null) return List.of();
         return scheduleRepository.findByScheduleTypeAndActivityId(Schedule.TYPE_ACTIVITY, activityId).stream()
-                .filter(s -> !Schedule.STATUS_DRAFT.equals(s.getStatus())).toList();
+                .filter(s -> !Schedule.STATUS_DRAFT.equals(s.getStatus()) && !Schedule.STATUS_CANCELLED.equals(s.getStatus())).toList();
     }
 
     public boolean scanRequiresAccount(Long activityId) {
@@ -490,6 +529,7 @@ public class SigninService {
         s.setPhone(req.getPhone());
         s.setRemark(req.getRemark());
         s.setCreatedAt(BusinessTime.now());
+        if ("ATTEND".equals(req.getPurpose())) s.setPurpose("ATTEND");
         return saveManualRecord(s);
     }
 
@@ -513,7 +553,7 @@ public class SigninService {
         if (tenantJdbc!=null) activityRepository.lockById(signin.getActivityId())
                 .filter(a -> a.getCancelledAt()==null && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                 .orElseThrow(() -> new BizException(409,"关联活动不可用"));
-        bindManual(signin);
+        if (!"ATTEND".equals(signin.getPurpose())) bindManual(signin);
         return repository.save(signin);
     }
 
@@ -524,6 +564,8 @@ public class SigninService {
             activityRepository.lockById(signin.getActivityId())
                     .filter(a -> a.getCancelledAt()==null && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                     .orElseThrow(() -> new BizException(409,"已归档活动须保留签到凭证"));
+            if (!tenantJdbc.queryForList("SELECT id FROM volunteer_record WHERE org_id=? AND signin_id=?",OrgContext.get(),id).isEmpty())
+                throw new BizException(409,"志愿服务已引用此凭证，请先复核");
             if (!tenantJdbc.queryForList("SELECT id FROM credit_record WHERE org_id=? AND evidence_id=?",OrgContext.get(),id).isEmpty())
                 throw new BizException(409,"已入账的签到凭证不可删除");
         }

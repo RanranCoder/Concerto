@@ -290,6 +290,7 @@ public class SigninRosterService {
             String name = SigninFields.normalized(v.get("姓名"));
             if (name == null) throw new BizException(2402, "名单行缺少姓名，无法补签");
             Signin s = new Signin();
+            s.setPurpose("ATTEND");
             s.setActivityId(activityId);
             SigninFields.apply(s, v, name, v.get("学号"));
             s.setSignType(Signin.SignType.MANUAL);
@@ -312,6 +313,7 @@ public class SigninRosterService {
     private List<Map<String, String>> evidenceFor(Long activityId) {
         boolean formal = signinService != null && signinService.requiresVerifiedRosterEvidence(activityId);
         return signinRepo.findByActivityId(activityId).stream()
+                .filter(signin -> !"INVALID".equals(signin.getEvidenceStatus()))
                 .filter(signin -> !formal || !signin.isSelfReported())
                 .map(SigninFields::evidence)
                 .toList();

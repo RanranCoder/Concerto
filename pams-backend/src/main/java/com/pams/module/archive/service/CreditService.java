@@ -208,7 +208,7 @@ public class CreditService {
             SELECT s.id,s.person_id,s.sign_time,s.sign_type,s.scan_verification,s.student_no AS evidence_no,
                    u.real_name,u.student_no,u.status,u.deleted
             FROM signin s LEFT JOIN sys_user u ON u.org_id=s.org_id AND u.id=s.person_id
-            WHERE s.org_id=? AND s.activity_id=? ORDER BY s.id
+            WHERE s.org_id=? AND s.activity_id=? AND s.evidence_status='VALID' ORDER BY s.id
             """+(lock?" FOR UPDATE OF s":""),org(),request.sourceActivityId());
         for (var row:evidence) {
             long id = ((Number)row.get("id")).longValue();

@@ -3,6 +3,9 @@ import { get, post, put, del, http } from './http'
 export type SigninScanMode = 'ACCOUNT' | 'GUEST'
 
 export interface SigninVO {
+  purpose?: string
+  evidenceStatus?: string
+  scheduleId?: number
   id: number
   activityId: number
   personId: number | null
@@ -22,6 +25,7 @@ export interface SigninVO {
 }
 
 export interface SigninSave {
+  purpose?: string
   activityId: number
   personId?: number | null
   name: string
@@ -56,6 +60,8 @@ export const generateSigninToken = (activityId: number, scanMode?: SigninScanMod
   post<SigninToken>('/signins/token', { activityId, scanMode })
 /** 正式考勤使用组织账号，访客签到以自报字段登记。 */
 export const scanSignin = (data: {
+  purpose?: string
+  scheduleId?: number
   token: string
   name?: string
   studentNo?: string
@@ -63,6 +69,7 @@ export const scanSignin = (data: {
 }) => post<SigninVO>('/signins/scan', data)
 
 export interface ScanConfigVO {
+  shifts?: {id: number; date: string; start: string; end: string}[]
   activityId: number
   orgId?: number
   accountRequired: boolean

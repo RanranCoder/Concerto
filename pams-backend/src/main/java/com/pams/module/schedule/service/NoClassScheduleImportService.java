@@ -167,6 +167,7 @@ public class NoClassScheduleImportService {
             downloadUrl = writeExcel(orgId, selectedSemester, title, rows);
         }
 
+        var batch = new java.util.concurrent.atomic.AtomicReference<Long>();
         try {
             Runnable save = () -> {
                 if (pilot) {
@@ -182,7 +183,22 @@ public class NoClassScheduleImportService {
                 }
                 if (published) {
                     String currentDept = pilot ? departmentName(orgId, deptId) : deptName;
-                    persistRecord(orgId, deptId, currentDept, selectedSemester, rowVOs);
+                    if (jdbc != null && SqlDialect.postgresql(jdbc)) {
+                        jdbc.queryForObject("SELECT id FROM organization WHERE id=? FOR UPDATE",Long.class,orgId);
+                        var accounts = jdbc.queryForList("""
+                                SELECT id,real_name FROM sys_user WHERE org_id=? AND dept_id=? AND status=1
+                                AND deleted=0 AND real_name IS NOT NULL ORDER BY id FOR SHARE
+                                """,orgId,deptId).stream().collect(java.util.stream.Collectors.groupingBy(r->r.get("real_name")));
+                        var counts = people.stream().collect(java.util.stream.Collectors.groupingBy(
+                                PersonTimetable::name,java.util.stream.Collectors.counting()));
+                        rowVOs.forEach(row -> row.getDays().values().forEach(day -> day.forEach(cell -> {
+                            var candidates = accounts.getOrDefault(cell.getName(),List.of());
+                            boolean unique = candidates.size()==1 && counts.getOrDefault(cell.getName(),0L)==1;
+                            cell.setMatchStatus(unique ? "BOUND" : "REVIEW");
+                            if (unique) cell.setAccountId(((Number)candidates.getFirst().get("id")).longValue());
+                        })));
+                    }
+                    batch.set(persistRecord(orgId, deptId, currentDept, selectedSemester, rowVOs));
                 }
                 if (notices != null) {
                     var domain = BusinessNoticeService.Domain.SCHEDULE_IMPORT;
@@ -199,6 +215,7 @@ public class NoClassScheduleImportService {
         }
         var result = toVO(deptName, selectedSemester, rowVOs, markdown, downloadUrl, files.size(), people.size(), failed, warnings);
         result.setDeptId(deptId);
+        result.setBatchId(batch.get());
         result.setPublished(published);
         return result;
     }
@@ -216,14 +233,21 @@ public class NoClassScheduleImportService {
                         record.getGridJson()))).orElse("");
     }
 
-    private void persistRecord(Long orgId, Long deptId, String deptName, String semester, List<NoClassScheduleRowVO> rows) {
+    private Long persistRecord(Long orgId, Long deptId, String deptName, String semester, List<NoClassScheduleRowVO> rows) {
         try {
             String grid = objectMapper.writeValueAsString(rows);
             LocalDateTime now = LocalDateTime.now();
             if (jdbc != null && SqlDialect.postgresql(jdbc)) {
                 recordRepository.saveLatestPostgresql(orgId, deptId, deptName, semester, grid, now);
+                var batch = jdbc.queryForObject("""
+                        INSERT INTO timetable_batch(org_id,dept_id,semester,grid_json) VALUES(?,?,?,?) RETURNING id
+                        """,Long.class,orgId,deptId,semester,grid);
+                jdbc.update("UPDATE no_class_schedule SET batch_id=? WHERE org_id=? AND dept_id=? AND semester=?",
+                        batch,orgId,deptId,semester);
+                return batch;
             } else {
                 recordRepository.saveLatest(orgId, deptId, deptName, semester, grid, now);
+                return null;
             }
         } catch (Exception e) {
             log.error("无课表保存失败，组织 {}，部门 {}，学期 {}", orgId, deptId, semester, e);
@@ -242,6 +266,9 @@ public class NoClassScheduleImportService {
             NoClassScheduleGeneratedVO vo = new NoClassScheduleGeneratedVO();
             vo.setDeptName(rec.getDeptName());
             vo.setSemester(rec.getSemester());
+            vo.setBatchId(rec.getBatchId());
+            if (rec.getBatchId()==null) rows.forEach(row -> row.getDays().values().forEach(day ->
+                    day.forEach(cell -> cell.setMatchStatus("UNKNOWN"))));
             vo.setRows(rows);
             vo.setCreatedAt(rec.getCreatedAt());
             return vo;

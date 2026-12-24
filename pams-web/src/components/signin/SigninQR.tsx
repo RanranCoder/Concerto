@@ -118,7 +118,7 @@ export default function SigninQR({ activityId, onSigned, active = true }: Signin
               <Radio value="ACCOUNT">正式考勤</Radio>
               <Radio value="GUEST">访客签到</Radio>
             </Radio.Group>
-            <p>{mode === 'ACCOUNT' ? '成员使用本组织账号签到。' : '访客自填资料，记录标记为自报。'}</p>
+            <p>{mode === 'ACCOUNT' ? '成员使用本组织账号，可选活动到场或当前班次履职。' : '访客自填资料，记录标记为自报。'}</p>
           </fieldset>
         )
       )}

@@ -7,6 +7,7 @@ import java.util.List;
 public class NoClassScheduleImportVO {
     private Long deptId;
     private String deptName;
+    private Long batchId;
     private String semester;
     private List<NoClassScheduleRowVO> rows;
     private String markdown;

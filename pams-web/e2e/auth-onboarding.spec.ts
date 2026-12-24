@@ -214,3 +214,34 @@ for (const mode of ['light', 'dark']) {
     await page.screenshot({ path: '../docs/design/ui-auth-onboarding/review-desktop-' + mode + '.png', fullPage: true })
   })
 }
+
+for (const [id, purpose] of [[5, 'ATTEND'], [6, 'SHIFT']] as const) {
+  test('S3 mobile retry preserves ' + purpose, async ({ page }) => {
+    await page.setViewportSize({width:390,height:844})
+    const user = {id, username:'member'+id, realName:'成员'+id, orgId:1, permissions:[]}
+    await page.addInitScript(user=>{
+      localStorage.setItem('pams_token',JSON.stringify({state:{token:'session',user},version:1}))
+    },user)
+    await page.route('**/api/auth/me',route=>route.fulfill({json:{code:200,data:user}}))
+    await page.route('**/api/signins/scan-config*',route=>route.fulfill({json:{code:200,data:{
+      activityId:7,orgId:1,accountRequired:true,fields:[],shifts:[{id:34,date:'2026-12-25',start:'09:00',end:'11:00'}],
+    }}}))
+    const token='b'.repeat(32)
+    let calls=0
+    await page.route('**/api/signins/scan',async route=>{
+      const body=route.request().postDataJSON()
+      expect(body).toEqual({token,fields:{},purpose,...(purpose==='SHIFT'?{scheduleId:34}:{})})
+      if (++calls===1) return route.abort('connectionreset')
+      await route.fulfill({json:{code:200,data:{id:23,purpose,scheduleId:body.scheduleId}}})
+    })
+    await page.goto('/signin/'+token)
+    if (purpose==='SHIFT') await page.getByLabel('签到用途').selectOption('34')
+    const submit=page.getByRole('button',{name:/^签\s*到$/})
+    await submit.click()
+    await expect.poll(()=>calls).toBe(1)
+    await expect(page.getByText(/网络中断/)).toBeVisible()
+    await submit.click()
+    await expect(page.getByText(purpose==='SHIFT'?'履职 · 班次 #34 · 账号已核验':'活动到场 · 账号已核验')).toBeVisible()
+    expect(calls).toBe(2)
+  })
+}

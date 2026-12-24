@@ -52,6 +52,14 @@ final class SigninFields {
         return saved;
     }
 
+    static Map<String,String> identity(Map<String,String> fields) {
+        var identity = new LinkedHashMap<String,String>();
+        fields.forEach((key,value) -> {
+            if (!key.contains("备注") && !key.equalsIgnoreCase("remark")) put(identity,key,value);
+        });
+        return identity;
+    }
+
     static Map<String, String> evidence(Signin signin) {
         return fixedAndCustom(signin, read(signin.getFieldsJson()));
     }
@@ -76,7 +84,7 @@ final class SigninFields {
 
     static boolean matches(Map<String, String> roster, Map<String, String> submission) {
         boolean hasEvidence = false;
-        for (var field : roster.entrySet()) {
+        for (var field : identity(roster).entrySet()) {
             String expected = normalized(field.getValue());
             if (expected == null) continue;
             if (!expected.equals(normalized(submission.get(field.getKey())))) return false;

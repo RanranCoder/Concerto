@@ -308,8 +308,14 @@ class ActivityClosurePostgresqlTest {
         assertThat(activities.getEntity(id).getCheckinToken()).isNull();
         var p=changes.preview(id,new Change("CANCEL",null,null,null,null,null,null));
         var cancel=new Change("CANCEL",null,null,"停办",UUID.randomUUID().toString(),p.fingerprint(),Map.of());
+        long event=value("INSERT INTO volunteer_activity(org_id,activity_id,max_minutes) VALUES(1,?,100) RETURNING id",id);
+        long record=value("""
+                INSERT INTO volunteer_record(org_id,volunteer_activity_id,member_id,student_no)
+                VALUES(1,?,1,'test') RETURNING id
+                """,event);
         changes.change(id,cancel);
         changes.change(id,cancel);
+        assertThat(db.queryForObject("SELECT status FROM volunteer_record WHERE id=?",String.class,record)).isEqualTo("CANCELLED");
         assertThat(tasks.getEntity(t.getId()).getTerminatedAt()).isNotNull();
         assertThat(value("SELECT count(*) FROM activity_event WHERE activity_id=? AND dispatch_ref IS NOT NULL",id)).isEqualTo(2);
         assertThat(value("SELECT count(*) FROM notification WHERE entity_type='ACTIVITY' AND entity_id=? AND type='SYSTEM'",id)).isEqualTo(2);

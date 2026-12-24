@@ -168,6 +168,12 @@ public class ActivityChangeService {
             activities.saveAndFlush(a);
             schedules.cancelForActivityDeletion(id);
             db.update("""
+                    UPDATE volunteer_record r SET version=version+1,terminal_reason='活动取消',
+                    review_required=(r.status='APPROVED'),status=CASE WHEN r.status='APPROVED' THEN 'APPROVED' ELSE 'CANCELLED' END
+                    WHERE r.org_id=? AND r.volunteer_activity_id IN (SELECT id FROM volunteer_activity WHERE org_id=? AND activity_id=?)
+                    AND r.status IN ('REGISTERED','PENDING','RETURNED','APPROVED')
+                    """,a.getOrgId(),a.getOrgId(),id);
+            db.update("""
                     UPDATE task SET terminated_at=?,terminated_by=?,termination_reason=?,acceptance_state='TERMINATED',revision=revision+1
                     WHERE org_id=? AND activity_id=? AND deleted=0 AND terminated_at IS NULL AND status<>'DONE'
                     """,now,ctx.getUserId(),req.reason(),a.getOrgId(),id);

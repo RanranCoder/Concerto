@@ -8,6 +8,7 @@ import java.util.List;
 @Data
 public class NoClassScheduleGeneratedVO {
     private String deptName;
+    private Long batchId;
     private String semester;
     private List<NoClassScheduleRowVO> rows;
     private LocalDateTime createdAt;

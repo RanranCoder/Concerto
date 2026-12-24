@@ -38,6 +38,17 @@ class ActivitySchedulePreviewTest {
                 new FreeSlotMatcher.PeriodSlot(3,"第5–6节",LocalTime.of(14,0),LocalTime.of(15,40),
                         java.util.Arrays.stream(names).map(n -> new FreeSlotMatcher.Candidate(n, (long) n.hashCode())).toList())));
     }
+    @Test void duplicateNameRequiresExplicitTargetBeforePreviewOrConfirmation() {
+        var req=request();
+        req.setActivityId(null);
+        req.setCustomActivityName("同名");
+        when(activities.findByName("同名")).thenReturn(List.of(new com.pams.module.activity.entity.Activity(),
+                new com.pams.module.activity.entity.Activity()));
+        assertThatThrownBy(()->service.reviewGeneration(req)).isInstanceOf(BizException.class).hasMessageContaining("ID");
+        assertThatThrownBy(()->service.confirmGeneration(req,"old")).isInstanceOf(BizException.class).hasMessageContaining("ID");
+        verifyNoInteractions(schedules,people);
+    }
+
     @Test void previewIsReadOnlyAndBalancesPeopleAcrossDates() {
         candidates("乙同学","甲同学");
         List<Map<String,Object>> details = service.preview(request());

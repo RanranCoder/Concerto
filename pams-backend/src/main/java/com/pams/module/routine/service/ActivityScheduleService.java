@@ -164,9 +164,10 @@ public class ActivityScheduleService {
         validate(request.getCustomActivityName() != null && !request.getCustomActivityName().isBlank(),
                 "请选择活动或填写自定义活动名称");
         var matches = activityRepository.findByName(request.getCustomActivityName().trim());
+        if (matches.size()>1) throw new BizException(409,"存在同名活动，请选择具体活动 ID");
         if (matches.isEmpty()) return null;
         return matches.stream().filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED)
-                .map(Activity::getId).min(Long::compareTo)
+                .map(Activity::getId).findFirst()
                 .orElseThrow(() -> new BizException(2408, "同名活动已归档，请使用其他名称"));
     }
 
@@ -229,6 +230,7 @@ public class ActivityScheduleService {
     }
 
     private List<Map<String, Object>> generateLegacy(ActivityScheduleGenerateRequest req, String expected) {
+        if (generationJdbc!=null) lockPublicationOrg();
         Calculation calculation = calculate(req, expected == null);
         if (expected != null && !expected.equals(previewFingerprint(calculation.details()))) {
             throw new BizException(2408, "排班候选人员已变化，请重新生成清单并核对后确认。");
@@ -349,6 +351,14 @@ public class ActivityScheduleService {
 
     private Calculation calculate(ActivityScheduleGenerateRequest req, boolean clipPeriods, Conflicts conflicts) {
         validateGeneration(req);
+        Long target = generationJdbc == null ? req.getActivityId() : existingTarget(req);
+        var sources = new LinkedHashMap<Long,Long>();
+        if (generationJdbc!=null) for (Long dept : req.getDeptIds()) {
+            var batches = generationJdbc.queryForList("""
+                    SELECT batch_id FROM no_class_schedule WHERE org_id=? AND dept_id=? AND semester=?
+                    """,Long.class,com.pams.common.OrgContext.getOrDefault(),dept,req.getSemester());
+            if (!batches.isEmpty()) sources.put(dept,batches.getFirst());
+        }
 
         int limit = req.getPeoplePerSlot() == null || req.getPeoplePerSlot() <= 0 ? Integer.MAX_VALUE : req.getPeoplePerSlot();
 
@@ -402,6 +412,10 @@ public class ActivityScheduleService {
             detail.put("count", dayTotal);
             detail.put("persons", dayPersons);
             detail.put("slots", slotDetails);
+            if (generationJdbc!=null) {
+                detail.put("sourceBatches", sources);
+                detail.put("targetId",target);
+            }
             details.add(detail);
         }
         return new Calculation(details, assignments);
@@ -577,10 +591,8 @@ public class ActivityScheduleService {
         validate(req.getCustomActivityName() != null && !req.getCustomActivityName().isBlank(), "请选择活动或填写自定义活动名称");
         String name = req.getCustomActivityName().trim();
         // 按名称判重：已存在同名活动则复用（避免重复创建）
-        List<Activity> existing = activityRepository.findByName(name);
-        if (!existing.isEmpty()) {
-            return existing.get(0).getId();
-        }
+        Long target = existingTarget(req);
+        if (target!=null) return target;
         Activity a = new Activity();
         a.setName(name);
         a.setType("OTHER");

@@ -783,6 +783,12 @@ export default function CourseSchedulePage() {
               ))}
             </div>
           )}
+          {result.batchId && <p>文件导入批次 #{result.batchId} · 已绑定账号 / 解析文件 {new Set(result.rows.flatMap(row =>
+            Object.values(row.days).flat().filter(cell=>cell.matchStatus==='BOUND').map(cell=>cell.name))).size} / {result.successCount}
+            （无空闲时段者不计入候选）
+            {[...new Set(result.rows.flatMap(row=>Object.values(row.days).flat()
+              .filter(cell=>cell.matchStatus==='REVIEW').map(cell=>cell.name)))].map(name=>
+                <span key={name}> · {name} 待核对</span>)}</p>}
           {result.rows.length > 0 && <FreeScheduleGrid rows={result.rows} />}
         </GlassCard>
       )}

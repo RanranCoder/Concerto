@@ -14,6 +14,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ScheduleSelectionTest {
     @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PAMS_S3_LOCAL_CA",matches=".+")
+    void enabledPythonMatchesOfflineAndRetry() throws Exception {
+        var worker=new PythonSchedulingClient(java.net.URI.create("https://127.0.0.1:55641/internal/scheduling/v1/"),
+                System.getenv("PAMS_AI_API_TOKEN"),System.getenv("PAMS_S3_LOCAL_CA"),"1",java.util.Optional.empty());
+        assertThat(worker.enabled()).isTrue();
+        var input=new Planning(1,"a".repeat(64),"2026-09-07",1,List.of(new Slot("2026-09-14",100,200,
+                List.of(new Candidate(0,false,null),new Candidate(1,true,"1-3 单"),new Candidate(2,true,"2-4 双")))),List.of());
+        var result=worker.activity(input);
+        assertThat(result).isNotNull().isEqualTo(worker.activity(input));
+        assertThat(result.slots().getFirst().picked()).containsExactly(2);
+        assertThat(ScheduleSelection.resolve(input,result)).isEqualTo(ScheduleSelection.resolve(input,null));
+    }
+
+    @Test
     void aWorkerCannotSelectUnknownUnavailableOrOverlappingPeople() {
         var people = List.of(new Candidate(0, true, "1-3 单"), new Candidate(1, true, "2-4 双"),
                 new Candidate(2, false, null), new Candidate(3, true, "1-4"));

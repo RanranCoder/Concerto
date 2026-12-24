@@ -1,6 +1,9 @@
 package com.pams.module.routine;
 
 import com.pams.common.BizException;
+import com.pams.module.routine.service.DutyService;
+import com.pams.module.routine.service.DutyService.Command;
+import com.pams.module.volunteer.VolunteerService;
 import com.pams.module.archive.service.CreditService;
 import com.pams.module.archive.service.CreditService.Batch;
 import com.pams.module.content.service.ArticleService;
@@ -417,6 +420,248 @@ class RoutinePostgresqlConcurrencyTest {
                 publication.resolveArchivedShift(shift.activity(),shift.schedule(),true));
         assertThat(status(shift)).isEqualTo("ABSENT");
         assertThat(scheduleStatus(shift.schedule())).isEqualTo("ENDED");
+    }
+
+    @Test
+    void leaveAndIndependentAppeal() throws Exception {
+        var s=shift(AttendanceWindow.now().plusDays(31).withHour(11));
+        var owner=actor(s.member());
+        var manager=actor(2);
+        var reviewer=actor(3);
+        long id=inOrg(()->duty.request(s.schedule(),command("LEAVE",null,0),owner));
+        assertThat(status(s)).isEqualTo("PENDING");
+        inOrg(()->duty.decide(id,command("APPROVE",null,0),manager,true));
+        assertThat(status(s)).isEqualTo("LEAVE");
+        long appeal=inOrg(()->duty.appeal(s.attendance(),command("APPEAL",null,0),owner));
+        assertThatThrownBy(()->inOrg(()->duty.appeal(s.attendance(),command("APPEAL",null,0),owner))).isInstanceOf(BizException.class);
+        for (var actor:List.of(owner,manager))
+            assertThatThrownBy(()->inOrg(()->duty.resolve(appeal,command("REJECT",null,0),actor))).isInstanceOf(BizException.class);
+        inOrg(()->duty.resolve(appeal,command("REJECT",null,0),reviewer));
+        assertThat(status(s)).isEqualTo("LEAVE");
+        long another=inOrg(()->duty.appeal(s.attendance(),command("APPEAL",null,0),owner));
+        inOrg(()->duty.resolve(another,new Command(UUID.randomUUID().toString(),"CORRECT","核对",null,0L,"NORMAL",null),reviewer));
+        assertThat(status(s)).isEqualTo("NORMAL");
+    }
+
+    @Test
+    void sameCandidatesNewBatchInvalidatesPreview() throws Exception {
+        var req=new com.pams.module.routine.dto.ActivityScheduleGenerateRequest();
+        req.setActivityId(insert("INSERT INTO activity(org_id,name,status,deleted) VALUES(1,'导入版本','EXECUTING',0)"));
+        var monday=java.time.LocalDate.of(2027,9,6);
+        req.setStartDate(monday);
+        req.setEndDate(monday);
+        req.setStartTime(java.time.LocalTime.of(8,0));
+        req.setEndTime(java.time.LocalTime.of(9,0));
+        req.setSemester("2027-2028-1");
+        req.setSemesterStartDate(monday);
+        req.setDeptIds(List.of(1L));
+        String sql="INSERT INTO timetable_batch(org_id,dept_id,semester,grid_json) VALUES(1,1,?,?)";
+        String grid=db.queryForObject("""
+                SELECT json_build_array(json_build_object('period',1,'label','早','days',json_build_object('1',
+                    json_build_array(json_build_object('name',real_name,'accountId',id,'matchStatus','BOUND','freeWeeks','1-16')))))::text
+                FROM sys_user WHERE org_id=1 AND dept_id=1 AND status=1 AND deleted=0 ORDER BY id LIMIT 1
+                """,String.class);
+        db.update("INSERT INTO schedule_config(org_id,period,start_time,end_time,label) VALUES(1,1,'08:00','09:00','早') ON CONFLICT DO NOTHING");
+        assertThat(inOrg(()->publication.reviewGeneration(req)).draftCount()).isZero();
+        long first=insert(sql,req.getSemester(),grid);
+        db.update("""
+                INSERT INTO no_class_schedule(org_id,dept_id,dept_name,semester,grid_json,batch_id,created_at)
+                VALUES(1,1,'测试',?,?,?,CURRENT_TIMESTAMP)
+                """,req.getSemester(),grid,first);
+        var preview=inOrg(()->publication.reviewGeneration(req));
+        assertThat(preview.draftCount()).isOne();
+        db.update("UPDATE no_class_schedule SET batch_id=? WHERE batch_id=?",insert(sql,req.getSemester(),grid),first);
+        assertThatThrownBy(()->inOrg(()->publication.confirmGeneration(req,preview.fingerprint())))
+                .isInstanceOfSatisfying(BizException.class,e->assertThat(e.getCode()).isEqualTo(409));
+        db.update("DELETE FROM no_class_schedule WHERE org_id=1 AND dept_id=1 AND semester=?",req.getSemester());
+    }
+
+    @Test
+    void concurrentSwapAndScanHaveOneResponsiblePerson() throws Exception {
+        var now=AttendanceWindow.now();
+        var s=shift(now.plusMinutes(20));
+        var start=now.plusMinutes(10);
+        db.update("UPDATE schedule SET schedule_date=?,start_time=? WHERE id=?",start.toLocalDate(),start.toLocalTime(),s.schedule());
+        var owner=actor(s.member());
+        var other=actor(7);
+        long request=inOrg(()->duty.request(s.schedule(),command("SWAP",other.getId(),0),owner));
+        inOrg(()->duty.decide(request,command("ACCEPT",null,0),other,false));
+        var go=new CountDownLatch(1);
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var scan=pool.submit(()->{ go.await(); return scan(s); });
+            var decision=pool.submit(()->{
+                go.await();
+                try {
+                    inOrg(()->duty.decide(request,command("APPROVE",null,1),actor(2),true));
+                    return true;
+                } catch (BizException e) {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    return false;
+                }
+            });
+            go.countDown();
+            boolean swapped=decision.get();
+            assertThat(scan.get()).isEqualTo(swapped?2306:200);
+            assertThat(signCount(s)).isEqualTo(swapped?0:1);
+            assertThat(db.queryForList("SELECT person_id FROM attendance WHERE org_id=1 AND schedule_id=?",Long.class,s.schedule()))
+                    .containsExactly(swapped?other.getId():owner.getId());
+        }
+    }
+
+    @Test
+    void attendIgnoresCancelledAndEndedAndShiftRequiresOwnSlot() throws Exception {
+        var end=AttendanceWindow.now().plusMinutes(9);
+        var s=shift(end);
+        var owner=actor(s.member());
+        var viewer=actor(4);
+        long other=insert("""
+                INSERT INTO schedule(org_id,schedule_type,activity_id,schedule_date,start_time,end_time,status)
+                VALUES(1,'ACTIVITY',?,?,'00:00',?,'PUBLISHED')
+                """,s.activity(),end.toLocalDate(),end.toLocalTime());
+        db.update("INSERT INTO schedule_person(org_id,schedule_id,user_id,person_name) VALUES(1,?,?,'观众')",other,viewer.getId());
+        assertThatThrownBy(()->inOrg(()->signins.scanSignin(s.token(),null,null,Map.of(),owner,"SHIFT",other)))
+                .isInstanceOfSatisfying(BizException.class,e->assertThat(e.getCode()).isEqualTo(2306));
+        assertThat(status(s)).isEqualTo("PENDING");
+        var first=inOrg(()->signins.scanSignin(s.token(),null,null,Map.of(),viewer,"ATTEND",null));
+        assertThat(first.getScheduleId()).isNull();
+        assertThat(first.getScanVerification()).isEqualTo(Signin.ScanVerification.ACCOUNT);
+        db.update("UPDATE schedule SET status='CANCELLED' WHERE id=?",s.schedule());
+        db.update("UPDATE schedule SET status='ENDED' WHERE id=?",other);
+        var oldClient=inOrg(()->signins.scanSignin(s.token(),null,null,Map.of(),owner));
+        assertThat(oldClient.getPurpose()).isEqualTo("ATTEND");
+        assertThat(oldClient.getScheduleId()).isNull();
+    }
+
+    @Test
+    void unapprovedVolunteerTerminalDecisionsDoNotEnterTotals() throws Exception {
+        var s=shift(AttendanceWindow.now().plusDays(15));
+        db.update("""
+                INSERT INTO org_domain_pack(org_id,pack_code,enabled,activation_version) VALUES(1,'volunteer',1,1)
+                ON CONFLICT(org_id,pack_code) DO UPDATE SET enabled=1
+                """);
+        long event=insert("INSERT INTO volunteer_activity(org_id,activity_id,max_minutes) VALUES(1,?,120)",s.activity());
+        long session=insert("INSERT INTO member_session(org_id,name) VALUES(1,?)",UUID.randomUUID().toString());
+        for (String next:List.of("WITHDRAWN","ABSENT")) {
+            long member=insert("""
+                    INSERT INTO member(org_id,session_id,name,student_no,position,deleted,status)
+                    VALUES(1,?,'志愿者',?,'STAFF',0,'ACTIVE')
+                    """,session,next);
+            inOrg(()->{ volunteers.register(event,new VolunteerService.Registration(member)); return null; });
+            long record=db.queryForObject("SELECT id FROM volunteer_record WHERE volunteer_activity_id=? AND member_id=?",
+                    Long.class,event,member);
+            var request=new VolunteerService.Correction(0,next,"本人确认",UUID.randomUUID().toString(),null);
+            inOrg(()->volunteers.correct(record,request,8));
+            assertThat(db.queryForObject("SELECT status FROM volunteer_record WHERE id=?",String.class,record)).isEqualTo(next);
+            assertThatThrownBy(()->inOrg(()->volunteers.correct(record,
+                    new VolunteerService.Correction(0,next,"重复",UUID.randomUUID().toString(),null),8))).isInstanceOf(BizException.class);
+        }
+        assertThat(inOrg(()->volunteers.approvedRecords(event))).isEmpty();
+    }
+
+    @Autowired DutyService duty;
+    @Autowired VolunteerService volunteers;
+
+    private LoginUser actor(long id) {
+        return new LoginUser(id,"test","测试","STAFF",1,null,null,1L);
+    }
+
+    private Command command(String action,Long other,long revision) {
+        return new Command(UUID.randomUUID().toString(),action,"核对现场",other,revision,null,null);
+    }
+
+    @Test
+    void competingRequestsAndConflictAtApproval() throws Exception {
+        var s=shift(AttendanceWindow.now().plusDays(27).withHour(12));
+        db.update("UPDATE schedule SET start_time='10:00' WHERE id=?",s.schedule());
+        var users=db.queryForList("SELECT id FROM sys_user WHERE org_id=1 AND deleted=0 AND status=1 AND id<>? ORDER BY id LIMIT 2",
+                Long.class,s.member());
+        var owner=actor(s.member());
+        var replacement=actor(users.getFirst());
+        var reviewer=actor(users.getLast());
+        var start=new CountDownLatch(1);
+        Callable<Long> request=()->inOrg(()->{
+            start.await();
+            try { return duty.request(s.schedule(),command("SWAP",replacement.getId(),0),owner); }
+            catch (BizException e) { assertThat(e.getCode()).isEqualTo(409); return 0L; }
+        });
+        long id;
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var a=pool.submit(request);
+            var b=pool.submit(request);
+            start.countDown();
+            var ids=List.of(a.get(),b.get());
+            assertThat(ids).containsOnlyOnce(0L);
+            id=ids.stream().max(Long::compare).orElseThrow();
+        }
+        assertThatThrownBy(()->inOrg(()->duty.decide(id,command("ACCEPT",null,0),owner,false))).isInstanceOf(BizException.class);
+        inOrg(()->duty.decide(id,command("ACCEPT",null,0),replacement,false));
+        long busy=insert("""
+                INSERT INTO schedule(org_id,schedule_type,status,schedule_date,start_time,end_time)
+                VALUES(1,'ACTIVITY','PUBLISHED',?,'11:00','12:00')
+                """,s.end().toLocalDate());
+        db.update("INSERT INTO schedule_person(org_id,schedule_id,user_id,person_name) VALUES(1,?,?,'替班')",busy,replacement.getId());
+        var approve=command("APPROVE",null,1);
+        assertThatThrownBy(()->inOrg(()->duty.decide(id,approve,reviewer,true))).isInstanceOf(BizException.class);
+        assertThat(status(s)).isEqualTo("PENDING");
+        db.update("UPDATE schedule SET status='CANCELLED' WHERE id=?",busy);
+        for(int i=0;i<2;i++) assertThat(inOrg(()->duty.decide(id,approve,reviewer,true))).isEqualTo(id);
+        assertThat(db.queryForList("SELECT person_id FROM attendance WHERE schedule_id=? AND status='PENDING'",
+                Long.class,s.schedule())).containsExactly(replacement.getId());
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void mixedParticipantAndVolunteerSettlement() throws Exception {
+        var s=shift(AttendanceWindow.now().plusMinutes(15));
+        var owner=actor(s.member());
+        var reviewer=actor(8);
+        String no="M"+UUID.randomUUID().toString().substring(0,9);
+        db.update("UPDATE sys_user SET student_no=? WHERE id=?",no,s.member());
+        db.update("""
+                INSERT INTO org_domain_pack(org_id,pack_code,enabled,activation_version) VALUES(1,'volunteer',1,1)
+                ON CONFLICT(org_id,pack_code) DO UPDATE SET enabled=1
+                """);
+        long session=insert("INSERT INTO member_session(org_id,name) VALUES(1,?)",no);
+        long member=insert("INSERT INTO member(org_id,session_id,name,student_no,position,deleted,status) VALUES(1,?,'志愿者',?,'STAFF',0,'ACTIVE')",session,no);
+        long event=insert("INSERT INTO volunteer_activity(org_id,activity_id,max_minutes) VALUES(1,?,120)",s.activity());
+        volunteers.register(event,new VolunteerService.Registration(member));
+        var baseline=((Number)volunteers.overview().get("approvedMinutes")).longValue();
+        long record=db.queryForObject("SELECT id FROM volunteer_record WHERE volunteer_activity_id=?",Long.class,event);
+        db.update("""
+                INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,scan_verification,sign_time)
+                VALUES(1,?,'访客',?,'SCAN','SELF_REPORTED',CURRENT_TIMESTAMP)
+                """,s.activity(),no);
+        assertThatThrownBy(()->new TransactionTemplate(manager).execute(tx->{
+            volunteers.submit(record,new VolunteerService.Submission(0,90),s.member());
+            return null;
+        })).isInstanceOf(BizException.class);
+        var sign=inOrg(()->signins.scanSignin(s.token(),null,null,Map.of(),owner,"SHIFT",s.schedule()));
+        var attend=inOrg(()->signins.scanSignin(s.token(),null,null,Map.of(),owner,"ATTEND",null));
+        assertThat(attend.getId()).isNotEqualTo(sign.getId());
+        assertThat(attend.getScheduleId()).isNull();
+        assertThat(db.queryForObject("SELECT count(*) FROM activity_participant WHERE activity_id=?",Integer.class,s.activity())).isOne();
+        assertThat(volunteers.details(event,1,"OPEN")).containsKey("records");
+        assertThat(inOrg(()->signins.scanSignin(s.token(),null,null,Map.of("备注","重试"),owner,"ATTEND",null)).getId())
+                .isEqualTo(attend.getId());
+        volunteers.submit(record,new VolunteerService.Submission(0,90),s.member());
+        volunteers.review(record,new VolunteerService.Review(1,true,"通过"),8);
+        var correction=new VolunteerService.Correction(2,"CORRECT","提前离场",no,60);
+        volunteers.correct(record,correction,8);
+        volunteers.correct(record,correction,8);
+        assertThat(volunteers.approvedRecords(event).getFirst()).containsEntry("serviceMinutes",60).containsEntry("previousMinutes",90);
+        assertThat(((Number)volunteers.overview().get("approvedMinutes")).longValue()-baseline)
+                .isEqualTo(volunteers.approvedRecords(event).stream().mapToLong(r->(int)r.get("serviceMinutes")).sum());
+        for (var receipt:List.of(sign,attend)) db.update("""
+                INSERT INTO credit_record(org_id,person_name,project,credit,evidence_id) VALUES(1,'测试','活动',1,?)
+                """,receipt.getId());
+        long appeal=inOrg(()->duty.appeal(s.attendance(),command("APPEAL",null,0),owner));
+        inOrg(()->duty.resolve(appeal,new Command(no+"x","INVALIDATE","凭证复核",null,0L,null,sign.getId()),reviewer));
+        assertThat(volunteers.approvedRecords(event).getFirst()).containsEntry("reviewRequired",true).containsEntry("serviceMinutes",60);
+        assertThat(db.queryForList("SELECT evidence_id FROM evidence_review WHERE appeal_id=?",Long.class,appeal))
+                .containsExactly(sign.getId());
+        assertThat(db.queryForObject("SELECT sum(credit) FROM credit_record WHERE evidence_id IN (?,?) AND entry_status='ACTIVE'",
+                BigDecimal.class,sign.getId(),attend.getId())).isEqualByComparingTo("2");
+        assertThat(status(s)).isIn("LATE","NORMAL");
     }
 
     private long insert(String sql,Object... args) {

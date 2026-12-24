@@ -49,7 +49,7 @@ const IDENTITY_OPTIONS = ['党建干事', '发展对象', '预备党员', '入�
 
 function exportCsv(rows: SigninVO[]) {
   downloadCsv(`签到名单_${dayjs().format('YYYYMMDD_HHmmss')}`, [
-    ['序号', '姓名', '学号', '班级', '身份', '签到时间', '签到方式'],
+    ['序号', '姓名', '学号', '班级', '身份', '签到时间', '签到方式', '用途', '证据状态'],
     ...rows.map((r, i) => [
       i + 1,
       r.name,
@@ -58,6 +58,8 @@ function exportCsv(rows: SigninVO[]) {
       r.identityType,
       r.signTime ? dayjs(r.signTime).format('YYYY-MM-DD HH:mm') : '',
       signinMethod(r),
+      r.scheduleId ? '履职 #' + r.scheduleId : '到场',
+      r.evidenceStatus === 'INVALID' ? '失效' : '有效',
     ]),
   ])
 }
@@ -157,6 +159,7 @@ export default function SigninPanel({
     try {
       const payload: SigninSave = {
         activityId,
+        purpose: 'ATTEND',
         name: values.name,
         studentNo: values.studentNo || null,
         className: values.className || null,
@@ -190,6 +193,7 @@ export default function SigninPanel({
 
   const columns = useMemo<ColumnsType<SigninVO>>(
     () => [
+      { title: '用途 / 验证', render: (_, r) => [r.scheduleId ? '履职 #' + r.scheduleId : '到场', r.evidenceStatus === 'INVALID' ? '失效' : r.scanVerification === 'ACCOUNT' ? '账号核验' : r.signType === 'SCAN' ? '访客自报' : '补录'].join(' · ') },
       { title: '姓名', dataIndex: 'name', key: 'name' },
       {
         title: '学号',
@@ -373,7 +377,7 @@ export default function SigninPanel({
             >
               <Space wrap>
                 {/* 不再内联放字号/内边距：同页其它 Tag 都走 global.css 的 caption 档，这个标签会高出一截 */}
-                <Tag color="red">总签到 {count} 人</Tag>
+                <Tag color="red">签到记录 {count} 条</Tag>
                 <Input.Search
                   aria-label="搜索签到记录"
                   placeholder="搜索姓名 / 学号 / 班级"
@@ -418,7 +422,7 @@ export default function SigninPanel({
       )}
       <FormSurface
         mode="drawer"
-        description="补录人员、签到方式和时间，保存后加入签到记录。"
+        description="补录活动到场。履职补签请在考勤中心选择对应班次。"
         title="新增签到"
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
