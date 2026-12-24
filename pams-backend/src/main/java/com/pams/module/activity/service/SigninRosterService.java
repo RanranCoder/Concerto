@@ -81,9 +81,15 @@ public class SigninRosterService {
         return new ArrayList<>(firstRecord.keySet());
     }
 
+    private void lockWritable(Long activityId) {
+        activityRepo.lockById(activityId).filter(a -> a.getCancelledAt()==null
+                && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                .orElseThrow(() -> new BizException(2001,"活动不存在或已关闭"));
+    }
+
     @Transactional
     public void saveFields(Long activityId, List<SigninFieldConfigRequest> fields) {
-        if (!activityRepo.existsById(activityId)) throw new BizException(2001, "活动不存在");
+        lockWritable(activityId);
         fieldRepo.deleteByActivityId(activityId);
         int order = 0;
         for (SigninFieldConfigRequest req : fields) {
@@ -106,7 +112,7 @@ public class SigninRosterService {
     }
 
     private Map<String, Integer> uploadRows(Long activityId, MultipartFile file, Long groupId) {
-        if (!activityRepo.existsById(activityId)) throw new BizException(2001, "活动不存在");
+        lockWritable(activityId);
         // B9 fix: 空文件守卫
         if (file == null || file.isEmpty()) throw new BizException(2403, "上传文件不能为空");
 
@@ -256,6 +262,7 @@ public class SigninRosterService {
     @Transactional
     public void deleteRoster(Long id) {
         SigninRoster r = rosterRepo.findById(id).orElseThrow(() -> new BizException(2406, "名单行不存在"));
+        lockWritable(r.getActivityId());
         rosterRepo.delete(r);
     }
 
@@ -272,7 +279,7 @@ public class SigninRosterService {
     public int backfill(Long activityId, List<Long> rosterIds, Long operatorId) {
         if (rosterIds.isEmpty()) return 0;
         // Serialize backfill batches even if different roster rows represent the same person.
-        activityRepo.lockById(activityId).orElseThrow(() -> new BizException(2001, "活动不存在"));
+        lockWritable(activityId);
         int n = 0;
         var existing = new ArrayList<>(evidenceFor(activityId));
         for (Long id : rosterIds) {
@@ -375,7 +382,7 @@ public class SigninRosterService {
 
     @Transactional
     public GroupUploadResultVO uploadGroupXlsx(Long activityId, MultipartFile file, Long groupId) {
-        if (!activityRepo.existsById(activityId)) throw new BizException(2001, "活动不存在");
+        lockWritable(activityId);
         if (file == null || file.isEmpty()) throw new BizException(2403, "上传文件不能为空");
         SignInGroup group;
         if (groupId != null) {
@@ -408,6 +415,7 @@ public class SigninRosterService {
     public void renameGroup(Long id, String groupName) {
         if (groupName == null || groupName.isBlank()) throw new BizException(400, "分组名不能为空");
         SignInGroup g = groupRepo.findById(id).orElseThrow(() -> new BizException(2406, "分组不存在"));
+        lockWritable(g.getActivityId());
         g.setGroupName(groupName.trim());
     }
 
@@ -417,6 +425,7 @@ public class SigninRosterService {
         for (Long id : ids) {
             SignInGroup g = groupRepo.findById(id).orElse(null);
             if (g != null) {
+                lockWritable(g.getActivityId());
                 g.setSortOrder(++order);
                 groupRepo.save(g);
             }
@@ -426,6 +435,7 @@ public class SigninRosterService {
     @Transactional
     public void deleteGroup(Long id) {
         SignInGroup g = groupRepo.findById(id).orElseThrow(() -> new BizException(2406, "分组不存在"));
+        lockWritable(g.getActivityId());
         rosterRepo.deleteByGroupId(g.getId());
         groupRepo.delete(g);
     }
@@ -435,8 +445,7 @@ public class SigninRosterService {
         int n = 0;
         for (Long id : ids) {
             if (groupRepo.findById(id).isEmpty()) continue;
-            rosterRepo.deleteByGroupId(id);
-            groupRepo.deleteById(id);
+            deleteGroup(id);
             n++;
         }
         return n;
@@ -452,7 +461,7 @@ public class SigninRosterService {
         int n = 0;
         for (Long id : rosterIds) {
             if (rosterRepo.existsById(id)) {
-                rosterRepo.deleteById(id);
+                deleteRoster(id);
                 n++;
             }
         }

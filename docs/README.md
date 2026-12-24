@@ -11,7 +11,7 @@
 | 页面入口、操作流程、业务授权 | [业务操作手册](协奏PAMS-当前业务功能与使用流程说明.md) |
 | 业务流程、关键规则和模块关系 | [业务逻辑全景](Concerto-业务逻辑全景.md) |
 | 业务风险、流程缺口与改进建议 | [业务闭环审查与优化路线](Concerto-业务闭环审查与优化路线.md) |
-| 分阶段开发方案、数据迁移与验收 | [业务闭环优化实施方案](Concerto-业务闭环优化实施方案.md) · [开发任务清单 CSV](Concerto-开发任务清单.csv) |
+| 分阶段开发方案、数据迁移与验收 | [业务闭环优化实施方案](Concerto-业务闭环优化实施方案.md) · [开发任务清单 CSV](Concerto-开发任务清单.csv) · [S2 验收记录](Concerto-S2验收记录.md) |
 | HTTP 接口、认证、STOMP、SSE | [API 接口清单](API-inventory.md) |
 | 组织模型服务、协议和密钥保存 | [AI 服务设置](design/ai-services/README.md) |
 | Concerto Agent 隔离环境和专项命令 | [S5 验收](../scripts/agent-s5/README.md) |

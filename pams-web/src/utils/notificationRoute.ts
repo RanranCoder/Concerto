@@ -17,7 +17,9 @@ export function notificationRoute(n: { entityType: string | null; entityId: numb
   if (n.entityType === 'PENDING_TASKS') return '/notifications?view=pending'
   if (n.entityType === 'SCHEDULE' && !useAuthStore.getState().user?.permissions?.includes('schedule:view')) return '/routine/my-schedules'
   if (n.activityId) {
-    const tab = ({ TASK: 'gantt', PLAN: 'plan', SIGNIN: 'signin', ARTICLE: 'articles' } as Record<string, string>)[n.entityType]
+    if (n.entityType === 'ARTICLE') return `/activities/${n.activityId}?tab=articles&articleId=${n.entityId}`
+    if (n.entityType === 'TASK') return `/activities/${n.activityId}?tab=gantt&taskId=${n.entityId}`
+    const tab = ({ PLAN: 'plan', SIGNIN: 'signin' } as Record<string, string>)[n.entityType]
     if (tab) return `/activities/${n.activityId}?tab=${tab}`
   }
   return ({ ACTIVITY: `/activities/${n.entityId}`, ARTICLE: '/content/articles', NEWS: '/content/news',

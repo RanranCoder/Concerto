@@ -28,4 +28,6 @@ public class TaskRequest {
     @Size(max = 2000, message = "任务说明不超过2000字")
     private String description;
     private Long expectedRevision;
+    private Boolean requiredForClosure;
+    private Boolean requiresAcceptance;
 }

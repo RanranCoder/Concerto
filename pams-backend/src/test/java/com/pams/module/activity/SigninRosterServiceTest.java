@@ -48,7 +48,7 @@ class SigninRosterServiceTest {
             new SigninFieldConfigRequest("姓名", "name", true, "TEXT", 1),
             new SigninFieldConfigRequest("学号", "studentNo", false, "TEXT", 2)
         );
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         when(fieldRepo.save(any(SigninFieldConfig.class))).thenAnswer(inv -> inv.getArgument(0));
         service.saveFields(1L, req);
         verify(fieldRepo, times(2)).save(any(SigninFieldConfig.class));
@@ -120,7 +120,7 @@ class SigninRosterServiceTest {
     /** 同一文件内重复行（姓名+学号相同）只入库一次：4 数据行去重后 added=2。 */
     @Test
     void upload_duplicateRowWithinFile_deduplicates() throws Exception {
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         stubFields("姓名", "学号");
         byte[] xlsx = buildXlsx(new String[][]{
                 {"姓名", "学号"},
@@ -143,7 +143,7 @@ class SigninRosterServiceTest {
     /** 必填字段在表头缺失 → 2402 明确报错（而不是静默入库空值）。 */
     @Test
     void upload_missingRequiredColumn_throws2402() throws Exception {
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         stubFields("姓名", "学号");
         byte[] xlsx = buildXlsx(new String[][]{
                 {"姓名"}, // 缺「学号」必填列
@@ -159,7 +159,7 @@ class SigninRosterServiceTest {
     /** 表头连「姓名」都没有（纯学号名单）→ 2405 明确报错。 */
     @Test
     void upload_missingNameHeader_throws2405() throws Exception {
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         stubFields("姓名", "学号");
         byte[] xlsx = buildXlsx(new String[][]{
                 {"学号"},
@@ -175,7 +175,7 @@ class SigninRosterServiceTest {
     /** 空名单（只有表头无数据行）→ added=0，不报错。 */
     @Test
     void upload_emptyRoster_returnsZero() throws Exception {
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         stubFields("姓名", "学号");
         byte[] xlsx = buildXlsx(new String[][]{
                 {"姓名", "学号"},
@@ -212,7 +212,7 @@ class SigninRosterServiceTest {
     /** B5: 主名单重复上传同一份 xlsx 时，按 (姓名, 学号) 跳过已存在行并计入 skipped。 */
     @Test
     void upload_reuploadSameFile_skipsExistingRows() throws Exception {
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         stubFields("姓名", "学号");
         // 库里已存在同一主名单的一行（张三/2025001）
         SigninRoster existing = new SigninRoster(); existing.setId(1L); existing.setActivityId(1L);
@@ -239,7 +239,7 @@ class SigninRosterServiceTest {
     /** B5: 学号为空时按姓名去重——已有无学号行的重名行被跳过。 */
     @Test
     void upload_duplicateByNameWhenStudentNoEmpty_skips() throws Exception {
-        when(activityRepo.existsById(1L)).thenReturn(true);
+        when(activityRepo.lockById(1L)).thenReturn(Optional.of(new com.pams.module.activity.entity.Activity()));
         stubFields("姓名", "学号");
         // 库中已有一行仅姓名（学号为空）
         SigninRoster existing = new SigninRoster(); existing.setId(1L); existing.setActivityId(1L);

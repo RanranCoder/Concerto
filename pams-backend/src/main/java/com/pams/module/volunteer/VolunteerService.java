@@ -167,7 +167,7 @@ public class VolunteerService {
     }
 
     private void requireActiveActivity(Map<String, Object> activity) {
-        if (db.queryForList("SELECT id FROM activity WHERE org_id=? AND id=? AND deleted=0 AND status<>'ARCHIVED' FOR UPDATE",
+        if (db.queryForList("SELECT id FROM activity WHERE org_id=? AND id=? AND deleted=0 AND cancelled_at IS NULL AND status<>'ARCHIVED' FOR UPDATE",
                 workspace.org(),activity.get("activityId")).isEmpty()) throw new BizException(409,"关联活动不可用");
         if (((Number) activity.get("activityDeleted")).intValue() != 0) throw new BizException(409, "关联活动已删除");
     }

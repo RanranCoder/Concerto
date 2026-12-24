@@ -11,7 +11,7 @@ const output = path.resolve('../docs/design/ui-v6-activity-implementation')
 test.beforeAll(async () => {
   await mkdir(output, { recursive: true })
 })
-async function setup(page: Page, theme = 'light', readOnly = false, canHandoff = false) {
+async function setup(page: Page, theme = 'light', readOnly = false, canHandoff = false, taskManager = false) {
   page.setDefaultTimeout(20_000)
   const permissions = readOnly
     ? ['activity:view', 'checkin:view', 'material:view', 'plan:view', 'agenda:view', 'seat:view', 'score:view', 'content:view']
@@ -44,6 +44,7 @@ async function setup(page: Page, theme = 'light', readOnly = false, canHandoff =
         'seat:edit',
         'seat:view',
       ]
+  if (taskManager) permissions.push('task:view', 'task:manage')
   const user = {
     id: 1,
     username: 'reviewer',
@@ -723,4 +724,98 @@ test('all eight activity pages render on desktop/mobile in both themes without w
       }
     }
   expect(errors).toEqual([])
+})
+
+for (const width of [1440, 390]) {
+  test('S2 改期逐项确认与取消保留历史 ' + width, async ({page}) => {
+    await page.setViewportSize({width,height:900})
+    await setup(page)
+    const requests: Record<string, unknown>[] = []
+    await page.route('**/api/activities/7/change*', route => {
+      if (route.request().url().endsWith('/changes')) requests.push(route.request().postDataJSON())
+      return route.fulfill({json:{code:200,data:{
+        days:2,fingerprint:'s2-preview',tasks:[{id:1,name:'核对参会名单',start_date:'2026-10-19'}],
+        shifts:[{id:2,schedule_date:'2026-10-20'}],announcements:[{id:3,title:'参会须知'}],
+      }}})
+    })
+    await page.goto('/activities/7')
+    await page.getByRole('button',{name:/改\s*期/}).first().click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByPlaceholder('变更原因（必填）').fill('调整活动日期')
+    await dialog.getByRole('button',{name:'预览影响'}).click()
+    const confirm = dialog.getByRole('button',{name:'确认改期'})
+    await expect(confirm).toBeDisabled()
+    await dialog.getByText('调整',{exact:true}).first().click()
+    await dialog.getByText('保留',{exact:true}).nth(1).click()
+    await dialog.getByText('保留',{exact:true}).nth(2).click()
+    await confirm.click()
+    await expect(dialog).toBeHidden()
+    expect(requests[0]).toMatchObject({action:'RESCHEDULE',fingerprint:'s2-preview',choices:{'task:1':true,'shift:2':false,'notice:3':false}})
+    await page.getByRole('button',{name:'取消活动',exact:true}).first().click()
+    await dialog.getByPlaceholder('变更原因（必填）').fill('场地关闭')
+    await dialog.getByRole('button',{name:'预览影响'}).click()
+    await expect(dialog.getByText(/开放班次撤销/)).toBeVisible()
+    await dialog.getByRole('button',{name:'确认取消活动'}).click()
+    await expect(dialog).toBeHidden()
+    expect(requests[1]).toMatchObject({action:'CANCEL',reason:'场地关闭'})
+  })
+}
+
+test('S2 移动端从收尾清单打开已归档的延期稿件', async ({page}) => {
+  await page.setViewportSize({width:390,height:844})
+  await setup(page)
+  await page.route('**/api/activities/7/detail', route => route.fulfill({json:{code:200,data:{
+    activity:{id:7,name:'已归档讲座',status:'ARCHIVED'},tasks:[],agendas:[],seatZones:{},score:{rules:[],records:[]},
+  }}}))
+  await page.route('**/api/activities/7/closure-check', route => route.fulfill({json:{code:200,data:{
+    allowed:false,baseline:4,blockers:{},items:[],commitments:[{id:51,kind:'ARTICLE',source_id:1,
+      title:'主题党日预热',status:'DEFERRED',owner_id:1,due_at:'2027-01-08',reason:'补照片'}],
+  }}}))
+  await page.route('**/api/articles/1', route => route.fulfill({json:{code:200,data:{
+    id:1,activityId:7,title:'主题党日预热',status:'DRAFT',authorId:1,content:'归档后补交正文',articleType:'REPORT',
+  }}}))
+  await page.goto('/activities/7')
+  await page.getByRole('button',{name:'归档复核'}).click()
+  await expect(page.getByText(/责任账号 #1/)).toBeVisible()
+  await page.getByRole('link',{name:'主题党日预热'}).click()
+  await expect(page.getByText('归档后补交正文')).toBeVisible()
+  await expect(page.getByRole('button',{name:'新建推文'})).toHaveCount(0)
+})
+
+test('S2 任务待办直接打开指定交付并要求填写退回原因', async ({page}) => {
+  await setup(page, 'light', false, false, true)
+  await page.route('**/api/tasks?*', route => route.fulfill({json:{code:200,data:[{
+    id:16,revision:3,activityId:7,name:'核对会场',assigneeUserId:8,assignee:'负责人',status:'DOING',
+    progress:65,requiresAcceptance:true,acceptanceState:'PENDING',startDate:'2026-10-19',endDate:'2026-10-20',
+  }]}}))
+  await page.route('**/api/tasks/16/deliveries', route => route.fulfill({json:{code:200,data:[{
+    id:22,sequence:1,decision:'PENDING',submitted_by:8,submission:'已上传现场记录',
+  }]}}))
+  await page.route('**/api/tasks/16/deliveries/22/review', route => route.fulfill({json:{code:200,data:{}}}))
+  await page.goto('/activities/7?tab=gantt&taskId=16')
+  await expect(page.getByText(/已上传现场记录/)).toBeVisible()
+  const button=page.getByRole('button',{name:'退回负责人'})
+  await expect(button).toBeDisabled()
+  await page.getByPlaceholder('交付说明、验收意见或终止原因').fill('请补全合影')
+  const request=page.waitForRequest(r => r.url().endsWith('/deliveries/22/review'))
+  await button.click()
+  expect((await request).postDataJSON()).toMatchObject({revision:3,approved:false,comment:'请补全合影'})
+})
+
+test('S2 待审编辑版与执行定稿分开显示', async ({page}) => {
+  await setup(page)
+  const versions = [
+    {id:12,activityId:7,version:2,status:'PENDING',revision:1,reviewers:[]},
+    {id:11,activityId:7,version:1,status:'APPROVED',revision:3,reviewers:[]},
+  ]
+  const plan = {latest:versions[0],status:'PENDING',currentId:12,canEdit:true,versions}
+  await page.route('**/api/activities/7/detail', route => route.fulfill({json:{code:200,data:{
+    activity:{id:7,name:'讲座',status:'EXECUTING',effectivePlanId:11,planRequired:true},
+    plan,tasks:[],agendas:[],seatZones:{},score:{rules:[],records:[]},
+  }}}))
+  await page.goto('/activities/7?tab=plan')
+  await expect(page.getByText('执行版 v1',{exact:true})).toBeVisible()
+  await expect(page.getByText(/v2 · .*编辑版/).first()).toBeVisible()
+  await expect(page.getByRole('button',{name:'撤回并修订'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'设为执行版'})).toHaveCount(0)
 })

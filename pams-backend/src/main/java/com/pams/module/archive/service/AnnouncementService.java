@@ -98,7 +98,14 @@ public class AnnouncementService {
         return readRepository.findReadIdsByUserId(userId);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pams.module.activity.service.ActivityService activities;
+
     private void apply(Announcement a, AnnouncementRequest req) {
+        if (req.getActivityId()!=null) {
+            activities.lockForChildWrite(req.getActivityId());
+            a.setActivityId(req.getActivityId());
+        }
         a.setImportant(req.isImportant());
         a.setRequireConfirmation(req.isRequireConfirmation());
         a.setTitle(req.getTitle());

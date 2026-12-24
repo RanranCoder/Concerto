@@ -10,6 +10,10 @@ import java.math.BigDecimal;
 import com.pams.common.OrgContext;
 import com.pams.module.activity.entity.ActivityStatus;
 import com.pams.module.activity.service.ActivityService;
+import com.pams.module.activity.service.ActivityChangeService;
+import com.pams.module.activity.service.ActivityChangeService.Change;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import com.pams.module.activity.service.SigninService;
 import com.pams.module.activity.entity.Signin;
 import com.pams.module.routine.dto.ActivityScheduleSaveRequest;
@@ -57,6 +61,7 @@ class RoutinePostgresqlConcurrencyTest {
     @Autowired AttendanceManageService attendance;
     @Autowired ActivityScheduleService publication;
     @Autowired ActivityService activities;
+    @Autowired ActivityChangeService changes;
     @Autowired CreditService credits;
     @Autowired ArticleService articles;
     @Autowired PartyMemberService party;
@@ -258,8 +263,10 @@ class RoutinePostgresqlConcurrencyTest {
     }
 
     @Test
-    void deletionWinsAgainstInFlightSettlementAndPreservesReviewedAttendance() throws Exception {
+    void cancellationWinsAgainstInFlightSettlementAndPreservesReviewedAttendance() throws Exception {
         var shift = shift(AttendanceWindow.now().minusDays(1));
+        assertThatThrownBy(() -> inOrg(() -> { activities.delete(shift.activity()); return true; }))
+                .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getCode()).isEqualTo(409));
         long reviewed = db.queryForObject("""
                 INSERT INTO attendance(schedule_id,person_name,status,status_source,org_id)
                 VALUES (?,'已审核成员','LEAVE','MANUAL',1) RETURNING id
@@ -279,7 +286,12 @@ class RoutinePostgresqlConcurrencyTest {
 
         try (var pool = Executors.newSingleThreadExecutor()) {
             var running = inOrg(() -> new TransactionTemplate(manager).execute(tx -> {
-                activities.delete(shift.activity());
+                var user=new LoginUser(shift.member(),"member","回归","TEACHER",1,null,null,1L);
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user,null,List.of()));
+                try {
+                    var preview=changes.preview(shift.activity(),new Change("CANCEL",null,null,null,null,null,null));
+                    changes.change(shift.activity(),new Change("CANCEL",null,null,"取消",UUID.randomUUID().toString(),preview.fingerprint(),Map.of()));
+                } finally { SecurityContextHolder.clearContext(); }
                 tx.flush();
                 var attempt = pool.submit(settlement::run);
                 waitForTransaction(attempt);

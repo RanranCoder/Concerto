@@ -13,6 +13,7 @@ export interface AnnouncementVO {
 }
 
 export interface AnnouncementSave {
+  activityId?: number
   title: string
   content: string
   publishTime?: string | null

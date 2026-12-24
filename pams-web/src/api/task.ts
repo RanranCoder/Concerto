@@ -6,6 +6,8 @@ export interface TaskSave {
   name: string
   deptId?: number | null
   assignee?: string | null
+  requiredForClosure?: boolean
+  requiresAcceptance?: boolean
   assigneeUserId?: number | null
   startDate?: string | null
   endDate?: string | null
@@ -20,12 +22,17 @@ export interface TaskSave {
 
 /** 后端 Task 实体：返回 deptId（不含 deptName），前端用部门列表映射 deptName 供甘特图着色 */
 export interface TaskVO {
+  terminatedAt?: string
+  terminationReason?: string
+  acceptanceState?: string
   id: number
   revision: number
   activityId: number
   name: string
   deptId: number | null
   assignee: string | null
+  requiredForClosure?: boolean
+  requiresAcceptance?: boolean
   assigneeUserId?: number | null
   startDate: string | null
   endDate: string | null

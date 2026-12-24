@@ -6,6 +6,7 @@ import {
   App,
   Button,
   Checkbox,
+  InputNumber,
   Select,
   Form,
   Input,
@@ -36,6 +37,7 @@ import { useContentDraft } from '@/hooks/useContentDraft'
 import { useHasPerm } from '@/components/glass/RequireRole'
 
 interface AnnouncementFormValues {
+  activityId?: number
   title: string
   content: string
   important: boolean
@@ -139,6 +141,7 @@ export default function AnnouncementList() {
       setSaving(true)
       await createAnnouncement({
         title: values.title.trim(),
+        activityId: values.activityId,
         content: values.content.trim(),
         important: values.important,
         requireConfirmation: values.requireConfirmation,
@@ -324,6 +327,7 @@ export default function AnnouncementList() {
               placeholder="公告正文（支持换行）"
             />
           </Form.Item>
+          <Form.Item name="activityId" label="关联活动编号（可选）"><InputNumber min={1} precision={0} /></Form.Item>
           <Form.Item name="audienceAll" valuePropName="checked"><Checkbox>通知组织内所有可查看公告的账号</Checkbox></Form.Item>
           {!audienceAll && <Form.Item name="audienceUserIds" label="通知接收人" rules={[{ required: true, message: '请选择接收人' }]}>
             <Select mode="multiple" showSearch optionFilterProp="label" options={users.map(u => ({ value: u.id, label: `${u.realName} (${u.username})` }))} placeholder="选择账号" />

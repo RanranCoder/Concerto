@@ -39,7 +39,7 @@ public class NotificationService {
              ),'completed')
                WHEN n.type IN ('TASK_ASSIGNED','TASK_CHANGED','TASK_DUE_REMINDER','TASK_OVERDUE_REMINDER')
                THEN COALESCE((
-                 SELECT CASE WHEN t.status='DONE' THEN 'completed'
+                 SELECT CASE WHEN t.terminated_at IS NOT NULL THEN 'cancelled' WHEN t.status='DONE' THEN 'completed'
                              WHEN t.assignee_user_id IS NULL OR t.assignee_user_id=i.user_id THEN 'open'
                              ELSE 'cancelled' END
                  FROM task t WHERE t.org_id=n.org_id AND t.id=n.entity_id AND t.deleted=0

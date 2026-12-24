@@ -83,7 +83,7 @@ export default function ActivityArticlesTab({
   const user = useAuthStore((s) => s.user)
   const { message, modal } = App.useApp()
   // 管理/审核权限对齐后端 @PreAuthorize("hasRole('MEDIA_LEADER') or hasAnyRole('TEACHER','DIRECTOR')")
-  const permissions = user?.permissions ?? []
+  const permissions = activity?.cancelledAt ? [] : user?.permissions ?? []
   const canManage = permissions.includes('article:manage')
   const canOperate = (code: string, authorId: number | null) => permissions.includes(code) && (canManage || authorId === user?.id)
 
@@ -93,6 +93,15 @@ export default function ActivityArticlesTab({
 
   const [modalOpen, setModalOpen] = useState(false)
   const [reading, setReading] = useState<ArticleVO | null>(null)
+  const focusedArticle = Number(new URLSearchParams(location.search).get('articleId'))
+  useEffect(() => {
+    if (!focusedArticle) return
+    let active = true
+    void getArticle(focusedArticle).then(article => {
+      if (active && article.activityId === activityId) setReading(article)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [activityId, focusedArticle])
   const [editing, setEditing] = useState<ArticleVO | null>(null)
   const [saving, setSaving] = useState(false)
   const [imageUploading, setImageUploading] = useState(false)
@@ -102,7 +111,7 @@ export default function ActivityArticlesTab({
     canOperate('article:edit', record.authorId)
   const draft = useContentDraft({
     path: `/activities/${activityId}?tab=articles`, open: modalOpen, form,
-    canCreate: permissions.includes('article:create'),
+    canCreate: activity?.status !== 'ARCHIVED' && permissions.includes('article:create'),
     edit: { record: editing, canEdit: canEditArticle, load: getArticle },
     reopen: record => { setEditing(record); setModalOpen(true) },
   })
@@ -525,7 +534,7 @@ export default function ActivityArticlesTab({
       </header>
       {!modalOpen && draft.notice && <p role="status">{draft.notice}</p>}
       <Space style={{ marginBottom: 16 }} wrap>
-        {permissions.includes('article:create') && (
+        {activity?.status !== 'ARCHIVED' && permissions.includes('article:create') && (
           <>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               新建推文
@@ -664,7 +673,7 @@ export default function ActivityArticlesTab({
                           >
                             提交
                           </Button>)}
-                          {canOperate('article:delete',a.authorId) && (<Popconfirm
+                          {activity?.status !== 'ARCHIVED' && canOperate('article:delete',a.authorId) && (<Popconfirm
                             title="确认删除该推文？"
                             onConfirm={() => handleDelete(a.id)}
                             okText="删除"

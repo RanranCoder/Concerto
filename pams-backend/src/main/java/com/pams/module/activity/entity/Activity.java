@@ -43,4 +43,9 @@ public class Activity implements OrgScoped {
     private LocalDateTime checkinExpiresAt;
     @Enumerated(EnumType.STRING)
     private Signin.ScanMode checkinMode;
+    private Boolean planRequired;
+    private Long effectivePlanId;
+    private LocalDateTime cancelledAt;
+    private String cancelReason;
+    private Boolean executionStarted;
 }

@@ -21,6 +21,30 @@ public class TaskController {
 
     public TaskController(TaskService service) { this.service = service; }
 
+    @PreAuthorize("hasAnyAuthority('task:view','task:manage')")
+    @GetMapping("/{id}/deliveries")
+    public Result<?> deliveries(@PathVariable Long id) {
+        return Result.ok(service.deliveries(id));
+    }
+
+    @PreAuthorize("hasAnyAuthority('task:progress','task:manage')")
+    @PostMapping("/{id}/deliveries")
+    public Result<Task> deliver(@PathVariable Long id,@RequestBody TaskService.Decision req,@AuthenticationPrincipal LoginUser actor) {
+        return Result.ok(service.decide(id,null,req,actor.getId(),false));
+    }
+
+    @PreAuthorize("hasAuthority('task:manage')")
+    @PostMapping("/{id}/deliveries/{deliveryId}/review")
+    public Result<Task> review(@PathVariable Long id,@PathVariable Long deliveryId,@RequestBody TaskService.Decision req,@AuthenticationPrincipal LoginUser actor) {
+        return Result.ok(service.decide(id,deliveryId,req,actor.getId(),false));
+    }
+
+    @PreAuthorize("hasAuthority('task:manage')")
+    @PostMapping("/{id}/terminate")
+    public Result<Task> terminate(@PathVariable Long id,@RequestBody TaskService.Decision req,@AuthenticationPrincipal LoginUser actor) {
+        return Result.ok(service.decide(id,null,req,actor.getId(),true));
+    }
+
     @GetMapping
     public Result<List<Task>> list(@RequestParam Long activityId) {
         return Result.ok(service.listByActivity(activityId));

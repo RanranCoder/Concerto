@@ -47,10 +47,12 @@ public class AgendaController {
     }
 
     @PreAuthorize("hasAuthority('agenda:manage')")
+    @Transactional
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable Long id, @Valid @RequestBody AgendaRequest req) {
         ActivityAgenda a = repository.findById(id)
                 .orElseThrow(() -> new BizException(2101, "议程不存在"));
+        activities.lockForChildWrite(a.getActivityId());
         a.setStepNo(req.getStepNo());
         a.setTitle(req.getTitle());
         a.setRemark(req.getRemark());
@@ -59,9 +61,11 @@ public class AgendaController {
     }
 
     @PreAuthorize("hasAuthority('agenda:manage')")
+    @Transactional
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
-        repository.findById(id).orElseThrow(() -> new BizException(2101, "议程不存在"));
+        var agenda=repository.findById(id).orElseThrow(() -> new BizException(2101, "议程不存在"));
+        activities.lockForChildWrite(agenda.getActivityId());
         repository.deleteById(id);
         return Result.ok();
     }

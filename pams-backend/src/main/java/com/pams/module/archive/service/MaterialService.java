@@ -160,11 +160,17 @@ public class MaterialService {
     @Transactional
     public void delete(Long id) {
         Material m = getEntity(id);
+        if (m.getActivityId()!=null) activities.lockForChildWrite(m.getActivityId());
         m.setDeleted(1);
         repository.save(m);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pams.module.activity.service.ActivityService activities;
+
     private void apply(Material m, MaterialRequest req) {
+        if (m.getActivityId()!=null) activities.lockForChildWrite(m.getActivityId());
+        if (req.getActivityId()!=null) activities.lockForChildWrite(req.getActivityId());
         var ctx = ToolContext.current(null, null);
         var fileId = req.getFileId();
         boolean sensitive = FileSensitivity.isSensitiveType(req.getBizType());

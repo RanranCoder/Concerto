@@ -23,9 +23,14 @@ import { createRequestId } from '@/utils/requestId'
 
 export default function ActivityMaterialsTab({
   activityId,
+  readOnly, execution, required, openChecklist,
   onChanged,
 }: {
   activityId: number
+  readOnly?: boolean
+  execution?: string
+  required?: string
+  openChecklist?: () => void
   onChanged: () => void
 }) {
   const { message, modal } = App.useApp(),
@@ -158,8 +163,10 @@ export default function ActivityMaterialsTab({
         <div>
           <h2>活动材料</h2>
           <p>集中查看当前活动关联的文件</p>
+          {execution && <p>{execution}</p>}
+          {required && <p>{required} {openChecklist && <Button type="link" onClick={openChecklist}>查看收尾清单</Button>}</p>}
         </div>
-        {hasPerm('material:upload') && (
+        {!readOnly && hasPerm('material:upload') && (
           <Button
             type="primary"
             icon={<PlusOutlined />}

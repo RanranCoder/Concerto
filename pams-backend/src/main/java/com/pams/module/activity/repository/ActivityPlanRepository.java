@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Optional;
 
 public interface ActivityPlanRepository extends JpaRepository<ActivityPlan, Long> {
+    @Query("select p.activityId from ActivityPlan p where p.id=:id")
+    Optional<Long> activityIdOf(@Param("id") Long id);
+
     List<ActivityPlan> findByDocumentFileId(Long documentFileId);
     // Native plans use these columns for search and can only link their saved DOCX.
     @Query("""

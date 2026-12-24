@@ -38,16 +38,32 @@ public class PendingWorkService {
       """,(r,n)->new Item("EXCEPTION:"+r.getLong("id"),"ARCHIVE_REVIEW","ACTIVITY",r.getLong("activity_id"),
           r.getLong("activity_id"),r.getString("name"),"SHIFT".equals(r.getString("source_type"))?"核实归档班次":"跟进归档任务",
           null,false,null,null),org,uid));
+    if(can.test("activity:view") && can.test("activity:transition") && can.test("article:manage")) {
+      var deferred=db.queryForList("""
+          SELECT c.id,c.activity_id,c.owner_id,c.due_at,a.name FROM activity_closure_item c
+          JOIN activity a ON a.org_id=c.org_id AND a.id=c.activity_id
+          WHERE c.org_id=? AND c.status='DEFERRED' AND c.kind='ARTICLE' AND a.deleted=0 AND a.cancelled_at IS NULL
+          """,org);
+      Map<Long,Boolean> eligible=new HashMap<>();
+      for(var row:deferred) {
+        Long owner=(Long)row.get("owner_id");
+        if(eligible.computeIfAbsent(owner,id -> com.pams.module.activity.service.ActivityClosureService.capable(auth,org,id))) continue;
+        var due=((java.sql.Timestamp)row.get("due_at")).toLocalDateTime();
+        var activity=(Long)row.get("activity_id");
+        items.add(new Item("DEFERRED:"+row.get("id"),"ARCHIVE_REVIEW","ACTIVITY",activity,activity,
+            (String)row.get("name"),"移交延期报道",due,due.isBefore(now),null,null));
+      }
+    }
     if(can.test("task:view")) items.addAll(db.query("SELECT t.* FROM task t JOIN activity a ON a.id=t.activity_id AND a.org_id=t.org_id "
-      +"WHERE t.org_id=? AND t.assignee_user_id=? AND t.deleted=0 AND a.deleted=0 AND a.status<>'ARCHIVED' "
+      +"WHERE t.org_id=? AND t.terminated_at IS NULL AND ((t.assignee_user_id=? AND coalesce(t.acceptance_state,'')<>'PENDING') OR (t.assignee_user_id<>? AND t.acceptance_state='PENDING' AND ?=1)) AND t.deleted=0 AND a.deleted=0 AND a.cancelled_at IS NULL AND a.status<>'ARCHIVED' "
       +"AND t.status<>'DONE' AND COALESCE(t.progress,0)<100",(r,n)->{
         LocalDate date=r.getObject("end_date",LocalDate.class);
-        return new Item("TASK:"+r.getLong("id"),"TASK","TASK",r.getLong("id"),r.getLong("activity_id"),r.getString("name"),"处理任务",
+        return new Item("TASK:"+r.getLong("id"),"TASK","TASK",r.getLong("id"),r.getLong("activity_id"),r.getString("name"),"PENDING".equals(r.getString("acceptance_state"))?"验收交付":"RETURNED".equals(r.getString("acceptance_state"))?"修改后重新交付":"处理任务",
           date==null?null:date.atTime(23,59,59),date!=null && date.isBefore(now.toLocalDate()),r.getObject("progress",Integer.class),r.getString("assignee"));
-      },org,uid));
+      },org,uid,uid,can.test("task:manage")?1:0));
     if(can.test("activity:view") && can.test("plan:view") && can.test("plan:review"))items.addAll(db.query(
       "SELECT p.id,p.activity_id,COALESCE(p.name_override,a.name) AS title FROM activity_plan p JOIN activity_plan_review r ON r.plan_id=p.id "
-      +"JOIN activity a ON a.id=p.activity_id AND a.org_id=p.org_id WHERE p.org_id=? AND a.deleted=0 AND a.status<>'ARCHIVED' "
+      +"JOIN activity a ON a.id=p.activity_id AND a.org_id=p.org_id WHERE p.org_id=? AND a.deleted=0 AND a.cancelled_at IS NULL AND a.status<>'ARCHIVED' "
       +"AND p.status='PENDING' AND r.reviewer_id=? AND r.approved IS NULL "
       +"AND NOT EXISTS(SELECT 1 FROM activity_plan newer WHERE newer.org_id=p.org_id AND newer.activity_id=p.activity_id AND newer.version>p.version)",
       (r,n)->new Item("PLAN:"+r.getLong("id"),"PLAN_REVIEW","PLAN",r.getLong("id"),r.getLong("activity_id"),r.getString("title"),"审核策划书",null,false,null,null),org,uid));
@@ -76,7 +92,7 @@ public class PendingWorkService {
   }
   private void articleItems(List<Item> items,long org,long uid,String predicate,String type,String action,LocalDateTime now) {
     items.addAll(db.query("SELECT a.* FROM article a LEFT JOIN activity act ON act.id=a.activity_id AND act.org_id=a.org_id "
-      +"WHERE a.org_id=? AND a.deleted=0 AND (act.id IS NULL OR (act.deleted=0 AND act.status<>'ARCHIVED')) AND "+predicate,(r,n)->{
+      +"WHERE a.org_id=? AND a.deleted=0 AND (act.id IS NULL OR (act.deleted=0 AND act.cancelled_at IS NULL AND (act.status<>'ARCHIVED' OR EXISTS(SELECT 1 FROM activity_closure_item c WHERE c.org_id=a.org_id AND c.activity_id=a.activity_id AND c.kind='ARTICLE' AND c.source_id=a.id AND c.status='DEFERRED')))) AND "+predicate,(r,n)->{
         LocalDateTime due=r.getObject("deadline",LocalDateTime.class);
         return new Item(type+":"+r.getLong("id"),type,"ARTICLE",r.getLong("id"),r.getObject("activity_id",Long.class),r.getString("title"),action,due,due!=null && due.isBefore(now),null,null);
       },org,uid));

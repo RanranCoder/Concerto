@@ -284,7 +284,7 @@ export default function ActivityList() {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      render: (s: string) => <StatusTag status={s} />,
+      render: (s: string, r: ActivityRecord) => r.cancelledAt ? "已取消" : <StatusTag status={s} />,
     },
     {
       title: (
@@ -363,16 +363,16 @@ export default function ActivityList() {
         const items: MenuProps['items'] = []
         if (
           hasPerm('activity:edit') &&
-          !['FINISHED', 'ARCHIVED'].includes(r.status)
+          !r.cancelledAt && !['FINISHED', 'ARCHIVED'].includes(r.status)
         )
           items.push({ key: 'edit', icon: <EditOutlined />, label: '编辑' })
-        if (hasPerm('activity:transition') && NEXT_STATUS[r.status]) {
+        if (!r.cancelledAt && hasPerm('activity:transition') && NEXT_STATUS[r.status]) {
           items.push({
             key: 'advance',
             label: `推进至${ACTIVITY_STATUS_LABEL[NEXT_STATUS[r.status]]}`,
           })
         }
-        if (hasPerm('activity:delete') && r.status !== 'ARCHIVED') {
+        if (hasPerm('activity:delete') && !r.cancelledAt && !r.executionStarted && !['EXECUTING','FINISHED','ARCHIVED'].includes(r.status)) {
           items.push({
             key: 'delete',
             icon: <DeleteOutlined />,
@@ -652,7 +652,7 @@ export default function ActivityList() {
                       >
                         {r.name}
                       </Button>
-                      <StatusTag status={r.status} />
+                      {r.cancelledAt ? "已取消" : <StatusTag status={r.status} />}
                     </header>
                     <p>
                       {r.organizer || '组织单位待定'} /{' '}

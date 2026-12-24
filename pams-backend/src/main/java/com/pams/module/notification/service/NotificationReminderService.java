@@ -104,7 +104,7 @@ public class NotificationReminderService {
     long org=NotificationPipeline.org();
     if(type.equals("TASK_DIGEST")) {
       long count=db.queryForObject("SELECT COUNT(*) FROM task t JOIN activity a ON a.id=t.activity_id AND a.org_id=t.org_id "
-        +"WHERE t.org_id=? AND t.assignee_user_id=? AND t.deleted=0 AND a.deleted=0 AND a.status<>'ARCHIVED' AND t.status<>'DONE' "
+        +"WHERE t.org_id=? AND t.assignee_user_id=? AND t.deleted=0 AND t.terminated_at IS NULL AND coalesce(t.acceptance_state,'')<>'PENDING' AND a.deleted=0 AND a.cancelled_at IS NULL AND a.status<>'ARCHIVED' AND t.status<>'DONE' "
         +"AND COALESCE(t.progress,0)<100 AND t.end_date<=? AND EXISTS(SELECT 1 FROM notification_reminder rr "
         +"JOIN notification_reminder_source src ON src.org_id=rr.org_id AND src.resource_type=rr.resource_type AND src.resource_id=rr.resource_id "
         +"WHERE rr.org_id=t.org_id AND rr.resource_type='TASK' AND rr.resource_id=t.id AND rr.user_id=t.assignee_user_id "
@@ -116,13 +116,14 @@ public class NotificationReminderService {
     var rows=db.queryForList("SELECT * FROM "+table+" WHERE id=? AND org_id=?",id,org);
     if(rows.isEmpty())return null;
     var r=rows.getFirst();Long activity=r.get("activity_id")==null?null:((Number)r.get("activity_id")).longValue();
-    boolean activityActive=activity==null || db.queryForObject("SELECT COUNT(*) FROM activity WHERE id=? AND org_id=? AND deleted=0 AND status<>'ARCHIVED'",Long.class,activity,org)>0;
+    boolean activityActive=activity==null || db.queryForObject("SELECT COUNT(*) FROM activity WHERE id=? AND org_id=? AND deleted=0 AND cancelled_at IS NULL AND status<>'ARCHIVED'",Long.class,activity,org)>0;
     if(type.equals("TASK")) {
       Long uid=r.get("assignee_user_id")==null?null:((Number)r.get("assignee_user_id")).longValue();
-      LocalDate date=date(r.get("end_date"));boolean active=activityActive && ((Number)r.get("deleted")).intValue()==0 && !"DONE".equals(r.get("status")) && ((Number)Objects.requireNonNullElse(r.get("progress"),0)).intValue()<100 && uid!=null && date!=null;
+      LocalDate date=date(r.get("end_date"));boolean active=activityActive && r.get("terminated_at")==null && !"PENDING".equals(r.get("acceptance_state")) && ((Number)r.get("deleted")).intValue()==0 && !"DONE".equals(r.get("status")) && ((Number)Objects.requireNonNullElse(r.get("progress"),0)).intValue()<100 && uid!=null && date!=null;
       return new Source(type,id,activity,(String)r.get("name"),hash(uid+"|"+date),active,date==null?null:date.atTime(23,59,59),uid==null?List.of():List.of(uid));
     }
     if(type.equals("ARTICLE")) {
+      if(!activityActive) activityActive=!db.queryForList("SELECT id FROM activity_closure_item WHERE org_id=? AND activity_id=? AND kind='ARTICLE' AND source_id=? AND status='DEFERRED'",org,activity,id).isEmpty();
       Long uid=r.get("author_id")==null?null:((Number)r.get("author_id")).longValue();LocalDateTime deadline=time(r.get("deadline"));
       boolean active=activityActive && ((Number)r.get("deleted")).intValue()==0 && Set.of("DRAFT","REJECTED").contains(r.get("status")) && deadline!=null && uid!=null;
       return new Source(type,id,activity,(String)r.get("title"),hash(uid+"|"+deadline),active,deadline,uid==null?List.of():List.of(uid));

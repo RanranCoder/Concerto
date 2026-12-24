@@ -139,7 +139,8 @@ public class ScoreService {
 
     @Transactional
     public void deleteRecord(Long id) {
-        recordRepo.findById(id).orElseThrow(() -> new BizException(2203, "评分记录不存在"));
+        var record=recordRepo.findById(id).orElseThrow(() -> new BizException(2203, "评分记录不存在"));
+        activities.lockForChildWrite(record.getActivityId());
         recordRepo.deleteById(id);
     }
 }

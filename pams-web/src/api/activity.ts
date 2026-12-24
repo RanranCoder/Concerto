@@ -2,6 +2,13 @@ import { get, post, put, del } from './http'
 import type { PageResult } from './types'
 
 export interface ActivityVO {
+  cancelledAt?: string
+  cancelReason?: string
+  planRequired?: boolean
+  materialStatus?: string
+  executionStarted?: boolean
+  effectivePlanId?: number
+  revision?: number
   id: number
   name: string
   theme: string
@@ -22,6 +29,9 @@ export interface ActivityVO {
 }
 
 export interface ActivitySave {
+  planRequired?: boolean
+  materialRequired?: boolean
+  articleRequired?: boolean
   name: string
   theme?: string
   type?: string
@@ -47,7 +57,7 @@ export interface ActivityDetail {
     latest: ActivityPlanVO | null; status: string | null
     currentHidden: boolean; currentId: number | null; canEdit: boolean
     versions: Array<Pick<ActivityPlanVO, 'id' | 'version' | 'status' | 'updatedAt'> & {
-      ownerId?: number | null; ownerName?: string; note?: string
+      revision?: number; ownerId?: number | null; ownerName?: string; note?: string
     }>
   } | null
   agendas: ActivityAgendaVO[]

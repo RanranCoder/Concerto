@@ -49,6 +49,7 @@ public class SeatService {
     @Transactional
     public void update(Long id, SeatRequest req) {
         SeatMap s = getEntity(id);
+        activities.lockForChildWrite(s.getActivityId());
         s.setRoomName(req.getRoomName());
         s.setZone(req.getZone());
         s.setRowNo(req.getRowNo());
@@ -60,7 +61,7 @@ public class SeatService {
 
     @Transactional
     public void delete(Long id) {
-        getEntity(id);
+        activities.lockForChildWrite(getEntity(id).getActivityId());
         repository.deleteById(id);
     }
 

@@ -49,6 +49,24 @@
 
 > 注解列统计 Controller 层的 `@PreAuthorize`。实际访问还取决于全局认证、组织归属和业务授权。
 
+### V88 活动与成果收尾（S2）
+
+立项可传布尔值 `planRequired`、`articleRequired`、`materialRequired`。活动详情返回 `effectivePlanId`、`revision`、`cancelledAt`、`cancelReason`。已取消保留原阶段，调用方优先展示取消结论。任务写入支持 `requiredForClosure` 和 `requiresAcceptance`。新关联公告可传 `activityId`。
+
+| 方法 | 路径 | 请求和行为 | 权限 |
+| --- | --- | --- | --- |
+| PUT | /api/activities/{id}/execution-plan | planId、策划 revision、可选 activityRevision；仅同活动可见的已通过版本 | activity:transition、plan:view、activity:view |
+| GET | /api/tasks/{id}/deliveries | 按轮次倒序，包含交付说明、材料引用和审核意见 | task:view 或 task:manage |
+| POST | /api/tasks/{id}/deliveries | revision、可选 materialId 和 comment | 本人负责，task:progress 或 task:manage |
+| POST | /api/tasks/{id}/deliveries/{deliveryId}/review | revision、approved，退回必填 comment | task:manage，禁止自验 |
+| POST | /api/tasks/{id}/terminate | revision、comment，保留已有交付 | task:manage |
+| POST | /api/activities/{id}/change-preview | action 为 CANCEL 或 RESCHEDULE，改期传 startDate、endDate。返回 baseline、变化天数 days、任务、班次和关联公告 | activity:transition 和 activity:edit，按子模块查看权限显示明细 |
+| POST | /api/activities/{id}/changes | 同预览，附 baseline（也接受 fingerprint）、operationId、reason。改期 choices 按 task:编号、shift:编号、notice:编号传布尔值，true 随动，false 保留 | 同预览，调整项另需 task:manage、schedule:publish 或 notice:publish |
+| GET | /api/activities/{id}/closure-check | V87 响应新增 commitments，含来源、责任人、期限和 revision | activity:view 和 activity:transition |
+| PUT | /api/activities/{id}/closure-items/{itemId} | sourceId、expectedRevision。延期或移交另传 ownerId、dueAt、reason | 同检查，关联需 material:view 或 content:view，延期另需 article:manage |
+
+改期时先预览再提交。预览后来源变化须重新核对。已发生考勤不能随动，已发布公告保留并另行更正。归档后仅登记的延期稿件可继续编辑、提交、审核、发布。发布后自动结项。详见 [S2 验收记录](Concerto-S2验收记录.md)。
+
 ### V87 业务闭环接口（2026-12-24）
 
 以下约定替代下方历史扫描中的对应条目。数据库迁移及验收见 [S0、S1 验收记录](Concerto-S0-S1验收记录.md)。

@@ -35,7 +35,7 @@ public class TaskProgressActionService {
         if(!ctx.hasPermission("task:manage") && !Objects.equals(task.getAssigneeUserId(),ctx.getUserId())) throw new BizException(403,"仅可修改本人负责的任务");
         var activity=activities.findById(task.getActivityId()).filter(a->Objects.equals(a.getOrgId(),ctx.getLoginUser().getOrgId()))
                 .orElseThrow(()->new BizException(404,"活动不存在或不可见"));
-        if(write && activity.getStatus()==ActivityStatus.ARCHIVED) throw new BizException(409,"活动已归档，任务只读");
+        if(write && (activity.getCancelledAt()!=null || task.getTerminatedAt()!=null || activity.getStatus()==ActivityStatus.ARCHIVED)) throw new BizException(409,"活动已归档，任务只读");
         return task;
     }
     @Transactional
@@ -44,6 +44,9 @@ public class TaskProgressActionService {
         if(id==null || id<=0 || revision==null || revision<0 || progress==null || progress<0 || progress>100)
             return ToolResult.failed("需要明确 taskId、expectedRevision 和0–100整数 progress");
         var task=permitted(id,ctx);
+        if ("PENDING".equals(task.getAcceptanceState()) || "ACCEPTED".equals(task.getAcceptanceState())
+                || Boolean.TRUE.equals(task.getRequiresAcceptance()) && progress==100)
+            return ToolResult.failed("验收任务请通过交付和验收流程办理");
         if(!Objects.equals(revision,task.getRevision())) return ToolResult.failed("STALE_BASELINE：任务已变化，请重新读取");
         if(Objects.equals(task.getProgress(),progress.intValue())) return ToolResult.failed("进度没有变化，无需提交");
         String operation=UUID.randomUUID().toString();

@@ -38,4 +38,10 @@ public class Task implements OrgScoped {
     private Integer deleted;
     @org.hibernate.annotations.TenantId
     private Long orgId;
+    private Boolean requiredForClosure;
+    private Boolean requiresAcceptance;
+    private String acceptanceState;
+    private LocalDateTime terminatedAt;
+    private String terminationReason;
+    private Long terminatedBy;
 }

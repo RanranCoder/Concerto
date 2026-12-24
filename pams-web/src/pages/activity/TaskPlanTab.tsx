@@ -15,6 +15,7 @@ import {
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import type { FormInstance } from 'antd'
+import TaskDelivery from './TaskDelivery'
 import TaskEditorForm, {
   type TaskEditorValues as Values,
 } from './TaskEditorForm'
@@ -92,7 +93,7 @@ export default function TaskPlanTab({
 }: Props) {
   const { message, modal } = App.useApp(),
     hasPerm = useHasPerm()
-  const archived = activity.status === 'ARCHIVED'
+  const archived = !!activity.cancelledAt || activity.status === 'ARCHIVED'
   const canManage = hasPerm('task:manage') && !archived
   const canProgress =
     (hasPerm('task:progress') || hasPerm('task:manage')) && !archived
@@ -219,10 +220,11 @@ export default function TaskPlanTab({
     [tasks, depts],
   )
   const today = todayStr(),
+    activeCount = tasks.filter(t => !t.terminatedAt).length,
     done = tasks.filter((t) => (t.progress ?? 0) >= 100).length
   const counts = {
     all: tasks.length,
-    late: tasks.filter((t) => isOverdue(t, today)).length,
+    late: tasks.filter((t) => !t.terminatedAt && isOverdue(t, today)).length,
     conflict: tasks.filter((t) => hasDependencyConflict(t, tasks)).length,
     unscheduled: tasks.filter((t) => !isScheduled(t)).length,
   }
@@ -251,9 +253,11 @@ export default function TaskPlanTab({
     setDepartment('all')
     setFilter('all')
   }
+  const locked = !!selected?.terminatedAt || ['PENDING','ACCEPTED'].includes(selected?.acceptanceState ?? '')
   const stateLabel = (task: TaskVO) => (
     <span className={`task-state ${taskTone(task, tasks, today)}`}>
-      {taskStatus(task, today)}
+      {task.terminatedAt ? '已终止' : task.acceptanceState === 'PENDING' ? '待验收' :
+        task.acceptanceState === 'RETURNED' ? '已退回' : taskStatus(task, today)}
       {hasDependencyConflict(task, tasks) ? ' · 前置冲突' : ''}
     </span>
   )
@@ -293,6 +297,8 @@ export default function TaskPlanTab({
           task?.deptId ??
           (typeof department === 'number' ? department : undefined),
         assignee: task?.assignee ?? '',
+        requiredForClosure: task?.requiredForClosure,
+        requiresAcceptance: task?.requiresAcceptance,
         assigneeUserId: task?.assigneeUserId ?? undefined,
         startDate: task?.startDate ? dayjs(task.startDate) : undefined,
         endDate: task?.endDate ? dayjs(task.endDate) : undefined,
@@ -406,6 +412,8 @@ export default function TaskPlanTab({
         name: values.name.trim(),
         deptId: values.deptId ?? null,
         assignee: values.assignee?.trim() || null,
+        requiredForClosure: values.requiredForClosure,
+        requiresAcceptance: values.requiresAcceptance,
         assigneeUserId: values.assigneeUserId ?? null,
         startDate: values.startDate?.format('YYYY-MM-DD') ?? null,
         endDate:
@@ -559,17 +567,17 @@ export default function TaskPlanTab({
         <div className="task-plan-completion">
           <strong>
             {done}
-            <small> / {tasks.length} 项完成</small>
+            <small> / {activeCount} 项完成</small>
           </strong>
           <div className="task-mini-progress">
             <i
               style={{
-                width: `${tasks.length ? (done / tasks.length) * 100 : 0}%`,
+                width: `${activeCount ? (done / activeCount) * 100 : 0}%`,
               }}
             />
           </div>
           <span>
-            {tasks.length ? Math.round((done / tasks.length) * 100) : 0}%
+            {activeCount ? Math.round((done / activeCount) * 100) : 0}%
           </span>
         </div>
         <div className="task-plan-filters" aria-label="按任务情况筛选">
@@ -875,7 +883,7 @@ export default function TaskPlanTab({
                     <td data-cell="department">{deptName(task)}</td>
                     <td>{taskDateLabel(task)}</td>
                     <td>{stateLabel(task)}</td>
-                    <td data-cell="progress">{task.progress ?? 0}%</td>
+                    <td data-cell="progress">{task.terminatedAt ? "已终止" : task.acceptanceState === "PENDING" ? "待验收" : (task.progress ?? 0) + "%"}</td>
                     <td data-cell="dependency">
                       {tasks.find((t) => t.id === task.dependsOn)?.name ||
                         (task.dependsOn ? '前置任务不可用' : '无前置任务')}
@@ -944,13 +952,13 @@ export default function TaskPlanTab({
         closable={!busy}
         footer={
           <div className="task-drawer-footer">
-            {drawer === 'edit' && selected && canManage && (
+            {drawer === 'edit' && selected && !selected.requiredForClosure && !selected.acceptanceState && canManage && (
               <Button danger onClick={remove} disabled={busy}>
                 删除任务
               </Button>
             )}
             <div className="task-drawer-spacer" />
-            {drawer === 'detail' && canManage && (
+            {drawer === 'detail' && canManage && !locked && (
               <Button disabled={busy} onClick={() => edit(selected)}>
                 编辑安排
               </Button>
@@ -973,7 +981,7 @@ export default function TaskPlanTab({
                 {selected ? '保存安排' : '创建任务'}
               </Button>
             ) : (
-              canProgress && (
+              canProgress && !locked && (
                 <Button
                   type="primary"
                   loading={busy}
@@ -1089,6 +1097,8 @@ export default function TaskPlanTab({
                     : '无'}
                 </p>
               </div>
+              <TaskDelivery key={selected.id} task={selected} manage={canManage} progress={canProgress}
+                done={() => { setDrawer(null); void refresh() }} />
               <div className="task-progress-editor">
                 <label id="task-progress-label">
                   {canProgress ? '更新执行进度' : '执行进度'}
@@ -1097,15 +1107,16 @@ export default function TaskPlanTab({
                 <Slider
                   aria-labelledby="task-progress-label"
                   value={progress}
-                  disabled={!canProgress || busy}
+                  max={selected.requiresAcceptance ? 99 : 100}
+                  disabled={locked || !canProgress || busy}
                   onChange={(value) => {
                     setProgress(value)
                     setDirty(value !== (selected.progress ?? 0))
                   }}
                 />
-                {canProgress && (
+                {canProgress && !locked && (
                   <div className="task-progress-presets">
-                    {[0, 25, 50, 75, 100].map((value) => (
+                    {[0, 25, 50, 75, 100].filter(n => !selected.requiresAcceptance || n < 100).map((value) => (
                       <Button
                         key={value}
                         size="small"

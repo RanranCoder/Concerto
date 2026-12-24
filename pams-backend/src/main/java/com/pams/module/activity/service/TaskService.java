@@ -89,6 +89,7 @@ public class TaskService {
             throw new BizException(2007, "仍有后续任务依赖此任务，请先解除前置关系");
         Map<Long, TaskRequest> before = new LinkedHashMap<>();
         before.put(id, snapshot(task));
+        deletable(task);
         task.setDeleted(1);
         task.setUpdatedAt(BusinessTime.now());
         repository.save(task);
@@ -105,7 +106,11 @@ public class TaskService {
             throw new BizException(2007, "进度需在0-100");
         Task task = writableTask(id);
         checkRevision(task, expectedRevision);
+        var ctx=com.pams.module.agent.core.ToolContext.current(null,null);
+        if (ctx.getUserId()!=null && !ctx.hasPermission("task:manage") && !ctx.getUserId().equals(task.getAssigneeUserId()))
+            throw new BizException(403,"仅可更新本人负责的任务");
         TaskRequest notificationBefore = snapshot(task);
+        editable(task);
         task.setProgress(progress);
         deriveStatus(task);
         task.setUpdatedAt(BusinessTime.now());
@@ -118,7 +123,7 @@ public class TaskService {
     private Activity writableActivity(Long id) {
         Activity activity = activityRepository.lockById(id)
                 .orElseThrow(() -> new BizException(2001, "活动不存在"));
-        if (activity.getStatus() == ActivityStatus.ARCHIVED)
+        if (activity.getCancelledAt()!=null || activity.getStatus() == ActivityStatus.ARCHIVED)
             throw new BizException(2007, "活动已归档，任务计划只读");
         return activity;
     }
@@ -172,6 +177,7 @@ public class TaskService {
             for (TaskPlan.Impact impact : preview.impacts()) {
                 Task task = tasks.stream().filter(t -> t.getId().equals(impact.after().getId())).findFirst().orElseThrow();
                 before.put(task.getId(), snapshot(task));
+                editable(task);
                 task.setStartDate(impact.after().getStartDate());
                 task.setEndDate(impact.after().getEndDate());
                 task.setUpdatedAt(BusinessTime.now());
@@ -212,7 +218,7 @@ public class TaskService {
             if (!visited.add(parentId)) continue;
             Task parent = graph.get(parentId);
             for (Task child : graph.values()) {
-                if (!Objects.equals(child.getDependsOn(), parentId)) continue;
+                if (child.getTerminatedAt()!=null || !Objects.equals(child.getDependsOn(), parentId)) continue;
                 if (parent.getEndDate() != null && child.getStartDate() != null
                         && child.getEndDate() != null && !child.getStartDate().isAfter(parent.getEndDate())) {
                     Task before = copy(child);
@@ -243,6 +249,7 @@ public class TaskService {
             before.put(task.getId(), Objects.equals(task.getDeleted(), 1) ? null : snapshot(task));
             Task proposed = copy(task);
             if (entry.before() == null) {
+                deletable(task);
                 graph.remove(entry.id());
             } else {
                 if (!Objects.equals(entry.before().getActivityId(), activity.getId()))
@@ -307,7 +314,85 @@ public class TaskService {
         }
     }
 
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate db;
+
+    private static void editable(Task task) {
+        if (task.getTerminatedAt()!=null || "PENDING".equals(task.getAcceptanceState())
+                || "ACCEPTED".equals(task.getAcceptanceState()))
+            throw new BizException(409,"任务已终止、待验收或已验收，不能直接修改");
+    }
+
+    private static void deletable(Task task) {
+        editable(task);
+        if (Boolean.TRUE.equals(task.getRequiredForClosure()) || task.getAcceptanceState()!=null)
+            throw new BizException(409,"必要任务或已有交付记录，请填写原因终止");
+    }
+
+    public record Decision(Long revision, Long materialId, Boolean approved, String comment) {}
+
+    public List<Map<String,Object>> deliveries(Long id) {
+        Task t = getEntity(id);
+        return db.queryForList("SELECT * FROM task_delivery WHERE org_id=? AND task_id=? ORDER BY sequence DESC",t.getOrgId(),id);
+    }
+
+    @Transactional
+    public Task decide(Long id, Long delivery, Decision req, Long actor, boolean terminate) {
+        Task t = writableTask(id);
+        if (req.comment()!=null && req.comment().length()>500) throw new BizException(400,"意见不能超过500字");
+        if (req.revision()==null || t.getTerminatedAt()!=null || "ACCEPTED".equals(t.getAcceptanceState()))
+            throw new BizException(409,"请刷新任务");
+        checkRevision(t,req.revision());
+        var before = snapshot(t);
+        var now = BusinessTime.now();
+        if (terminate || delivery!=null && !Boolean.TRUE.equals(req.approved())) {
+            if (req.comment()==null || req.comment().isBlank() || req.comment().length()>500)
+                throw new BizException(400,"请填写原因（最多500字）");
+        }
+        if (terminate) {
+            if (t.getStatus()==Task.TaskStatus.DONE) throw new BizException(409,"任务已完成");
+            t.setTerminatedAt(now);
+            t.setTerminatedBy(actor);
+            t.setTerminationReason(req.comment());
+            t.setAcceptanceState("TERMINATED");
+            db.update("UPDATE task_delivery SET revision=revision+1,updated_at=CURRENT_TIMESTAMP,decision='TERMINATED',reviewed_at=?,reviewer_id=?,comment=? WHERE org_id=? AND task_id=? AND decision='PENDING'",
+                    now,actor,req.comment(),t.getOrgId(),id);
+        } else if (delivery==null) {
+            editable(t);
+            if (!Boolean.TRUE.equals(t.getRequiresAcceptance()) || !actor.equals(t.getAssigneeUserId()))
+                throw new BizException(403,"仅负责人可交付验收型任务");
+            if (req.materialId()!=null && db.queryForList("SELECT id FROM material WHERE org_id=? AND activity_id=? AND id=? AND deleted=0 AND file_id IS NOT NULL",
+                    t.getOrgId(),t.getActivityId(),req.materialId()).isEmpty()) throw new BizException(400,"材料不可用");
+            db.update("""
+                    INSERT INTO task_delivery(org_id,task_id,sequence,material_id,submitted_by,decision,submission)
+                    SELECT ?,?,coalesce(max(sequence),0)+1,?,?,'PENDING',? FROM task_delivery WHERE org_id=? AND task_id=?
+                    """,t.getOrgId(),id,req.materialId(),actor,req.comment(),t.getOrgId(),id);
+            t.setAcceptanceState("PENDING");
+        } else {
+            String state = Boolean.TRUE.equals(req.approved()) ? "ACCEPTED" : "RETURNED";
+            if (req.approved()==null || !"PENDING".equals(t.getAcceptanceState()) || db.update("""
+                    UPDATE task_delivery SET revision=revision+1,updated_at=CURRENT_TIMESTAMP,decision=?,reviewer_id=?,reviewed_at=?,comment=?
+                    WHERE org_id=? AND task_id=? AND id=? AND decision='PENDING' AND submitted_by<>?
+                    """,state,actor,now,req.comment(),t.getOrgId(),id,delivery,actor)!=1)
+                throw new BizException(409,"交付已变化或不能自验");
+            t.setAcceptanceState(state);
+            if (req.approved()) {
+                t.setProgress(100);
+                deriveStatus(t);
+            }
+        }
+        t.setUpdatedAt(now);
+        repository.saveAndFlush(t);
+        notifications.taskChanged(before,t);
+        return t;
+    }
+
     private void apply(Task task, TaskRequest req) {
+        editable(task);
+        if (Boolean.FALSE.equals(req.getRequiresAcceptance()) && Boolean.TRUE.equals(task.getRequiresAcceptance())
+                || Boolean.FALSE.equals(req.getRequiredForClosure()) && Boolean.TRUE.equals(task.getRequiredForClosure()))
+            throw new BizException(409,"不可取消已设定的必要或验收要求");
+        if (req.getRequiresAcceptance()!=null) task.setRequiresAcceptance(req.getRequiresAcceptance());
+        if (req.getRequiredForClosure()!=null) task.setRequiredForClosure(req.getRequiredForClosure());
         if (req.getDeptId() != null && !repository.departmentInOrg(req.getDeptId(), OrgContext.getOrDefault()))
             throw new BizException(2007, "负责部门不存在或不属于当前组织，请重新选择");
         if (req.getName() == null || req.getName().isBlank()) throw new BizException(2007, "任务名称不能为空");
@@ -331,6 +416,7 @@ public class TaskService {
         task.setDependsOn(req.getDependsOn());
         int progress = req.getProgress() == null ? Objects.requireNonNullElse(task.getProgress(), 0) : req.getProgress();
         if (progress < 0 || progress > 100) throw new BizException(2007, "进度需在0-100");
+        editable(task);
         task.setProgress(progress);
         task.setPriority(Objects.requireNonNullElse(req.getPriority(), 0));
         task.setDescription(req.getDescription());
@@ -339,6 +425,11 @@ public class TaskService {
     }
 
     private void deriveStatus(Task task) {
+        if (Boolean.TRUE.equals(task.getRequiresAcceptance()) && task.getProgress()>=100
+                && !"ACCEPTED".equals(task.getAcceptanceState())) throw new BizException(409,"请提交交付并由他人验收");
+        if (Boolean.TRUE.equals(task.getRequiredForClosure()) && (task.getAssigneeUserId()==null || task.getEndDate()==null)
+                && activityRepository.findById(task.getActivityId()).map(a -> a.getStatus().ordinal()>=ActivityStatus.EXECUTING.ordinal()).orElse(false))
+            throw new BizException(409,"执行中的必要任务须指定账号与期限");
         task.setStatus(task.getProgress() >= 100 ? Task.TaskStatus.DONE
                 : task.getEndDate() != null && task.getEndDate().isBefore(BusinessTime.today()) ? Task.TaskStatus.DELAYED
                 : task.getProgress() > 0 ? Task.TaskStatus.DOING : Task.TaskStatus.TODO);

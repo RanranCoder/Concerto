@@ -22,7 +22,7 @@ import {
   EditOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { SEAT_ZONE_COLORS } from '@/styles/categoryColors'
 import PageHeader from '@/components/glass/PageHeader'
 import GlassCard from '@/components/glass/GlassCard'
@@ -58,6 +58,7 @@ import { getActivitySeatLayout, type SeatLayoutVO } from '@/api/seatLayout'
 import ScorePanel from './ScorePanel'
 import SigninPanel from './SigninPanel'
 import ActivityArticlesTab from './ActivityArticlesTab'
+import ActivityChange from './ActivityChange'
 import PlanTab from './ActivityPlanTab'
 import TaskPlanTab from './TaskPlanTab'
 import type { TaskVO } from '@/api/task'
@@ -690,8 +691,13 @@ export default function ActivityDetail({
       ? key
       : 'basic'
   })
+  const route = useLocation()
+  useEffect(() => {
+    const tab = new URLSearchParams(route.search).get('tab')
+    if (tab) setActiveTab(tab)
+  }, [route.key, route.search])
   const [editorOpen, setEditorOpen] = useState(editOnOpen)
-  const [focusTaskId, setFocusTaskId] = useState<number>()
+  const [focusTaskId, setFocusTaskId] = useState<number | undefined>(() => Number(new URLSearchParams(location.search).get('taskId')) || undefined)
   const [failed, setFailed] = useState(false)
   const detailRequest = useRef(0),
     materialRequest = useRef(0)
@@ -758,6 +764,7 @@ export default function ActivityDetail({
   const ganttPreviewTasks = useMemo<GanttTask[]>(() => {
     return (detail?.tasks ?? [])
       .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+      .filter(t => !t.terminatedAt)
       .map((t) => {
         const deptId = t.deptId != null ? Number(t.deptId) : null
         return {
@@ -799,14 +806,14 @@ export default function ActivityDetail({
   const statusIdx = activity ? STATUS_ORDER.indexOf(activity.status) : -1
   const canEditActivity =
     hasPerm('activity:edit') &&
-    !!activity &&
+    !!activity && !activity.cancelledAt &&
     !['FINISHED', 'ARCHIVED'].includes(activity.status)
   const nextStatus =
-    statusIdx >= 0 && statusIdx < STATUS_ORDER.length - 1
+    !activity?.cancelledAt && statusIdx >= 0 && statusIdx < STATUS_ORDER.length - 1
       ? STATUS_ORDER[statusIdx + 1]
       : null
   const previousStatus =
-    statusIdx > 0 && !['FINISHED', 'ARCHIVED'].includes(activity?.status ?? '')
+    !activity?.cancelledAt && statusIdx > 0 && !['FINISHED', 'ARCHIVED'].includes(activity?.status ?? '')
       ? STATUS_ORDER[statusIdx - 1]
       : null
   const changeTab = (key: string) => {
@@ -820,7 +827,7 @@ export default function ActivityDetail({
     {
       key: 'gantt',
       label: '任务计划',
-      children: detail ? <TaskPlanTab key={activityId} activity={detail.activity} active={activeTab === 'gantt'} onTab={changeTab} focusTaskId={focusTaskId} onTaskOpened={() => setFocusTaskId(undefined)} onChanged={(rows: TaskVO[]) => setDetail(current => current?.activity.id === activityId ? { ...current, tasks: rows } : current)} /> : null,
+      children: detail ? <TaskPlanTab key={activityId + ":" + detail.activity.revision} activity={detail.activity} active={activeTab === 'gantt'} onTab={changeTab} focusTaskId={focusTaskId} onTaskOpened={() => setFocusTaskId(undefined)} onChanged={(rows: TaskVO[]) => setDetail(current => current?.activity.id === activityId ? { ...current, tasks: rows } : current)} /> : null,
     },
     {
       key: 'basic',
@@ -849,7 +856,11 @@ export default function ActivityDetail({
         <ActivityMaterialsTab
           key={activityId}
           activityId={activityId}
-          onChanged={fetchMaterials}
+          readOnly={!!activity?.cancelledAt || activity?.status === 'ARCHIVED'}
+          execution={activity?.effectivePlanId ? '执行定稿 #' + activity.effectivePlanId : activity?.planRequired ? '缺少执行定稿' : undefined}
+          required={activity?.materialStatus}
+          openChecklist={!activity?.cancelledAt && hasPerm('activity:transition') ? () => setClosing(true) : undefined}
+          onChanged={() => { void fetchMaterials(); void fetchDetail() }}
         />
       ),
     },
@@ -925,7 +936,9 @@ export default function ActivityDetail({
         }
         extra={
           <Space wrap>
-            {activity && <StatusTag status={activity.status} />}
+            {activity?.cancelledAt ? <span>已取消 · {activity.cancelReason}</span> : activity && <StatusTag status={activity.status} />}
+            {activity && canEditActivity && hasPerm('activity:transition') &&
+              <ActivityChange activity={activity} refresh={fetchDetail} />}
             {activity && hasPerm('schedule:view') && (
               <>
                 <Button
@@ -956,6 +969,8 @@ export default function ActivityDetail({
               </Button>
             )}
             {closing && <ClosurePanel id={activityId} onClose={() => setClosing(false)} refresh={fetchDetail} />}
+            {activity && !activity.cancelledAt && activity.status !== 'ARCHIVED' && hasPerm('activity:transition') &&
+              <Button onClick={() => setClosing(true)}>收尾清单</Button>}
             {activity?.status === 'ARCHIVED' && hasPerm('activity:transition') &&
               <Button onClick={() => setClosing(true)}>归档复核</Button>}
             {previousStatus && hasPerm('activity:transition') && (

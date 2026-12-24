@@ -127,7 +127,7 @@ public class SigninService {
             tokenStore.put(token, new TokenEntry(activityId, expiresAt, OrgContext.getOrDefault(), mode));
         } else {
             var activity = activityRepository.lockById(activityId)
-                    .filter(a -> a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                    .filter(a -> a.getCancelledAt()==null && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                     .orElseThrow(() -> new BizException(2001, "活动不存在"));
             boolean scheduled = !activitySchedules(activityId).isEmpty();
             mode = requested != null ? requested : scheduled ? Signin.ScanMode.ACCOUNT
@@ -201,7 +201,7 @@ public class SigninService {
             if (!activityRepository.existsById(activityId)) throw new BizException(2001, "活动不存在");
         } else {
             Activity activity = activityRepository.lockById(activityId)
-                    .filter(row -> row.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                    .filter(row -> row.getCancelledAt()==null && row.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                     .filter(row -> Objects.equals(row.getOrgId(), entry.getOrgId()))
                     .orElseThrow(() -> new BizException(2001, "活动不存在"));
             if (!token.equals(activity.getCheckinToken())) throw new BizException(2302, "签到码无效或已失效");
@@ -511,7 +511,7 @@ public class SigninService {
     @Transactional
     public Signin saveManualRecord(Signin signin) {
         if (tenantJdbc!=null) activityRepository.lockById(signin.getActivityId())
-                .filter(a -> a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                .filter(a -> a.getCancelledAt()==null && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                 .orElseThrow(() -> new BizException(409,"关联活动不可用"));
         bindManual(signin);
         return repository.save(signin);
@@ -522,7 +522,7 @@ public class SigninService {
         Signin signin = getEntity(id);
         if (tenantJdbc!=null) {
             activityRepository.lockById(signin.getActivityId())
-                    .filter(a -> a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                    .filter(a -> a.getCancelledAt()==null && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                     .orElseThrow(() -> new BizException(409,"已归档活动须保留签到凭证"));
             if (!tenantJdbc.queryForList("SELECT id FROM credit_record WHERE org_id=? AND evidence_id=?",OrgContext.get(),id).isEmpty())
                 throw new BizException(409,"已入账的签到凭证不可删除");

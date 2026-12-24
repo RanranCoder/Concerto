@@ -19,6 +19,8 @@ export interface TaskEditorValues {
   name: string
   deptId?: number
   assignee?: string
+  requiredForClosure?: boolean
+  requiresAcceptance?: boolean
   assigneeUserId?: number
   startDate?: Dayjs
   endDate?: Dayjs
@@ -46,6 +48,7 @@ export default forwardRef<FormInstance<TaskEditorValues>, Props>(
     ref,
   ) {
     const [form] = Form.useForm<TaskEditorValues>()
+    const acceptance = Form.useWatch('requiresAcceptance', form)
     const milestone = Form.useWatch('isMilestone', form)
     const departmentId = Form.useWatch('deptId', form) as number | undefined
     const [retry, setRetry] = useState(0)
@@ -261,11 +264,13 @@ export default forwardRef<FormInstance<TaskEditorValues>, Props>(
                 }))}
             />
           </Form.Item>
+          <Form.Item name="requiredForClosure" label="必要任务" valuePropName="checked"><Switch disabled={initial?.requiredForClosure} /></Form.Item>
+          <Form.Item name="requiresAcceptance" label="须他人验收" valuePropName="checked"><Switch disabled={initial?.requiresAcceptance} /></Form.Item>
           <Form.Item className="wide" name="progress" label="当前进度">
             <Slider
               min={0}
-              max={100}
-              marks={{ 0: '0%', 50: '50%', 100: '100%' }}
+              max={acceptance ? 99 : 100}
+              marks={acceptance ? { 0: '0%', 99: '待验收' } : { 0: '0%', 50: '50%', 100: '100%' }}
             />
           </Form.Item>
           <Form.Item className="wide" name="description" label="任务说明">

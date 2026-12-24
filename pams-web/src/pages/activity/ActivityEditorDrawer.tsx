@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { App, Button, DatePicker, Form, Input, Select, Space, Spin } from 'antd'
+import { App, Button, Checkbox, DatePicker, Form, Input, Select, Space, Spin } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import FormSurface, { FormSection } from '@/components/form/FormSurface'
 import {
@@ -11,7 +11,7 @@ import {
 import { ACTIVITY_TYPE_MAP } from '@/api/activityStatus'
 import { useActivityTypes } from '@/hooks/useActivityTypes'
 
-interface Values extends Omit<ActivitySave, 'startDate' | 'endDate'> {
+interface Values extends Omit<ActivitySave, 'startDate'> {
   range?: [Dayjs, Dayjs]
 }
 export default function ActivityEditorDrawer({
@@ -51,7 +51,7 @@ export default function ActivityEditorDrawer({
     getActivity(activityId)
       .then((a) => {
         if (!cancelled) {
-          setLocked(['FINISHED', 'ARCHIVED'].includes(a.status))
+          setLocked(!!a.cancelledAt || ['FINISHED', 'ARCHIVED'].includes(a.status))
           setInitial({
             ...a,
             range: a.startDate
@@ -95,7 +95,7 @@ export default function ActivityEditorDrawer({
       const data: ActivitySave = {
         ...fields,
         startDate: range?.[0]?.format('YYYY-MM-DD') ?? null,
-        endDate: range?.[1]?.format('YYYY-MM-DD') ?? null,
+        endDate: activityId && initial?.range && !initial.endDate ? null : range?.[1]?.format('YYYY-MM-DD') ?? null,
       }
       if (activityId) await updateActivity(activityId, data)
       else await createActivity(data)
@@ -173,8 +173,13 @@ export default function ActivityEditorDrawer({
                 </Form.Item>
               </FormSection>
               <FormSection title="时间与地点">
-                <Form.Item name="range" label="起止日期">
-                  <DatePicker.RangePicker style={{ width: '100%' }} />
+                {!activityId && <>
+                  <Form.Item name="planRequired" valuePropName="checked"><Checkbox>执行前须绑定审核定稿</Checkbox></Form.Item>
+                  <Form.Item name="materialRequired" valuePropName="checked"><Checkbox>归档前必交材料</Checkbox></Form.Item>
+                  <Form.Item name="articleRequired" valuePropName="checked"><Checkbox>承诺发布报道</Checkbox></Form.Item>
+                </>}
+                <Form.Item name="range" label={activityId && initial?.range ? "起止日期（请在活动详情中改期）" : "起止日期"}>
+                  <DatePicker.RangePicker disabled={!!activityId && !!initial?.range} style={{ width: '100%' }} />
                 </Form.Item>
                 <Form.Item name="location" label="活动地点">
                   <Input maxLength={100} />

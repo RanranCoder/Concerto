@@ -139,7 +139,7 @@ public class ActivityScheduleService {
         }
         Long target = existingTarget(request);
         if (target != null) {
-            activityRepository.lockById(target).filter(a -> a.getStatus() != ActivityStatus.ARCHIVED)
+            activityRepository.lockById(target).filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED)
                     .orElseThrow(() -> new BizException(2408, "关联活动不可用"));
         }
         var calculation = calculate(request, true, generationConflicts(request, target));
@@ -157,7 +157,7 @@ public class ActivityScheduleService {
         if (request.getActivityId() != null) {
             return activityRepository.findById(request.getActivityId())
                     .filter(a -> com.pams.common.OrgContext.getOrDefault().equals(a.getOrgId())
-                            && a.getStatus() != ActivityStatus.ARCHIVED)
+                            && a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED)
                     .map(Activity::getId)
                     .orElseThrow(() -> new BizException(2408, "关联活动不可用"));
         }
@@ -165,7 +165,7 @@ public class ActivityScheduleService {
                 "请选择活动或填写自定义活动名称");
         var matches = activityRepository.findByName(request.getCustomActivityName().trim());
         if (matches.isEmpty()) return null;
-        return matches.stream().filter(a -> a.getStatus() != ActivityStatus.ARCHIVED)
+        return matches.stream().filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED)
                 .map(Activity::getId).min(Long::compareTo)
                 .orElseThrow(() -> new BizException(2408, "同名活动已归档，请使用其他名称"));
     }
@@ -236,7 +236,7 @@ public class ActivityScheduleService {
         if (calculation.assignments().isEmpty()) return calculation.details();
         Long activityId = resolveActivityId(req);
         activityRepository.lockById(activityId)
-                .filter(a -> a.getStatus() != ActivityStatus.ARCHIVED)
+                .filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED)
                 .orElseThrow(() -> new BizException(2408, "关联活动不可用"));
         var existing = scheduleRepository.findByScheduleTypeAndActivityIdAndScheduleDateBetween(
                 Schedule.TYPE_ACTIVITY, activityId, req.getStartDate(), req.getEndDate());
@@ -277,7 +277,7 @@ public class ActivityScheduleService {
     private List<Map<String, Object>> saveDelegated(ActivityScheduleGenerateRequest req, String expected, Calculation prepared) {
         Long orgId = OrgContext.get();
         var activity = activityRepository.lockById(req.getActivityId()).filter(a -> orgId.equals(a.getOrgId())
-                && a.getStatus() != ActivityStatus.ARCHIVED).orElseThrow(() -> new BizException(2408, "关联活动不可用"));
+                && a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED).orElseThrow(() -> new BizException(2408, "关联活动不可用"));
         Long deptId = req.getDeptIds().getFirst();
         validate(departmentRepository.findById(deptId).filter(dept -> orgId.equals(dept.getOrgId())).isPresent(),
                 "参与部门不可用");
@@ -490,7 +490,7 @@ public class ActivityScheduleService {
         requireCurrentPermission(actor, "schedule:generate");
         lockParticipantAccounts(req.getDeptIds());
         if (plan.target() != null) {
-            activityRepository.lockById(plan.target()).filter(activity -> activity.getStatus() != ActivityStatus.ARCHIVED)
+            activityRepository.lockById(plan.target()).filter(activity -> activity.getCancelledAt()==null && activity.getStatus()!=ActivityStatus.ARCHIVED)
                     .orElseThrow(ActivityScheduleService::changedPreview);
         }
         var current = capture(req, clip, null);
@@ -733,6 +733,32 @@ public class ActivityScheduleService {
         scheduleRepository.save(shift);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void moveForActivity(Long activityId, Set<Long> ids, long days) {
+        var shifts=scheduleRepository.lockOpenActivitySchedules(activityId).stream()
+                .filter(s -> ids.contains(s.getId())).toList();
+        validate(shifts.size()==ids.size(),"班次已变化");
+        var before=shifts.stream().map(notifications::snapshot).toList();
+        for (var s:shifts) {
+            validate(s.getScheduleDate()!=null && !s.getScheduleDate().isBefore(BusinessTime.today())
+                    && !s.getScheduleDate().plusDays(days).isBefore(BusinessTime.today()),"历史班次不可调整");
+            validate(attendanceRepository.findByScheduleId(s.getId()).stream().allMatch(a ->
+                    Attendance.STATUS_PENDING.equals(Attendance.normalizedStatus(a.getStatus()))
+                    && !Attendance.SOURCE_MANUAL.equals(a.getStatusSource()) && a.getCheckedInAt()==null),"已有考勤的班次不能改期");
+            s.setScheduleDate(s.getScheduleDate().plusDays(days));
+            s.setWeekday(s.getScheduleDate().getDayOfWeek().getValue());
+            s.setUpdatedAt(BusinessTime.now());
+        }
+        scheduleRepository.flush();
+        for (int i=0;i<shifts.size();i++) {
+            var s=shifts.get(i);
+            validateForPublication(s);
+            validate(scheduleRepository.countActivityOverlaps(s.getId(),activityId,s.getScheduleDate(),
+                    s.getStartTime(),s.getEndTime())==0,"与现有班次冲突");
+            notifications.scheduleChanged(before.get(i),s);
+        }
+    }
+
     private void cancelLocked(Schedule s) {
         var notificationBefore = notifications == null ? null : notifications.snapshot(s);
         s.setStatus(Schedule.STATUS_CANCELLED);
@@ -888,7 +914,7 @@ public class ActivityScheduleService {
         validate(req.getScheduleDate() != null, "请选择日期");
         validate(req.getStartTime() != null && req.getEndTime() != null && req.getEndTime().isAfter(req.getStartTime()),
                 "请选择有效的班次起止时间");
-        activityRepository.lockById(req.getActivityId()).filter(a -> a.getStatus() != ActivityStatus.ARCHIVED)
+        activityRepository.lockById(req.getActivityId()).filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED)
                 .orElseThrow(() -> new BizException(2001, "活动不存在"));
         Schedule s = new Schedule();
         s.setScheduleType(Schedule.TYPE_ACTIVITY);
@@ -960,7 +986,7 @@ public class ActivityScheduleService {
         // Keep the schedule lock order: deletion holds the activity lock before waiting for schedules.
         return !Schedule.TYPE_ACTIVITY.equals(s.getScheduleType()) || s.getActivityId() == null
                 || activityRepository.findById(s.getActivityId())
-                        .filter(a -> a.getStatus() != ActivityStatus.ARCHIVED).isPresent();
+                        .filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED).isPresent();
     }
 
     private void requireLiveActivity(Schedule s) {

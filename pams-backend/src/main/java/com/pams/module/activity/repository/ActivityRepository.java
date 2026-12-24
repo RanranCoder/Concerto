@@ -27,7 +27,7 @@ public interface ActivityRepository extends JpaRepository<Activity, Long>,
     @Query("SELECT a.status, COUNT(a) FROM Activity a GROUP BY a.status")
     List<Object[]> countGroupByStatus();
 
-    @Query("SELECT t.activityId, COUNT(t), SUM(CASE WHEN t.progress >= 100 THEN 1 ELSE 0 END) FROM Task t WHERE t.activityId IN :ids GROUP BY t.activityId")
+    @Query("SELECT t.activityId, COUNT(t), SUM(CASE WHEN t.progress >= 100 THEN 1 ELSE 0 END) FROM Task t WHERE t.terminatedAt IS NULL AND t.activityId IN :ids GROUP BY t.activityId")
     List<Object[]> taskCounts(@Param("ids") List<Long> ids);
 
     @Query("SELECT m.activityId, COUNT(m) FROM Material m WHERE m.activityId IN :ids GROUP BY m.activityId")

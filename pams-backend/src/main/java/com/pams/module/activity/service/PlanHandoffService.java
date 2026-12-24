@@ -81,7 +81,7 @@ public class PlanHandoffService {
         organizations.findForUpdate(org).orElseThrow(() -> new BizException(403, "组织不可用"));
         requireManager(actor, org);
         // The activity lock also serializes edits, version creation, submissions and review decisions.
-        var activity = activities.lockById(activityId).filter(row -> Objects.equals(row.getOrgId(), org))
+        var activity = activities.lockById(activityId).filter(row -> row.getCancelledAt()==null && row.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED && Objects.equals(row.getOrgId(), org))
                 .orElseThrow(() -> new BizException(2001, "活动不存在"));
         var chain = plans.findByActivityIdOrderByVersionDesc(activityId);
         if (chain.isEmpty()) throw new BizException(2004, "策划书不存在");

@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 
 @Data
 public class AnnouncementRequest {
+    private Long activityId;
     @NotBlank(message = "公告标题不能为空")
     private String title;
     @NotBlank(message = "公告内容不能为空")

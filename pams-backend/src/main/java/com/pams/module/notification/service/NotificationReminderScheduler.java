@@ -28,7 +28,7 @@ public class NotificationReminderScheduler {
             for(Long id:ids){cursor=id;try{reminders.reconcile(type,id,now);}catch(Exception e){log.warn("提醒计划核对失败 org={} type={} id={}",org,type,id,e);}}
           }
         }
-        for(Long uid:db.queryForList("SELECT DISTINCT assignee_user_id FROM task WHERE org_id=? AND deleted=0 AND assignee_user_id IS NOT NULL AND status<>'DONE' AND end_date<=?",Long.class,org,now.toLocalDate().minusDays(2)))
+        for(Long uid:db.queryForList("SELECT DISTINCT assignee_user_id FROM task WHERE org_id=? AND deleted=0 AND terminated_at IS NULL AND assignee_user_id IS NOT NULL AND status<>'DONE' AND end_date<=?",Long.class,org,now.toLocalDate().minusDays(2)))
           reminders.reconcile("TASK_DIGEST",uid,now);
         // Recover deleted resources as well; source history is intentionally retained.
         for(var source:db.queryForList("SELECT resource_type,resource_id FROM notification_reminder_source WHERE org_id=? AND active=TRUE",org))

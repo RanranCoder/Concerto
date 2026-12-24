@@ -51,7 +51,7 @@ public class PlanService {
         return listByActivity(activityId).stream().findFirst().orElse(null);
     }
     public record Version(Long id,Integer version,ActivityPlan.PlanStatus status,LocalDateTime updatedAt,
-                          Long ownerId,String ownerName,String note) {}
+                          Long ownerId,String ownerName,String note,Long revision) {}
     public Map<String,Object> workspace(Long activityId) {
         var visible=listByActivity(activityId);
         var current=repository.findTopByActivityIdOrderByVersionDesc(activityId).orElse(null);
@@ -72,7 +72,7 @@ public class PlanService {
                 case DRAFT -> "建立策划框架与活动安排。";
             };
             return new Version(p.getId(),p.getVersion(),p.getStatus(),p.getUpdatedAt(),owner,
-                    owner==null?"未记录作者":names.getOrDefault(owner,"已离开组织的成员"),note);
+                    owner==null?"未记录作者":names.getOrDefault(owner,"已离开组织的成员"),note,p.getRevision());
         }).toList());
         result.put("canEdit",current==null ? context().hasPermission("plan:edit")
                 : Objects.equals(access.owner(current),context().getUserId()) && context().hasPermission("plan:edit"));
@@ -82,16 +82,21 @@ public class PlanService {
         Activity a=activityRepository.lockById(activityId).orElseThrow(() -> new BizException(2001,"关联的活动不存在"));
         if (ctx.getLoginUser()==null || !Objects.equals(a.getOrgId(),ctx.getLoginUser().getOrgId()))
             throw new BizException(403,"活动不可见");
-        if (a.getStatus() == com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+        if (a.getCancelledAt()!=null || a.getStatus() == com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
             throw new BizException(409,"活动已归档");
         return a;
     }
+    // Read only the parent key before locking. Refreshing an eager reviewer collection twice
+    // in one transaction can create two Hibernate wrappers for the same collection.
+    private ActivityPlan lockedPlan(Long id) {
+        Long parent=repository.activityIdOf(id).orElseThrow(() -> new BizException(2004,"策划书不存在或不可见"));
+        lockActivity(parent,context());
+        return raw(id);
+    }
+
     private ActivityPlan writable(Long id) {
         if (!context().hasPermission("plan:edit")) throw new BizException(403,"没有策划编写权限");
-        ActivityPlan p=raw(id);
-        lockActivity(p.getActivityId(),context());
-        // All mutations lock the activity before reloading the plan, serializing versions and decisions.
-        entityManager.refresh(p);
+        ActivityPlan p=lockedPlan(id);
         access.requireOwner(p,context());
         return p;
     }
@@ -179,7 +184,7 @@ public class PlanService {
     }
     @Transactional
     public void submitAgent(Long id,Long submitterId,List<Long> reviewerIds,Long expectedRevision) {
-        ActivityPlan p=raw(id); lockActivity(p.getActivityId(),context()); entityManager.refresh(p);
+        ActivityPlan p=lockedPlan(id);
         if(expectedRevision!=null && !Objects.equals(expectedRevision,p.getRevision()))throw new BizException(409,"策划书已变化，请重读并重新准备提交");
         access.requireOwner(p,context());
         if (!context().hasPermission("plan:submit")) throw new BizException(403,"没有策划提交权限");
@@ -202,7 +207,7 @@ public class PlanService {
     }
     @Transactional
     public void review(Long id,boolean approved,String comment,Long reviewerId) {
-        var ctx=context(); ActivityPlan p=raw(id); lockActivity(p.getActivityId(),ctx); entityManager.refresh(p);
+        var ctx=context(); ActivityPlan p=lockedPlan(id);
         if (!access.canRead(p,ctx) || !ctx.hasPermission("plan:review")
                 || !Objects.equals(ctx.getUserId(),reviewerId)) throw new BizException(403,"未被选为此版本审核人");
         if (!access.isCurrent(p) || p.getStatus()!=ActivityPlan.PlanStatus.PENDING)
@@ -298,14 +303,16 @@ public class PlanService {
             String[] parts = req.getTimeOverride().split("\\|", 2);
             LocalDate date = parseDate(parts[0].trim());
             if (date != null) {
-                a.setStartDate(date);
-                a.setEndDate(null);
+                LocalDate proposedEnd = null;
                 if (parts.length > 1) {
                     String seg = parts[1] == null ? "" : parts[1];
                     String[] range = seg.split("[~至]");
                     LocalDate end = range.length > 1 ? parseDate(range[1].trim()) : null;
-                    a.setEndDate(end);
+                    proposedEnd = end;
                 }
+                ActivityService.checkDateChange(a,date,proposedEnd);
+                a.setStartDate(date);
+                a.setEndDate(proposedEnd);
                 dirty = true;
             }
         }

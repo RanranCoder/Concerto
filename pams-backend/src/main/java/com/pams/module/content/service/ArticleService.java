@@ -38,6 +38,7 @@ public class ArticleService {
     @Transactional
     public Article agentChange(Long id,Long expectedRevision,ArticleRequest request,Long userId,boolean manager,boolean submission) {
         Article article=getEntity(id);
+        lockParent(article);
         entityManager.refresh(article,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if(!java.util.Objects.equals(expectedRevision,article.getRevision()))throw new BizException(409,"稿件已变化，请重读并重新预览");
         if(submission)submit(id,userId,manager);else update(id,request,userId,manager);
@@ -172,7 +173,7 @@ public class ArticleService {
             throw new BizException(2004, "只允许保存本人负责的活动报道草稿");
         }
         activityRepository.findById(req.getActivityId()).filter(activity -> orgId.equals(activity.getOrgId())
-                && activity.getStatus() != com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                && activity.getCancelledAt()==null && activity.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                 .orElseThrow(() -> new BizException(2001, "关联活动不可用"));
         return createDraft(creatorId, req, false);
     }
@@ -182,7 +183,7 @@ public class ArticleService {
             throw new BizException(2004, "请指定推文负责人");
         }
         if (activityRepository != null && activityRepository.lockById(req.getActivityId())
-                .filter(a -> a.getStatus() != com.pams.module.activity.entity.ActivityStatus.ARCHIVED).isEmpty()) {
+                .filter(a -> a.getCancelledAt()==null && a.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED).isEmpty()) {
             throw new BizException(2001, "关联的活动不存在");
         }
         Article a = new Article();
@@ -207,6 +208,7 @@ public class ArticleService {
     @Transactional
     public void update(Long id, ArticleRequest req, Long currentUserId, boolean leader) {
         Article a = getEntity(id);
+        boolean deferred=lockParent(a);
         if (a.getStatus() != Article.ArticleStatus.DRAFT
                 && a.getStatus() != Article.ArticleStatus.REJECTED) {
             throw new BizException(2003, "仅草稿或驳回状态的推文可编辑");
@@ -214,11 +216,15 @@ public class ArticleService {
         if (!leader && (a.getAuthorId() == null || !a.getAuthorId().equals(currentUserId))) {
             throw new BizException(2002, "无权编辑该推文");
         }
+        if (deferred && ((req.getActivityId()!=null && !req.getActivityId().equals(a.getActivityId()))
+                || (req.getAuthorId()!=null && !req.getAuthorId().equals(a.getAuthorId()))
+                || (req.getDeadline()!=null && !req.getDeadline().equals(a.getDeadline()))))
+            throw new BizException(409,"延期稿件请通过收尾清单移交或调整期限");
         if (req.getDeadline() != null) a.setDeadline(req.getDeadline());
         if (req.getAuthorId() != null && leader) a.setAuthorId(req.getAuthorId());
-        if (req.getActivityId() != null && activityRepository != null) {
+        if (req.getActivityId() != null && !req.getActivityId().equals(a.getActivityId()) && activityRepository != null) {
             activityRepository.lockById(req.getActivityId())
-                    .filter(parent -> parent.getStatus() != com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                    .filter(parent -> parent.getCancelledAt()==null && parent.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
                     .orElseThrow(() -> new BizException(409, "关联活动不可用"));
         }
         a.setActivityId(req.getActivityId() != null ? req.getActivityId() : a.getActivityId());
@@ -230,6 +236,7 @@ public class ArticleService {
     @Transactional
     public void submit(Long id, Long currentUserId, boolean leader) {
         Article a = getEntity(id);
+        lockParent(a);
         if (a.getStatus() != Article.ArticleStatus.DRAFT
                 && a.getStatus() != Article.ArticleStatus.REJECTED) {
             throw new BizException(2005, "当前状态不可提交审核");
@@ -237,10 +244,6 @@ public class ArticleService {
         if (!leader && (a.getAuthorId() == null || !a.getAuthorId().equals(currentUserId))) {
             throw new BizException(2002, "无权提交该推文");
         }
-        if (a.getActivityId()!=null && activityRepository!=null)
-            activityRepository.lockById(a.getActivityId())
-                    .filter(parent -> parent.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
-                    .orElseThrow(() -> new BizException(409,"关联活动不可用"));
         a.setStatus(Article.ArticleStatus.PENDING);
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);
@@ -253,6 +256,7 @@ public class ArticleService {
     @Transactional
     public void review(Long id, boolean approved, String comment, Long reviewerId, Long expectedRevision) {
         Article a = getEntity(id);
+        lockParent(a);
         if (a.getAuthorId()==null) throw new BizException(409,"请先核对稿件作者");
         if (!ArticleReviewers.independent(a.getAuthorId(),reviewerId)) throw new BizException(403, "作者不能审核本人稿件");
         if (!approved && (comment == null || comment.isBlank())) throw new BizException(400, "退回必须填写意见");
@@ -275,6 +279,7 @@ public class ArticleService {
     @Transactional
     public void publish(Long id, PublishRequest req, Long currentUserId, boolean leader) {
         Article a = getEntity(id);
+        lockParent(a);
         if (a.getStatus() != Article.ArticleStatus.APPROVED) {
             throw new BizException(2007, "仅审核通过（待发布）的推文可标记发布");
         }
@@ -282,10 +287,14 @@ public class ArticleService {
             throw new BizException(2002, "无权发布该推文");
         }
         a.setStatus(Article.ArticleStatus.PUBLISHED);
+        if (a.getActivityId()!=null && closureDb!=null)
+            closureDb.update("UPDATE activity_closure_item SET revision=revision+1,updated_at=CURRENT_TIMESTAMP,status='DONE' WHERE org_id=? AND activity_id=? AND kind='ARTICLE' AND source_id=?",
+                    a.getOrgId(),a.getActivityId(),id);
         a.setWxUrl(req.getWxUrl());
         a.setPublishTime(LocalDateTime.now());
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);
+        if (reminders!=null) reminders.reconcile("ARTICLE",id,com.pams.common.BusinessTime.now());
         if (eventPublisher != null) {
             eventPublisher.publishEvent(new ArticlePublishedEvent(
                     a.getId(), a.getActivityId(), a.getTitle(), currentUserId));
@@ -295,6 +304,7 @@ public class ArticleService {
     @Transactional
     public void updateStats(Long id, StatsRequest req, Long currentUserId, boolean leader) {
         Article a = getEntity(id);
+        lockParent(a);
         if (a.getStatus() != Article.ArticleStatus.PUBLISHED) {
             throw new BizException(2008, "仅已发布的推文可更新阅读数据");
         }
@@ -310,6 +320,7 @@ public class ArticleService {
     @Transactional
     public void delete(Long id, Long currentUserId, boolean leader) {
         Article a = getEntity(id);
+        boolean deferred=lockParent(a);
         if (a.getStatus() != Article.ArticleStatus.DRAFT
                 && a.getStatus() != Article.ArticleStatus.REJECTED) {
             throw new BizException(2009, "仅草稿或驳回状态的推文可删除");
@@ -317,10 +328,27 @@ public class ArticleService {
         if (!leader && (a.getAuthorId() == null || !a.getAuthorId().equals(currentUserId))) {
             throw new BizException(2002, "无权删除该推文");
         }
+        if (deferred) throw new BizException(409,"延期稿件不得删除");
         a.setDeleted(1);
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);
         if (reminders != null) reminders.reconcile("ARTICLE",a.getId(),LocalDateTime.now(com.pams.module.notification.service.PendingWorkService.ZONE));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate closureDb;
+
+    private boolean lockParent(Article a) {
+        if (a.getActivityId()==null || activityRepository==null) return false;
+        var parent=activityRepository.lockById(a.getActivityId()).filter(row -> row.getCancelledAt()==null)
+                .orElseThrow(() -> new BizException(409,"关联活动不可用"));
+        boolean deferred=closureDb!=null && !closureDb.queryForList("""
+                SELECT id FROM activity_closure_item WHERE org_id=? AND activity_id=? AND kind='ARTICLE'
+                AND source_id=? AND status='DEFERRED' AND owner_id=?
+                """,parent.getOrgId(),parent.getId(),a.getId(),a.getAuthorId()).isEmpty();
+        if (!deferred && parent.getStatus()==com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+            throw new BizException(409,"归档后仅可办理已登记的延期稿件");
+        return deferred;
     }
 
     private void apply(Article a, ArticleRequest req) {

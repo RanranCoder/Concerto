@@ -95,7 +95,7 @@ public class PackWorkspace {
     }
 
     public void requireActivity(long id) {
-        one("SELECT id FROM activity WHERE org_id=? AND id=? AND deleted=0 AND status<>'ARCHIVED' FOR UPDATE", "活动不存在", org(), id);
+        one("SELECT id FROM activity WHERE org_id=? AND id=? AND deleted=0 AND cancelled_at IS NULL AND status<>'ARCHIVED' FOR UPDATE", "活动不存在", org(), id);
     }
 
     public static String text(String value, int limit, String label, boolean required) {

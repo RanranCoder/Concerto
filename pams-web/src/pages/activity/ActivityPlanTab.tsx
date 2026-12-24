@@ -20,6 +20,7 @@ import {
 } from '@/api/plan'
 import { fetchFileBlob, uploadFile } from '@/api/file'
 import { listTemplates, type TemplateVO } from '@/api/template'
+import { put } from '@/api/http'
 import type { ActivityDetail, ActivityPlanVO } from '@/api/activity'
 import { getAuthSessionVersion, useAuthStore } from '@/stores/auth'
 import { clearDraftRecovery, readDraftRecovery, useDraftCapture } from '@/stores/draftRecovery'
@@ -395,7 +396,8 @@ export default function ActivityPlanTab({
       setSaving(false)
     }
   }
-  const canEdit =
+  const writable = !activity.cancelledAt && activity.status !== 'ARCHIVED'
+  const canEdit = writable &&
     !!workspace?.canEdit &&
     (!latest || (isCurrent && latest.status === 'DRAFT'))
   const draftPath = `/activities/${activityId}?tab=plan`
@@ -435,9 +437,9 @@ export default function ActivityPlanTab({
     })
     return () => { active = false }
   }, [activityId, canEdit, draftPath, draftVersion, editor, owner, versionBusy])
-  const canRevise =
+  const canRevise = writable &&
     !!workspace?.canEdit && isCurrent && latest?.status !== 'DRAFT'
-  const canReview =
+  const canReview = writable &&
     isCurrent &&
     hasPerm('plan:review') &&
     latest?.status === 'PENDING' &&
@@ -525,6 +527,14 @@ export default function ActivityPlanTab({
       )}
       {!!workspace?.versions?.length && (
         <div className="activity-plan-versionbar">
+          <span>{activity.effectivePlanId ? '执行版 v' + (workspace.versions.find(v => v.id === activity.effectivePlanId)?.version ?? '—') : activity.planRequired ? '必审 · 未绑定执行版' : '未指定执行版'}</span>
+          {latest?.status === 'APPROVED' && latest.id !== activity.effectivePlanId && !activity.cancelledAt &&
+            !['FINISHED','ARCHIVED'].includes(activity.status) && hasPerm('activity:transition') &&
+            <Button onClick={() => modal.confirm({ title: '确认使用 v' + latest.version + ' 执行并通知负责人？',
+              onOk: async () => {
+                await put('/activities/' + activityId + '/execution-plan', { planId: latest.id, revision: latest.revision, activityRevision: activity.revision })
+                onChanged()
+              } })}>设为执行版</Button>}
           <span>版本</span>
           <Select
             aria-label="选择策划书版本"
@@ -536,7 +546,7 @@ export default function ActivityPlanTab({
             style={{ minWidth: 200 }}
             options={workspace.versions.map((v) => ({
               value: v.id,
-              label: `v${v.version} · ${labels[v.status]}${v.id === workspace.currentId ? ' · 当前版本' : ' · 历史只读'}`,
+              label: `v${v.version} · ${labels[v.status]}${v.id === workspace.currentId ? ' · 当前版本（编辑版）' : ' · 历史只读'}${v.id === activity.effectivePlanId ? ' · 执行版' : ''}`,
             }))}
           />
           <span>

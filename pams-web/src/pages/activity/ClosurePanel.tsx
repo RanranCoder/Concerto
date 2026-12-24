@@ -1,3 +1,4 @@
+import Commitment, { type CommitmentItem } from './Commitment'
 import { useEffect, useState } from 'react'
 import { Button, Input, Modal, Space, Spin } from 'antd'
 import { Link } from 'react-router-dom'
@@ -5,6 +6,7 @@ import { useHasPerm } from '@/components/glass/RequireRole'
 import { get, post, put } from '@/api/http'
 
 interface Check {
+  commitments?: CommitmentItem[]
   allowed: boolean
   baseline: number
   blockers: Record<string, number>
@@ -50,6 +52,7 @@ export default function ClosurePanel({ id, onClose, refresh }: {
   return <Modal open title="归档检查" onCancel={onClose} confirmLoading={busy}
     okText="确认归档" okButtonProps={{ disabled: !check?.allowed }} onOk={() => submit()}>
     {!check ? <Spin /> : <>
+      {check.commitments?.map(item => <Commitment key={item.id + item.status} activityId={id} item={item} close={onClose} load={async () => { await load(); refresh() }} />)}
       {check.allowed && <p>未发现未结事项。归档后无法回退。</p>}
       {Object.entries(check.blockers).map(([key, count]) => <p key={key}>
         {key} · {count} 项未结　{links[key] && can(links[key][0]) &&

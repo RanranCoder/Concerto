@@ -25,6 +25,8 @@ import java.util.Map;
 public class ActivityService {
     @org.springframework.beans.factory.annotation.Autowired
     private PackWorkspace packWorkspace;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ActivityClosureService followUp;
 
     private static final Map<String, String> PACK_BY_TYPE = Map.of(
             "PARTY_LESSON", "party", "PARTY_DAY", "party", "DATE", "youth", "YOUTH_LESSON", "youth", "VOLUNTEER", "volunteer");
@@ -88,7 +90,8 @@ public class ActivityService {
             // 用 LinkedHashMap 而非 Map.of：Map.of 最多 10 对键值，且遇 null value 抛 NPE
             // （startDate/endDate/createdAt 等 DB 列可为空）
             Map<String, Object> vo = new java.util.LinkedHashMap<>();
-            vo.put("id", a.getId()); vo.put("name", a.getName()); vo.put("theme", a.getTheme() == null ? "" : a.getTheme());
+            vo.put("executionStarted",a.getExecutionStarted());
+            vo.put("cancelledAt",a.getCancelledAt()); vo.put("id", a.getId()); vo.put("name", a.getName()); vo.put("theme", a.getTheme() == null ? "" : a.getTheme());
             vo.put("type", a.getType() == null ? "OTHER" : a.getType()); vo.put("status", a.getStatus().name());
             vo.put("startDate", a.getStartDate()); vo.put("endDate", a.getEndDate()); vo.put("location", a.getLocation() == null ? "" : a.getLocation());
             vo.put("organizer", a.getOrganizer() == null ? "" : a.getOrganizer()); vo.put("host", a.getHost() == null ? "" : a.getHost());
@@ -110,12 +113,23 @@ public class ActivityService {
     public Map<String, Object> detail(Long id) {
         Activity a = getEntity(id);
         Map<String, Object> vo = new java.util.LinkedHashMap<>();
-        vo.put("id", a.getId()); vo.put("name", a.getName()); vo.put("theme", a.getTheme() == null ? "" : a.getTheme());
+        vo.put("cancelledAt",a.getCancelledAt()); vo.put("id", a.getId()); vo.put("name", a.getName()); vo.put("theme", a.getTheme() == null ? "" : a.getTheme());
         vo.put("type", a.getType() == null ? "OTHER" : a.getType()); vo.put("status", a.getStatus().name());
         vo.put("startDate", a.getStartDate()); vo.put("endDate", a.getEndDate()); vo.put("location", a.getLocation() == null ? "" : a.getLocation());
         vo.put("organizer", a.getOrganizer() == null ? "" : a.getOrganizer());
         vo.put("targetAudience", a.getTargetAudience() == null ? "" : a.getTargetAudience());
         vo.put("host", a.getHost() == null ? "" : a.getHost()); vo.put("leader", a.getLeader() == null ? "" : a.getLeader());
+        vo.put("revision",a.getRevision());
+        vo.put("cancelReason",a.getCancelReason());
+        vo.put("planRequired",a.getPlanRequired());
+        vo.put("effectivePlanId",a.getEffectivePlanId());
+        vo.put("executionStarted",a.getExecutionStarted());
+        if (followUp!=null) {
+            for (var item:followUp.items(a)) {
+                if ("MATERIAL".equals(item.get("kind"))) vo.put("materialStatus",
+                        item.get("material_name")==null ? "必交材料待补交或关联" : "必交材料已关联");
+            }
+        }
         vo.put("description", a.getDescription() == null ? "" : a.getDescription());
         return vo;
     }
@@ -131,7 +145,11 @@ public class ActivityService {
         a.setCreatedBy(currentUserId());
         a.setCreatedAt(LocalDateTime.now());
         a.setUpdatedAt(LocalDateTime.now());
-        return repository.save(a).getId();
+        a.setPlanRequired(req.getPlanRequired());
+        Activity saved=repository.save(a);
+        if (Boolean.TRUE.equals(req.getMaterialRequired())) followUp.promise(saved,"MATERIAL");
+        if (Boolean.TRUE.equals(req.getArticleRequired())) followUp.promise(saved,"ARTICLE");
+        return saved.getId();
     }
 
     @Transactional
@@ -142,8 +160,15 @@ public class ActivityService {
             throw new BizException(2008, "已结束或已归档的活动不可编辑");
         }
         if (!java.util.Objects.equals(a.getType(), req.getType())) requireActivityType(req.getType());
+        checkDateChange(a,req.getStartDate(),req.getEndDate());
         apply(a, req);
         repository.save(a);
+    }
+
+    static void checkDateChange(Activity a,java.time.LocalDate start,java.time.LocalDate end) {
+        if ((a.getStartDate()!=null || a.getEndDate()!=null || a.getStatus()==ActivityStatus.EXECUTING || a.getStatus()==ActivityStatus.FINISHED)
+                && (!java.util.Objects.equals(a.getStartDate(),start) || !java.util.Objects.equals(a.getEndDate(),end)))
+            throw new BizException(409,"日期变化请通过活动改期预览确认");
     }
 
     private void requireActivityType(String type) {
@@ -165,12 +190,14 @@ public class ActivityService {
 
     private Map<String,Long> blockers(Activity a) {
         var rows = new java.util.LinkedHashMap<String,Long>();
-        rows.put("任务",count(a,"task WHERE org_id=? AND activity_id=? AND deleted=0 AND coalesce(status,'')<>'DONE'"));
+        rows.put("任务",count(a,"task WHERE org_id=? AND activity_id=? AND deleted=0 AND terminated_at IS NULL AND coalesce(status,'')<>'DONE'"));
         rows.put("班次",count(a,"schedule WHERE org_id=? AND activity_id=? AND coalesce(status,'') NOT IN ('CANCELLED','ENDED')"));
         rows.put("策划",count(a,"activity_plan WHERE org_id=? AND activity_id=? AND status='PENDING'"));
-        rows.put("稿件",count(a,"article WHERE org_id=? AND activity_id=? AND deleted=0 AND coalesce(status,'')<>'PUBLISHED'"));
+        rows.put("稿件",count(a,"article r WHERE org_id=? AND activity_id=? AND deleted=0 AND coalesce(status,'')<>'PUBLISHED' AND NOT EXISTS (SELECT 1 FROM activity_closure_item c WHERE c.org_id=r.org_id AND c.activity_id=r.activity_id AND c.source_id=r.id AND c.kind='ARTICLE' AND c.status='DEFERRED')"));
         rows.put("志愿审核",count(a,"volunteer_activity v JOIN volunteer_record r ON r.org_id=v.org_id AND r.volunteer_activity_id=v.id WHERE v.org_id=? AND v.activity_id=? AND r.status IN ('PENDING','RETURNED')"));
         rows.put("团务记录",count(a,"youth_life WHERE org_id=? AND activity_id=? AND archived_at IS NULL"));
+        followUp.check(a,rows);
+        if (Boolean.TRUE.equals(a.getPlanRequired()) && a.getEffectivePlanId()==null) rows.put("执行定稿",1L);
         rows.values().removeIf(n -> n==0);
         return rows;
     }
@@ -181,7 +208,7 @@ public class ActivityService {
         var issues = blockers(a);
         var items = db.queryForList("SELECT id,source_type,source_id,status,decision,owner_id FROM activity_exception WHERE org_id=? AND activity_id=? ORDER BY id",
                 a.getOrgId(),id);
-        return Map.of("allowed",issues.isEmpty() && a.getStatus()==ActivityStatus.FINISHED,"blockers",issues,
+        return Map.of("commitments",followUp.visibleItems(a),"allowed",a.getCancelledAt()==null && issues.isEmpty() && a.getStatus()==ActivityStatus.FINISHED,"blockers",issues,
                 "warnings",java.util.List.of(),"items",items,"baseline",a.getRevision());
     }
 
@@ -222,6 +249,19 @@ public class ActivityService {
     public void changeStatus(Long id, ActivityStatus target,Long expected,String operation) {
         if (target==ActivityStatus.ARCHIVED) schedules.lockPublicationOrg();
         Activity a = repository.lockById(id).orElseThrow(() -> new BizException(2001,"活动不存在"));
+        if (a.getCancelledAt()!=null) throw new BizException(409,"活动已取消");
+        if (target==ActivityStatus.EXECUTING) {
+            if (Boolean.TRUE.equals(a.getPlanRequired()) && a.getEffectivePlanId()==null
+                    || a.getEffectivePlanId()!=null && db.queryForList("SELECT id FROM activity_plan WHERE org_id=? AND activity_id=? AND id=? AND status='APPROVED'",
+                    a.getOrgId(),id,a.getEffectivePlanId()).isEmpty())
+                throw new BizException(409,"请先绑定已通过的执行定稿");
+            if (db!=null && count(a,"""
+                    task t WHERE t.org_id=? AND t.activity_id=? AND t.deleted=0 AND t.terminated_at IS NULL
+                    AND t.required_for_closure=true AND (t.end_date IS NULL OR NOT EXISTS
+                    (SELECT 1 FROM sys_user u WHERE u.org_id=t.org_id AND u.id=t.assignee_user_id AND u.status=1 AND u.deleted=0))
+                    """)>0) throw new BizException(409,"必要任务缺少有效账号或期限");
+            a.setExecutionStarted(true);
+        }
         if (target==ActivityStatus.ARCHIVED) {
             if (operation==null || operation.isBlank()) operation=java.util.UUID.randomUUID().toString();
             var prior = db.queryForList("SELECT actor_id,activity_id FROM activity_event WHERE org_id=? AND action='ARCHIVE' AND operation_id=?",a.getOrgId(),operation);
@@ -238,6 +278,7 @@ public class ActivityService {
         if (!a.getStatus().canGoTo(target)) {
             throw new BizException(2002, "活动状态不允许从 " + a.getStatus() + " 变更为 " + target);
         }
+        if (a.getStatus()==ActivityStatus.EXECUTING) a.setExecutionStarted(true);
         a.setStatus(target);
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);
@@ -246,6 +287,10 @@ public class ActivityService {
     @Transactional
     public void delete(Long id) {
         Activity a = lockForChildWrite(id);
+        if (Boolean.TRUE.equals(a.getExecutionStarted()) || a.getStatus().ordinal()>=ActivityStatus.EXECUTING.ordinal()
+                || db!=null && (count(a,"signin WHERE org_id=? AND activity_id=?")>0
+                || count(a,"schedule WHERE org_id=? AND activity_id=? AND status IN ('PUBLISHED','ENDED')")>0))
+            throw new BizException(409,"活动已有执行记录，请使用取消");
         schedules.cancelForActivityDeletion(id);
         a.setDeleted(1);
         a.setUpdatedAt(LocalDateTime.now());
@@ -254,7 +299,7 @@ public class ActivityService {
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public Activity lockForChildWrite(Long id) {
-        return repository.lockById(id).filter(a -> a.getStatus()!=ActivityStatus.ARCHIVED).orElseThrow(() -> new BizException(2001, "活动不存在"));
+        return repository.lockById(id).filter(a -> a.getCancelledAt()==null && a.getStatus()!=ActivityStatus.ARCHIVED).orElseThrow(() -> new BizException(2001, "活动不存在"));
     }
 
     private void apply(Activity a, ActivityRequest req) {

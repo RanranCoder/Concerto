@@ -29,4 +29,7 @@ public class ActivityRequest {
     private String leader;
     @Size(max = 2000, message = "描述不超过2000字符")
     private String description;
+    private Boolean planRequired;
+    private Boolean materialRequired;
+    private Boolean articleRequired;
 }
