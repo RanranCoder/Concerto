@@ -45,6 +45,8 @@ public class ArticleService {
     }
     @Autowired
     private com.pams.module.notification.service.NotificationReminderService reminders;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ArticleReviewers reviewers;
     private final ArticleRepository repository;
     private final ActivityRepository activityRepository;
     private final ApplicationEventPublisher eventPublisher;
@@ -90,7 +92,14 @@ public class ArticleService {
         }, PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "id")));
 
         PageResult<Map<String, Object>> r = new PageResult<>();
-        r.setRecords(p.getContent().stream().map(this::toVo).toList());
+        var sample = reviewers!=null && p.getContent().stream().anyMatch(a -> a.getStatus()==Article.ArticleStatus.PENDING)
+                ? reviewers.sample() : List.<Long>of();
+        r.setRecords(p.getContent().stream().map(a -> {
+            var item = toVo(a);
+            if (a.getStatus()==Article.ArticleStatus.PENDING)
+                item.put("reviewerAvailable",sample.stream().anyMatch(id -> ArticleReviewers.independent(a.getAuthorId(),id)));
+            return item;
+        }).toList());
         r.setTotal(p.getTotalElements());
         r.setCurrent(page);
         r.setSize(size);
@@ -172,7 +181,8 @@ public class ArticleService {
         if (req.getAuthorId() == null) {
             throw new BizException(2004, "请指定推文负责人");
         }
-        if (activityRepository != null && activityRepository.findById(req.getActivityId()).isEmpty()) {
+        if (activityRepository != null && activityRepository.lockById(req.getActivityId())
+                .filter(a -> a.getStatus() != com.pams.module.activity.entity.ActivityStatus.ARCHIVED).isEmpty()) {
             throw new BizException(2001, "关联的活动不存在");
         }
         Article a = new Article();
@@ -206,6 +216,11 @@ public class ArticleService {
         }
         if (req.getDeadline() != null) a.setDeadline(req.getDeadline());
         if (req.getAuthorId() != null && leader) a.setAuthorId(req.getAuthorId());
+        if (req.getActivityId() != null && activityRepository != null) {
+            activityRepository.lockById(req.getActivityId())
+                    .filter(parent -> parent.getStatus() != com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                    .orElseThrow(() -> new BizException(409, "关联活动不可用"));
+        }
         a.setActivityId(req.getActivityId() != null ? req.getActivityId() : a.getActivityId());
         apply(a, req);
         repository.save(a);
@@ -222,26 +237,35 @@ public class ArticleService {
         if (!leader && (a.getAuthorId() == null || !a.getAuthorId().equals(currentUserId))) {
             throw new BizException(2002, "无权提交该推文");
         }
+        if (a.getActivityId()!=null && activityRepository!=null)
+            activityRepository.lockById(a.getActivityId())
+                    .filter(parent -> parent.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+                    .orElseThrow(() -> new BizException(409,"关联活动不可用"));
         a.setStatus(Article.ArticleStatus.PENDING);
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);
         if (eventPublisher != null) {
             eventPublisher.publishEvent(new ArticleSubmittedEvent(
-                    a.getId(), a.getActivityId(), a.getTitle(), currentUserId));
+                    a.getId(), a.getActivityId(), a.getTitle(), currentUserId, a.getAuthorId()));
         }
     }
 
     @Transactional
-    public void review(Long id, boolean approved, String comment, Long reviewerId) {
+    public void review(Long id, boolean approved, String comment, Long reviewerId, Long expectedRevision) {
         Article a = getEntity(id);
+        if (a.getAuthorId()==null) throw new BizException(409,"请先核对稿件作者");
+        if (!ArticleReviewers.independent(a.getAuthorId(),reviewerId)) throw new BizException(403, "作者不能审核本人稿件");
+        if (!approved && (comment == null || comment.isBlank())) throw new BizException(400, "退回必须填写意见");
+        if (!java.util.Objects.equals(expectedRevision, a.getRevision())) throw new BizException(409, "稿件已变化，请重新查看");
         if (a.getStatus() != Article.ArticleStatus.PENDING) {
-            throw new BizException(2006, "仅待审核状态的推文可审核");
+            throw new BizException(409, "仅待审核状态的推文可审核");
         }
         a.setStatus(approved ? Article.ArticleStatus.APPROVED : Article.ArticleStatus.REJECTED);
         a.setReviewerId(reviewerId);
         a.setReviewComment(comment);
         a.setUpdatedAt(LocalDateTime.now());
         repository.save(a);
+        repository.flush();
         if (eventPublisher != null) {
             eventPublisher.publishEvent(new ArticleReviewedEvent(
                     a.getId(), a.getActivityId(), a.getTitle(), approved, comment, a.getAuthorId(), reviewerId));

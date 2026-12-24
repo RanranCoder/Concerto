@@ -87,7 +87,7 @@ public class ActivityController {
         } catch (IllegalArgumentException e) {
             throw new BizException(2009, "无效的目标状态: " + req.getStatus());
         }
-        service.changeStatus(id, target);
+        service.changeStatus(id, target, req.getExpectedRevision(), req.getOperationId());
         return Result.ok();
     }
 
@@ -96,6 +96,21 @@ public class ActivityController {
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         service.delete(id);
+        return Result.ok();
+    }
+
+    @PreAuthorize("hasAuthority('activity:transition') and hasAuthority('activity:view')")
+    @GetMapping("/{id}/closure-check")
+    public Result<Map<String,Object>> check(@PathVariable Long id) {
+        return Result.ok(service.closure(id));
+    }
+
+    public record Resolution(String decision, String reason) {}
+
+    @PreAuthorize("hasAuthority('activity:transition') and hasAuthority('activity:view')")
+    @PostMapping("/{id}/exceptions/{itemId}/resolve")
+    public Result<Void> resolve(@PathVariable Long id,@PathVariable Long itemId,@RequestBody Resolution request) {
+        service.resolve(id,itemId,request.decision(),request.reason());
         return Result.ok();
     }
 }

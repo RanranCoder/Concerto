@@ -28,6 +28,27 @@ import java.util.Map;
 @RequestMapping("/api/orgs")
 public class OrgController {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate db;
+
+    @PreAuthorize("hasAuthority('org:manage')")
+    @GetMapping("/current/closure-audit")
+    public Result<Map<String,Object>> closureAudit() {
+        Long org=com.pams.common.OrgContext.get();
+        if (org==null) throw new BizException(403,"组织不可用");
+        return Result.ok(db.queryForMap("""
+            SELECT (SELECT count(*) FROM activity_exception WHERE org_id=? AND status='OPEN') AS pending,
+                   (SELECT count(*) FROM activity_exception WHERE org_id=? AND status='RESOLVED') AS resolved,
+                   (SELECT count(*) FROM activity_exception WHERE org_id=? AND status='TRANSFERRED') AS transferred,
+                   (SELECT count(*) FROM member m WHERE org_id=? AND deleted=0 AND NOT EXISTS
+                      (SELECT 1 FROM member_account_link l WHERE l.member_id=m.id AND l.org_id=m.org_id AND l.source NOT LIKE 'void:%')) AS unlinked,
+                   (SELECT count(*) FROM credit_record WHERE org_id=? AND entry_status='ACTIVE' AND subject_key IS NULL) AS unverified,
+                   (SELECT count(*) FROM credit_reversal WHERE org_id=?) AS reversals,
+                   (SELECT count(*) FROM (SELECT member_id FROM party_stage WHERE org_id=? AND status='CURRENT'
+                      GROUP BY member_id HAVING count(*)>1) conflicts) AS conflicts
+            """,org,org,org,org,org,org,org));
+    }
+
     private final OrgService orgService;
     private final OrgRegisterRateLimiter rateLimiter;
 

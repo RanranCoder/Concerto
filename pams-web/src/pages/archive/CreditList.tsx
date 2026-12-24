@@ -1,19 +1,21 @@
+import { get, post } from '@/api/http'
 import FormSurface, { FormSection } from '@/components/form/FormSurface'
 import { RecordsNav } from '@/components/records/RecordsLayout'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   App,
   Button,
   Form,
   Input,
   InputNumber,
-  Popconfirm,
+  Modal,
+  Checkbox,
   Select,
   Space,
   Statistic,
 } from 'antd'
 import {
-  DeleteOutlined,
+
   PlusOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
@@ -25,12 +27,12 @@ import { useHasPerm } from '@/components/glass/RequireRole'
 import ActivityCreditModal from '@/components/credit/ActivityCreditModal'
 import {
   createCredit,
-  deleteCredit,
+
   listCredits,
   CREDIT_BASIS_OPTIONS,
   type CreditVO,
 } from '@/api/credit'
-import { listActivities, type ActivityVO } from '@/api/activity'
+import { creditSources, type CreditSource } from '@/api/credit'
 
 interface CreditFormValues {
   personName: string
@@ -44,23 +46,24 @@ interface CreditFormValues {
 
 export default function CreditList() {
   const { message } = App.useApp()
-  // 写操作按钮按权限码显隐（quality:add 加分 / quality:delete 删除），与后端 @PreAuthorize 同口径
+
   const hasPerm = useHasPerm()
   const canAdd = hasPerm('quality:add')
-  const canDelete = hasPerm('quality:delete')
+  const canBatch = hasPerm('quality:activity_add')
+  const [batch, setBatch] = useState<string>()
   const [data, setData] = useState<CreditVO[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(10)
-  const [activities, setActivities] = useState<ActivityVO[]>([])
+  const [activities, setActivities] = useState<CreditSource[]>([])
   const [addOpen, setAddOpen] = useState(false)
   const [activityCreditOpen, setActivityCreditOpen] = useState(false)
+  const [operation, setOperation] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<CreditFormValues>()
-  // 顶部总分值汇总：一次性拉当前搜索条件下全部记录求和（忽略分页，素拓记录量级小）
-  const [summaryRecords, setSummaryRecords] = useState<CreditVO[]>([])
+  const [summaryCreditTotal, setSummaryCreditTotal] = useState<number>()
   const [summaryCount, setSummaryCount] = useState(0)
 
   const fetchList = useCallback(() => {
@@ -82,33 +85,18 @@ export default function CreditList() {
 
   // 关联活动名映射（activityId → name）
   useEffect(() => {
-    listActivities({ size: 100 })
-      .then((res) => setActivities(res.records ?? []))
-      .catch(() => {
-        /* 无权限时留空，仅显示 #id */
-      })
-  }, [])
+    if (canAdd || canBatch) void creditSources().then(setActivities)
+  }, [canAdd, canBatch])
 
-  // 顶部汇总：总加分人次（当前筛选条件下的总数，忽略分页）/ 总分值
   const refreshSummary = useCallback(() => {
-    listCredits({ keyword: keyword || undefined, size: 1000 })
-      .then((res) => {
-        setSummaryRecords(res.records ?? [])
-        setSummaryCount(res.total)
-      })
-      .catch(() => {
-        /* http 拦截已提示 */
+    void get<{ entries: number; points: number }>('/credits/summary', { keyword })
+      .then(result => {
+        setSummaryCount(result.entries)
+        setSummaryCreditTotal(result.points)
       })
   }, [keyword])
 
-  useEffect(() => {
-    refreshSummary()
-  }, [refreshSummary])
-
-  const summaryCreditTotal = useMemo(
-    () => summaryRecords.reduce((s, c) => s + (c.credit ?? 0), 0),
-    [summaryRecords],
-  )
+  useEffect(() => { refreshSummary() }, [refreshSummary])
 
   const activityNameOf = (id: number | null): string => {
     if (id == null) return '-'
@@ -116,6 +104,7 @@ export default function CreditList() {
   }
 
   const openAdd = () => {
+    setOperation(crypto.randomUUID())
     form.resetFields()
     setAddOpen(true)
   }
@@ -125,6 +114,7 @@ export default function CreditList() {
     setSaving(true)
     try {
       await createCredit({
+        operationId: operation,
         personName: values.personName.trim(),
         studentNo: values.studentNo?.trim() || null,
         activityId: values.activityId ?? null,
@@ -142,17 +132,6 @@ export default function CreditList() {
       /* 校验失败或 http 拦截已提示 */
     } finally {
       setSaving(false)
-    }
-  }
-
-  const handleDelete = async (id: number) => {
-    try {
-      await deleteCredit(id)
-      message.success('已删除')
-      fetchList()
-      refreshSummary()
-    } catch {
-      /* http 拦截已提示 */
     }
   }
 
@@ -201,21 +180,9 @@ export default function CreditList() {
       title: '操作',
       key: 'action',
       align: 'right' as const,
-      width: 90,
-      // 无 quality:delete 权限时隐藏删除入口（与后端 @PreAuthorize 同口径）
-      render: (_: unknown, r: CreditVO) =>
-        canDelete ? (
-          <Popconfirm
-            title="确认删除该加分记录？"
-            onConfirm={() => handleDelete(r.id)}
-            okText="删除"
-            cancelText="取消"
-          >
-            <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-              删除
-            </Button>
-          </Popconfirm>
-        ) : null,
+      width: 104,
+      render: (_: unknown, r: CreditVO) => hasPerm('quality:view') &&
+        <Button type="link" onClick={() => setBatch(r.batchId ?? 'single-' + r.id)}>批次详情</Button>,
     },
   ]
 
@@ -224,23 +191,27 @@ export default function CreditList() {
       <PageHeader
         title="素拓加分"
         extra={
-          canAdd ? (
+          canAdd || canBatch ? (
             <Space>
-              <Button
+              {canBatch && <Button
                 icon={<ThunderboltOutlined />}
                 onClick={() => setActivityCreditOpen(true)}
               >
                 活动加分
-              </Button>
-              <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+              </Button>}
+              {canAdd && <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
                 新增加分
-              </Button>
+              </Button>}
             </Space>
           ) : null
         }
       />
       <RecordsNav section="archive" />
+      {hasPerm('quality:view') && <Input.Search style={{ maxWidth: 420 }} placeholder="按批次号查原账及已冲正明细"
+        enterButton="查回执" onSearch={value => { if (value.trim()) setBatch(value.trim()) }} />}
 
+      {batch && <Receipt batch={batch} close={() => setBatch(undefined)}
+        refresh={() => { fetchList(); refreshSummary() }} />}
       <ActivityCreditModal
         open={activityCreditOpen}
         onClose={() => setActivityCreditOpen(false)}
@@ -321,8 +292,8 @@ export default function CreditList() {
             >
               <Input maxLength={50} placeholder="素拓加分对象姓名" />
             </Form.Item>
-            <Form.Item name="studentNo" label="学号">
-              <Input maxLength={20} placeholder="选填" />
+            <Form.Item name="studentNo" label="学号" rules={[{ required: true, whitespace: true }]}>
+              <Input maxLength={20} placeholder="用于核对账号" />
             </Form.Item>
           </FormSection>
           <FormSection title="项目与分值">
@@ -374,4 +345,62 @@ export default function CreditList() {
       </FormSurface>
     </div>
   )
+}
+
+interface Entry {
+  id: number
+  person_name: string
+  credit: number
+  project: string
+  record_by: number
+  entry_status: string
+  reason?: string
+  actor_id?: number
+}
+
+function Receipt({ batch, close, refresh }: { batch: string; close: () => void; refresh: () => void }) {
+  const can = useHasPerm()
+  const [rows, setRows] = useState<Entry[]>([])
+  const [selected, select] = useState<number[]>([])
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [operationId, setOperation] = useState(() => crypto.randomUUID())
+  const url = '/credits/batches/' + encodeURIComponent(batch)
+  useEffect(() => { void get<Entry[]>(url).then(setRows).catch(close) }, [url])
+  const total = rows.reduce((sum, r) => sum + (selected.includes(r.id) ? Number(r.credit) : 0), 0)
+  async function reverse() {
+    if (busy) return
+    setBusy(true)
+    try {
+      await post(url + '/reversals', { recordIds: selected, reason, operationId })
+      refresh()
+      setRows(await get<Entry[]>(url))
+      select([])
+      setReason('')
+      setOperation(crypto.randomUUID())
+    } finally { setBusy(false) }
+  }
+  function download() {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ batch, rows }, null, 2)], { type: 'application/json' }))
+    a.download = 'credit-' + batch + '.json'
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+  return <Modal open title="批次详情" onCancel={close} onOk={reverse} confirmLoading={busy}
+    okText="确认冲正" okButtonProps={{ disabled: !selected.length || !reason.trim() }}>
+    <p>{batch}</p>
+    {rows.map(r => <div key={r.id}>
+      <Checkbox disabled={busy || !can('quality:reverse') || r.entry_status !== 'ACTIVE'}
+        checked={selected.includes(r.id)} onChange={e => select(e.target.checked ? [...selected, r.id] : selected.filter(id => id !== r.id))}>
+        #{r.id} {r.person_name} · {r.project} {r.credit} 分 · 经办人 #{r.record_by}
+        {r.reason && ` · 已冲正（#${r.actor_id}）${r.reason}`}
+      </Checkbox>
+    </div>)}
+    {can('quality:reverse') && <>
+      <p>将冲正 {selected.length} 笔，合计扣回 {total.toFixed(2)} 分。原始明细保留。</p>
+      <Input.TextArea placeholder="冲正原因" maxLength={500} value={reason} onChange={e => setReason(e.target.value)} />
+    </>}
+    <Button type="link" onClick={download} disabled={!rows.length}>下载明细</Button>
+  </Modal>
 }

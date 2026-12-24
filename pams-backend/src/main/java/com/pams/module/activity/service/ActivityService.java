@@ -153,7 +153,88 @@ public class ActivityService {
 
     @Transactional
     public void changeStatus(Long id, ActivityStatus target) {
-        Activity a = lockForChildWrite(id);
+        changeStatus(id,target,null,null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate db;
+
+    private long count(Activity a, String from) {
+        return db.queryForObject("SELECT count(*) FROM " + from,Long.class,a.getOrgId(),a.getId());
+    }
+
+    private Map<String,Long> blockers(Activity a) {
+        var rows = new java.util.LinkedHashMap<String,Long>();
+        rows.put("任务",count(a,"task WHERE org_id=? AND activity_id=? AND deleted=0 AND coalesce(status,'')<>'DONE'"));
+        rows.put("班次",count(a,"schedule WHERE org_id=? AND activity_id=? AND coalesce(status,'') NOT IN ('CANCELLED','ENDED')"));
+        rows.put("策划",count(a,"activity_plan WHERE org_id=? AND activity_id=? AND status='PENDING'"));
+        rows.put("稿件",count(a,"article WHERE org_id=? AND activity_id=? AND deleted=0 AND coalesce(status,'')<>'PUBLISHED'"));
+        rows.put("志愿审核",count(a,"volunteer_activity v JOIN volunteer_record r ON r.org_id=v.org_id AND r.volunteer_activity_id=v.id WHERE v.org_id=? AND v.activity_id=? AND r.status IN ('PENDING','RETURNED')"));
+        rows.put("团务记录",count(a,"youth_life WHERE org_id=? AND activity_id=? AND archived_at IS NULL"));
+        rows.values().removeIf(n -> n==0);
+        return rows;
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> closure(Long id) {
+        var a = repository.findById(id).orElseThrow(() -> new BizException(404,"活动不存在"));
+        var issues = blockers(a);
+        var items = db.queryForList("SELECT id,source_type,source_id,status,decision,owner_id FROM activity_exception WHERE org_id=? AND activity_id=? ORDER BY id",
+                a.getOrgId(),id);
+        return Map.of("allowed",issues.isEmpty() && a.getStatus()==ActivityStatus.FINISHED,"blockers",issues,
+                "warnings",java.util.List.of(),"items",items,"baseline",a.getRevision());
+    }
+
+    @Transactional
+    public void resolve(Long id,Long itemId,String decision,String reason) {
+        if (reason==null || reason.isBlank() || reason.length()>500 || decision==null) throw new BizException(400,"请填写核实决定和原因");
+        schedules.lockPublicationOrg();
+        var a = repository.lockById(id).filter(row -> row.getStatus()==ActivityStatus.ARCHIVED)
+                .orElseThrow(() -> new BizException(404,"归档活动不存在"));
+        var rows = db.queryForList("SELECT * FROM activity_exception WHERE org_id=? AND activity_id=? AND id=? FOR UPDATE",a.getOrgId(),id,itemId);
+        if (rows.isEmpty()) throw new BizException(404,"复核项不存在");
+        var row = rows.getFirst();
+        var actor = com.pams.module.agent.core.ToolContext.current(null,null);
+        boolean shift = "SHIFT".equals(row.get("source_type"));
+        if (shift && (!actor.hasPermission("schedule:manage") || !actor.hasPermission("attendance:manage")))
+            throw new BizException(403,"需要排班及考勤管理权限");
+        if (!shift && !actor.hasPermission("task:manage")) throw new BizException(403,"需要任务管理权限");
+        if (!shift && "TRANSFERRED".equals(row.get("status")) && "CLOSE".equals(decision)
+                && currentUserId().equals(row.get("owner_id"))) {
+            db.update("UPDATE activity_exception SET status='RESOLVED',decision='CLOSE',reason=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?",
+                    reason,a.getOrgId(),itemId);
+            db.update("INSERT INTO activity_event(org_id,activity_id,action,actor_id,operation_id,reason) VALUES(?,?,'TASK_HANDOFF',?,?,?)",
+                    a.getOrgId(),id,currentUserId(),"exception-"+itemId,row.get("reason"));
+            return;
+        }
+        if (!"OPEN".equals(row.get("status"))) {
+            if (decision.equals(row.get("decision")) && reason.equals(row.get("reason")) && currentUserId().equals(row.get("actor_id"))) return;
+            throw new BizException(409,"复核项已处理");
+        }
+        if (shift && ("SETTLE".equals(decision) || "CANCEL".equals(decision))) {
+            schedules.resolveArchivedShift(id,((Number)row.get("source_id")).longValue(),"SETTLE".equals(decision));
+        } else if (shift || !"TRANSFER".equals(decision)) throw new BizException(400,"不支持的处置决定");
+        db.update("UPDATE activity_exception SET status=?,decision=?,reason=?,actor_id=?,owner_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?",
+                shift?"RESOLVED":"TRANSFERRED",decision,reason,currentUserId(),currentUserId(),a.getOrgId(),itemId);
+    }
+
+    @Transactional
+    public void changeStatus(Long id, ActivityStatus target,Long expected,String operation) {
+        if (target==ActivityStatus.ARCHIVED) schedules.lockPublicationOrg();
+        Activity a = repository.lockById(id).orElseThrow(() -> new BizException(2001,"活动不存在"));
+        if (target==ActivityStatus.ARCHIVED) {
+            if (operation==null || operation.isBlank()) operation=java.util.UUID.randomUUID().toString();
+            var prior = db.queryForList("SELECT actor_id,activity_id FROM activity_event WHERE org_id=? AND action='ARCHIVE' AND operation_id=?",a.getOrgId(),operation);
+            if (!prior.isEmpty()) {
+                if (id.equals(prior.getFirst().get("activity_id")) && currentUserId().equals(prior.getFirst().get("actor_id"))
+                        && (expected==null || a.getRevision()==expected+1)) return;
+                throw new BizException(409,"操作号已使用");
+            }
+            if (a.getStatus()!=ActivityStatus.FINISHED || (expected!=null && !expected.equals(a.getRevision())) || !blockers(a).isEmpty())
+                throw new BizException(409,"活动已变化或仍有未结事项，请重新检查");
+            db.update("INSERT INTO activity_event(org_id,activity_id,action,from_status,to_status,actor_id,operation_id) VALUES(?,?,'ARCHIVE','FINISHED','ARCHIVED',?,?)",
+                    a.getOrgId(),id,currentUserId(),operation);
+        } else if (a.getStatus()==ActivityStatus.ARCHIVED) throw new BizException(409,"活动已归档");
         if (!a.getStatus().canGoTo(target)) {
             throw new BizException(2002, "活动状态不允许从 " + a.getStatus() + " 变更为 " + target);
         }
@@ -173,7 +254,7 @@ public class ActivityService {
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public Activity lockForChildWrite(Long id) {
-        return repository.lockById(id).orElseThrow(() -> new BizException(2001, "活动不存在"));
+        return repository.lockById(id).filter(a -> a.getStatus()!=ActivityStatus.ARCHIVED).orElseThrow(() -> new BizException(2001, "活动不存在"));
     }
 
     private void apply(Activity a, ActivityRequest req) {

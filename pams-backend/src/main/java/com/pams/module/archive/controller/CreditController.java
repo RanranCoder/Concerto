@@ -28,10 +28,27 @@ public class CreditController {
             @RequestParam(required = false) Long activityId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
+        var ctx=com.pams.module.agent.core.ToolContext.current(null,null);
+        if (!ctx.hasPermission("quality:view")) {
+            userId=ctx.getUserId();
+            if (userId==null) throw new BizException(403,"请先登录");
+        }
         return Result.ok(service.page(keyword, userId, activityId, page, size));
     }
 
-    /** 手动加分（含修改），需 quality:add 权限码；查询接口保持登录可见 */
+    @PreAuthorize("hasAuthority('quality:view')")
+    @GetMapping("/summary")
+    public Result<Map<String,Object>> summary(@RequestParam(required=false) String keyword) {
+        return Result.ok(service.summary(keyword));
+    }
+
+    @PreAuthorize("hasAuthority('quality:add') or hasAuthority('quality:activity_add')")
+    @GetMapping("/sources")
+    public Result<List<Map<String,Object>>> sources() {
+        return Result.ok(service.sources());
+    }
+
+    /** 手动加分，需 quality:add 权限码；查询接口保持登录可见 */
     @PreAuthorize("hasAuthority('quality:add')")
     @PostMapping
     public Result<CreditRecord> create(@Valid @RequestBody CreditRequest req,
@@ -39,42 +56,33 @@ public class CreditController {
         return Result.ok(service.create(current == null ? null : current.getId(), req));
     }
 
-    @PreAuthorize("hasAuthority('quality:add')")
-    @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @Valid @RequestBody CreditRequest req) {
-        service.update(id, req);
-        return Result.ok();
+    @PreAuthorize("hasAuthority('quality:reverse')")
+    @RequestMapping(value={"/{id}","/batch/{id}"},method={RequestMethod.PUT,RequestMethod.DELETE})
+    public Result<Void> legacy(@PathVariable String id) {
+        throw new BizException(409,"已入账明细请通过批次冲正并填写原因");
     }
 
-    @PreAuthorize("hasAuthority('quality:delete')")
-    @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        service.delete(id);
-        return Result.ok();
+    @PreAuthorize("hasAuthority('quality:activity_add')")
+    @PostMapping("/activity-batch/preview")
+    public Result<CreditService.Preview> preview(@RequestBody CreditService.Batch request) {
+        return Result.ok(service.preview(request));
     }
 
-    /** 活动批量加分，body {sourceActivityId, project, credit, remark, people:[{personName,studentNo}]} */
-    @PreAuthorize("hasAuthority('quality:add')")
+    @PreAuthorize("hasAuthority('quality:activity_add')")
     @PostMapping("/activity-batch")
-    public Result<Map<String, Integer>> activityBatch(@RequestBody Map<String, Object> body,
-                                                      @AuthenticationPrincipal LoginUser current) {
-        Object rawSource = body.get("sourceActivityId");
-        if (rawSource == null) throw new BizException(400, "sourceActivityId 不能为空");
-        Long sourceActivityId = Long.valueOf(rawSource.toString());
-        String project = body.get("project") == null ? null : body.get("project").toString();
-        java.math.BigDecimal credit = body.get("credit") == null
-                ? null : new java.math.BigDecimal(body.get("credit").toString());
-        String remark = body.get("remark") == null ? null : body.get("remark").toString();
-        @SuppressWarnings("unchecked")
-        List<Map<String, String>> people = (List<Map<String, String>>) body.get("people");
-        Long operatorId = current == null ? null : current.getId();
-        return Result.ok(service.batchAddFromActivity(sourceActivityId, project, credit, remark, people, operatorId));
+    public Result<CreditService.Receipt> confirm(@RequestBody CreditService.Batch request,@AuthenticationPrincipal LoginUser actor) {
+        return Result.ok(service.confirm(request,actor.getId()));
     }
 
-    /** 按批次撤回活动批量加分 */
-    @PreAuthorize("hasAuthority('quality:delete')")
-    @DeleteMapping("/batch/{batchId}")
-    public Result<Integer> batchRollback(@PathVariable String batchId) {
-        return Result.ok(service.batchRollback(batchId));
+    @PreAuthorize("hasAuthority('quality:view')")
+    @GetMapping("/batches/{id}")
+    public Result<List<Map<String,Object>>> details(@PathVariable String id) {
+        return Result.ok(service.details(id));
+    }
+
+    @PreAuthorize("hasAuthority('quality:reverse')")
+    @PostMapping("/batches/{id}/reversals")
+    public Result<Integer> reverse(@PathVariable String id,@RequestBody CreditService.Reversal request,@AuthenticationPrincipal LoginUser actor) {
+        return Result.ok(service.reverse(id,request,actor.getId()));
     }
 }

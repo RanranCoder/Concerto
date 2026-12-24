@@ -665,7 +665,7 @@ public class ActivityScheduleService {
     }
 
     /** Take the shared lock before any schedule lock or conflict read. */
-    void lockPublicationOrg() {
+    public void lockPublicationOrg() {
         organizations.findForUpdate(com.pams.common.OrgContext.getOrDefault())
                 .orElseThrow(() -> new BizException(404, "组织不存在"));
     }
@@ -700,6 +700,37 @@ public class ActivityScheduleService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelForActivityDeletion(Long activityId) {
         scheduleRepository.lockOpenActivitySchedules(activityId).forEach(this::cancelLocked);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void resolveArchivedShift(Long activityId, Long shiftId, boolean occurred) {
+        var shift = scheduleRepository.lockById(shiftId)
+                .filter(s -> activityId.equals(s.getActivityId()))
+                .filter(s -> Schedule.STATUS_PUBLISHED.equals(s.getStatus()) || Schedule.STATUS_DRAFT.equals(s.getStatus()))
+                .orElseThrow(() -> new BizException(409,"班次已变化"));
+        if (!occurred) {
+            cancelLocked(shift);
+            return;
+        }
+        var now = AttendanceWindow.now();
+        if (!Schedule.STATUS_PUBLISHED.equals(shift.getStatus()) || shift.getScheduleDate()==null
+                || shift.getEndTime()==null || shift.getStartTime()==null || !shift.getEndTime().isAfter(shift.getStartTime())
+                || now.isBefore(shift.getScheduleDate().atTime(shift.getEndTime())))
+            throw new BizException(409,"仅可补结已结束的发布班次");
+        settle(shift, now);
+    }
+
+    void settle(Schedule shift, java.time.LocalDateTime now) {
+        for (Attendance row : attendanceRepository.findByScheduleId(shift.getId())) {
+            if (!Attendance.SOURCE_AUTO.equals(row.getStatusSource())
+                    || !Attendance.STATUS_PENDING.equals(Attendance.normalizedStatus(row.getStatus()))) continue;
+            row.setStatus(Attendance.STATUS_ABSENT);
+            row.setRecordTime(now);
+            attendanceRepository.save(row);
+        }
+        shift.setStatus(Schedule.STATUS_ENDED);
+        shift.setUpdatedAt(now);
+        scheduleRepository.save(shift);
     }
 
     private void cancelLocked(Schedule s) {
@@ -857,7 +888,7 @@ public class ActivityScheduleService {
         validate(req.getScheduleDate() != null, "请选择日期");
         validate(req.getStartTime() != null && req.getEndTime() != null && req.getEndTime().isAfter(req.getStartTime()),
                 "请选择有效的班次起止时间");
-        activityRepository.lockById(req.getActivityId())
+        activityRepository.lockById(req.getActivityId()).filter(a -> a.getStatus() != ActivityStatus.ARCHIVED)
                 .orElseThrow(() -> new BizException(2001, "活动不存在"));
         Schedule s = new Schedule();
         s.setScheduleType(Schedule.TYPE_ACTIVITY);
@@ -928,7 +959,8 @@ public class ActivityScheduleService {
     boolean hasLiveActivity(Schedule s) {
         // Keep the schedule lock order: deletion holds the activity lock before waiting for schedules.
         return !Schedule.TYPE_ACTIVITY.equals(s.getScheduleType()) || s.getActivityId() == null
-                || activityRepository.existsById(s.getActivityId());
+                || activityRepository.findById(s.getActivityId())
+                        .filter(a -> a.getStatus() != ActivityStatus.ARCHIVED).isPresent();
     }
 
     private void requireLiveActivity(Schedule s) {

@@ -13,8 +13,7 @@ import com.pams.module.member.entity.MemberSession;
 import com.pams.module.member.event.MemberChangedEvent;
 import com.pams.module.member.repository.MemberRepository;
 import com.pams.module.member.repository.MemberSessionRepository;
-import com.pams.module.routine.repository.AttendanceRepository;
-import com.pams.module.routine.repository.SchedulePersonRepository;
+
 import com.pams.repository.DepartmentRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
@@ -35,8 +34,7 @@ public class MemberService {
     private final MemberSessionRepository sessionRepo;
     private final DepartmentRepository deptRepo;
     private final CreditRecordRepository creditRepo;
-    private final AttendanceRepository attRepo;
-    private final SchedulePersonRepository spRepo;
+
     /**
      * V27：成员变更事件 —— 供知识库增量重建。
      *
@@ -48,11 +46,10 @@ public class MemberService {
 
     public MemberService(MemberRepository memberRepo, MemberSessionRepository sessionRepo,
                          DepartmentRepository deptRepo, CreditRecordRepository creditRepo,
-                         AttendanceRepository attRepo, SchedulePersonRepository spRepo,
                          ApplicationEventPublisher eventPublisher) {
         this.memberRepo = memberRepo; this.sessionRepo = sessionRepo;
         this.deptRepo = deptRepo; this.creditRepo = creditRepo;
-        this.attRepo = attRepo; this.spRepo = spRepo;
+
         this.eventPublisher = eventPublisher;
     }
 
@@ -123,6 +120,10 @@ public class MemberService {
     public void update(Long id, MemberRequest req) {
         Member m = memberRepo.findById(id).orElseThrow(() -> new BizException(2805, "成员不存在"));
         validate(req);
+        if ((!java.util.Objects.equals(m.getSessionId(), req.sessionId())
+                || !java.util.Objects.equals(m.getStudentNo(),req.studentNo()==null?null:req.studentNo().trim()))
+                && memberRepo.linkCount(m.getOrgId(),id)>0)
+            throw new BizException(409,"已绑定账号，请先核对关联，跨届请另建名册记录");
         if (req.studentNo() != null && !req.studentNo().isBlank()
                 && memberRepo.existsBySessionIdAndStudentNoAndIdNot(req.sessionId(), req.studentNo().trim(), id)) {
             throw new BizException(2804, "该届别下学号已存在");
@@ -154,7 +155,9 @@ public class MemberService {
 
     @Transactional
     public int archive(Long sessionId) {
-        int n = memberRepo.archiveSession(sessionId, LocalDateTime.now());
+        var now = LocalDateTime.now();
+        int n = memberRepo.archiveSession(sessionId, now);
+        memberRepo.closeSessionLinks(com.pams.common.OrgContext.get(),sessionId,now);
         // 整届归档 = 大量成员同时变更 → 整源重建
         publishBulkChanged();
         return n;
@@ -174,11 +177,11 @@ public class MemberService {
 
     public MemberDetailVO detail(Long id) {
         Member m = memberRepo.findById(id).orElseThrow(() -> new BizException(2805, "成员不存在"));
-        String name = m.getName();
-        long scheduleCount = spRepo.countByPersonName(name);
-        long attendanceCount = attRepo.countByPersonName(name);
-        List<CreditRecord> credits = (m.getStudentNo() == null || m.getStudentNo().isBlank())
-                ? List.of() : creditRepo.findByStudentNoOrderByCreatedAtDesc(m.getStudentNo());
+        var history = memberRepo.history(m.getOrgId(), id, m.getSessionId());
+        if (history.isEmpty()) return new MemberDetailVO(toVO(m), null, null, null, List.of());
+        var scheduleCount = history.get().getScheduleCount();
+        var attendanceCount = history.get().getAttendanceCount();
+        var credits = creditRepo.termCredits(m.getOrgId(), id, m.getSessionId());
         BigDecimal total = credits.stream().map(c -> c.getCredit() == null ? BigDecimal.ZERO : c.getCredit())
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new MemberDetailVO(toVO(m), scheduleCount, attendanceCount, total,

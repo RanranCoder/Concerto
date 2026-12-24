@@ -180,13 +180,15 @@ public class NotificationEventListener {
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void handleArticleSubmitted(ArticleSubmittedEvent e) {
         String activityName = getActivityName(e.getActivityId());
-        // 推文提交审核 → 通知审核人（新媒体部长 + 老师/主任），排除提交人本人
-        Set<String> roles = new java.util.LinkedHashSet<>(Set.of("MEDIA_LEADER", "TEACHER", "DIRECTOR"));
-        userRepo.findById(e.getSubmitterId()).ifPresent(u -> roles.remove(u.getRole().getCode()));
-        broadcastToRoles(NotificationType.ARTICLE_SUBMITTED, "推文待审核",
-            "推文《" + e.getTitle() + "》（活动：" + activityName + "）已提交审核",
-            "ARTICLE", e.getArticleId(), e.getSubmitterId(), roles);
+        for (Long user : reviewers.recipients(e.getAuthorId())) {
+            notificationService.createAndSave(NotificationType.ARTICLE_SUBMITTED, "推文待审核",
+                    "推文《" + e.getTitle() + "》（活动：" + activityName + "）已提交审核",
+                    "ARTICLE", e.getArticleId(), e.getSubmitterId(), user, null, null);
+        }
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pams.module.content.service.ArticleReviewers reviewers;
 
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void handleArticleReviewed(ArticleReviewedEvent e) {

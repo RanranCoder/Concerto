@@ -49,6 +49,30 @@
 
 > 注解列统计 Controller 层的 `@PreAuthorize`。实际访问还取决于全局认证、组织归属和业务授权。
 
+### V87 业务闭环接口（2026-12-24）
+
+以下约定替代下方历史扫描中的对应条目。数据库迁移及验收见 [S0、S1 验收记录](Concerto-S0-S1验收记录.md)。
+
+| 方法 | 路径 | 说明 | 权限 |
+| --- | --- | --- | --- |
+| GET | /api/activities/{id}/closure-check | 归档阻塞数量、历史异常与 baseline | activity:view 和 activity:transition |
+| PUT | /api/activities/{id}/status | status、expectedRevision、operationId。归档事务内复算，旧客户端缺预览时仍完整检查 | activity:transition |
+| POST | /api/activities/{id}/exceptions/{itemId}/resolve | decision、reason。班次 SETTLE 或 CANCEL，任务 TRANSFER 后由接管人 CLOSE | 查看和推进活动，另需排班及考勤管理或任务管理 |
+| GET | /api/orgs/current/closure-audit | 本组织核对统计 | org:manage |
+| PUT | /api/party/members/{id}/stage | 按序流转并同步政治面貌 | party:manage |
+| POST | /api/party/members/{id}/stage-correction | 传当前 stageId 和 reason，按唯一当前历程纠正档案，保留前后值 | party:manage 和 party:stage_correct |
+| PUT | /api/articles/{id}/review | approved、expectedRevision，退回须填 comment。作者禁止自审，旧版本冲突返回 409 | article:review |
+| GET | /api/credits | 分页查询有效账。无查看权限的登录人只能查询本人 | 登录 |
+| GET | /api/credits/summary | 按 keyword 汇总有效人次与总分 | quality:view |
+| GET | /api/credits/sources | 本组织活动编号和名称 | quality:add 或 quality:activity_add |
+| POST | /api/credits | 手动加分，关联活动须满足同一签到资格且本场尚未入账 | quality:add |
+| POST | /api/credits/activity-batch/preview | 传 sourceActivityId、project、credit、可选 remark 及 sourceIds（签到编号）。首次省略编号查询全部候选。返回 items、allowed、blockers、warnings、baseline | quality:activity_add |
+| POST | /api/credits/activity-batch | 原样提交预览输入并附 baseline、operationId。返回 batchId、added、skipped、reviewCount。旧 people 清单须重做预览 | quality:activity_add |
+| GET | /api/credits/batches/{id} | 含已冲正明细、经办人、原因。历史无批号使用 single-明细编号 | quality:view |
+| POST | /api/credits/batches/{id}/reversals | 传 recordIds、reason、operationId，整笔冲正选中的明细。原 PUT /{id}、DELETE /{id} 和 DELETE /batch/{id} 停写，授权后也返回 409 | quality:reverse |
+
+手动加分传 personName、userId 或 studentNo、project、credit，可传 activityId、basis、remark、operationId。分数范围 0.01～99.99，最多两位小数。活动统一使用 PARTICIPATE 项目代码，project 为展示名称。所有新客户端为每次确认生成唯一操作号，网络重试复用原号，409 必须重新核对。
+
 ### 1.2 扩展功能接口
 
 - `PUT /api/orgs/current/packs/{code}` 切换当前组织的扩展功能，需要 `org:manage`。参见 [OrgController](../pams-backend/src/main/java/com/pams/module/org/controller/OrgController.java)。

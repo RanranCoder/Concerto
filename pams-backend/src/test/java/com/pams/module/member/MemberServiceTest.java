@@ -49,7 +49,7 @@ class MemberServiceTest {
         spRepo = mock(SchedulePersonRepository.class);
         // 第 7 个参数（事件发布器）传 null：本测试只验业务校验，不涉及知识库索引联动
         // （服务内部对 eventPublisher 做了空判断，与本项目其他服务同一约定）
-        service = new MemberService(memberRepo, sessionRepo, deptRepo, creditRepo, attRepo, spRepo, null);
+        service = new MemberService(memberRepo, sessionRepo, deptRepo, creditRepo, null);
     }
 
     @Test
@@ -120,16 +120,21 @@ class MemberServiceTest {
     }
 
     @Test
-    void detail_aggregatesCreditByNameAndStudentNo() {
+    void detail_usesVerifiedTermOnly() {
         Member m = new Member(); m.setId(9L); m.setSessionId(1L); m.setPosition("STAFF");
         m.setName("李想"); m.setStudentNo("2435101020101"); m.setStatus("ACTIVE");
         when(memberRepo.findById(9L)).thenReturn(Optional.of(m));
-        when(spRepo.countByPersonName("李想")).thenReturn(3L);
-        when(attRepo.countByPersonName("李想")).thenReturn(2L);
+        assertThat(service.detail(9L).scheduleCount()).isNull();
+        verify(spRepo, never()).countByPersonName(anyString());
+        verify(attRepo, never()).countByPersonName(anyString());
+        var counts = mock(MemberRepository.TermHistory.class);
+        when(counts.getScheduleCount()).thenReturn(3L);
+        when(counts.getAttendanceCount()).thenReturn(2L);
+        when(memberRepo.history(m.getOrgId(),9L,m.getSessionId())).thenReturn(Optional.of(counts));
         CreditRecord c = new CreditRecord();
         c.setProject("参加培训班"); c.setCredit(new BigDecimal("2.00"));
         c.setBasis("PARTICIPATE"); c.setRemark("合格"); c.setCreatedAt(LocalDateTime.now());
-        when(creditRepo.findByStudentNoOrderByCreatedAtDesc("2435101020101")).thenReturn(List.of(c));
+        when(creditRepo.termCredits(m.getOrgId(),9L,m.getSessionId())).thenReturn(List.of(c));
 
         var detail = service.detail(9L);
 

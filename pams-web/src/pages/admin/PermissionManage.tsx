@@ -682,6 +682,7 @@ export default function PermissionManage() {
                       label: '权限配置',
                       children: (
                         <>
+                          <Alert type="info" message="手动加分、活动批量加分和冲正须分别授权。原删除权限不能冲正。" />
                           {detail.actions?.reason && (
                             <Alert
                               type="info"

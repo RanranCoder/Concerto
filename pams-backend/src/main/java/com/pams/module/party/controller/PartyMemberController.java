@@ -101,4 +101,13 @@ public class PartyMemberController {
     public Result<List<PartyStage>> stages(@RequestParam Long memberId) {
         return Result.ok(service.stages(memberId));
     }
+
+    public record Correction(Long stageId,String reason) {}
+
+    @PreAuthorize("hasAuthority('party:stage_correct') and hasAuthority('party:manage')")
+    @PostMapping("/{id}/stage-correction")
+    public Result<Void> reconcile(@PathVariable Long id,@RequestBody Correction request,@AuthenticationPrincipal LoginUser user) {
+        service.reconcile(id,request.stageId(),request.reason(),user.getId());
+        return Result.ok();
+    }
 }

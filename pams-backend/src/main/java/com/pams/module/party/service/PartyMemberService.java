@@ -49,7 +49,7 @@ public class PartyMemberService {
      */
     @Transactional
     public void changeStage(Long memberId, String stage, String issueNo, String startDate, String endDate, String remark) {
-        PartyMember m = memberRepo.findById(memberId).orElseThrow(() -> new BizException(3001, "成员不存在"));
+        PartyMember m = memberRepo.lockById(memberId).orElseThrow(() -> new BizException(3001, "成员不存在"));
         PartyStageType target;
         try {
             target = PartyStageType.valueOf(stage);
@@ -57,6 +57,7 @@ public class PartyMemberService {
             throw new BizException(3008, "阶段不合法");
         }
         List<PartyStage> existing = stageRepo.findByMemberIdOrderByStartDateAsc(memberId);
+        verifyCurrent(m, existing);
         if (existing != null) {
             int maxOrdinal = existing.stream()
                     .filter(s -> s.getStage() != null)
@@ -74,6 +75,7 @@ public class PartyMemberService {
                 }
             }
         }
+        stageRepo.flush();
         PartyStage s = new PartyStage();
         s.setMemberId(memberId);
         s.setStage(target);
@@ -180,13 +182,17 @@ public class PartyMemberService {
 
     @Transactional
     public void update(Long id, PartyMemberRequest req) {
-        PartyMember m = memberRepo.findById(id).orElseThrow(() -> new BizException(3001, "成员不存在"));
+        PartyMember m = memberRepo.lockById(id).orElseThrow(() -> new BizException(3001, "成员不存在"));
+        var current = verifyCurrent(m, stageRepo.findByMemberIdOrderByStartDateAsc(id));
+        if (current != null && req.getPoliticalStatus() != null && !req.getPoliticalStatus().equals(m.getPoliticalStatus()))
+            throw new BizException(409, "当前发展阶段须通过流转或核对入口修改");
         // 与创建口径一致：学号查重，排除自身
         if (req.getStudentNo() != null && !req.getStudentNo().isBlank()
                 && memberRepo.existsByStudentNoAndIdNot(req.getStudentNo().trim(), id)) {
             throw new BizException(3002, "学号已存在");
         }
         apply(m, req);
+        if (current != null) m.setPoliticalStatus(current.getStage().label());
         m.setUpdatedAt(LocalDateTime.now());
         memberRepo.save(m);
     }
@@ -197,6 +203,35 @@ public class PartyMemberService {
         m.setDeleted(1);
         m.setUpdatedAt(LocalDateTime.now());
         memberRepo.save(m);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate db;
+
+    private PartyStage verifyCurrent(PartyMember member, List<PartyStage> stages) {
+        var current = stages.stream().filter(s -> STATUS_CURRENT.equals(s.getStatus())).toList();
+        if (current.size() > 1) throw new BizException(409, "多条当前阶段，须先核对历史");
+        if (current.isEmpty()) return null;
+        var stage = current.getFirst();
+        if (member.getPoliticalStatus() != null && !stage.getStage().label().equals(member.getPoliticalStatus()))
+            throw new BizException(409, "档案与当前发展阶段不符，请先核对");
+        return stage;
+    }
+
+    @Transactional
+    public void reconcile(Long id, Long expectedStage, String reason, Long actor) {
+        if (reason == null || reason.isBlank() || reason.length()>500) throw new BizException(400,"请填写核对原因");
+        var member = memberRepo.lockById(id).orElseThrow(() -> new BizException(404,"成员不存在"));
+        var current = stageRepo.findByMemberIdOrderByStartDateAsc(id).stream()
+                .filter(s -> STATUS_CURRENT.equals(s.getStatus())).toList();
+        if (current.size()!=1 || !current.getFirst().getId().equals(expectedStage))
+            throw new BizException(409,"当前阶段不唯一或已变化");
+        String label = current.getFirst().getStage().label();
+        if (label.equals(member.getPoliticalStatus())) return;
+        db.update("INSERT INTO party_stage_correction(org_id,member_id,stage_id,previous_status,corrected_status,actor_id,reason) VALUES(?,?,?,?,?,?,?)",
+                member.getOrgId(),id,expectedStage,member.getPoliticalStatus(),label,actor,reason);
+        member.setPoliticalStatus(label);
+        member.setUpdatedAt(LocalDateTime.now());
     }
 
     private void apply(PartyMember m, PartyMemberRequest req) {

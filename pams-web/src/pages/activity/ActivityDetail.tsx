@@ -1,3 +1,4 @@
+import ClosurePanel from './ClosurePanel'
 import FormSurface from '@/components/form/FormSurface'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -777,7 +778,9 @@ export default function ActivityDetail({
       })
   }, [detail?.tasks, deptNameById])
 
+  const [closing, setClosing] = useState(false)
   const handleStatusChange = async (target: string) => {
+    if (target === 'ARCHIVED') return setClosing(true)
     setChanging(true)
     try {
       await changeActivityStatus(activityId, target)
@@ -952,6 +955,9 @@ export default function ActivityDetail({
                 编辑
               </Button>
             )}
+            {closing && <ClosurePanel id={activityId} onClose={() => setClosing(false)} refresh={fetchDetail} />}
+            {activity?.status === 'ARCHIVED' && hasPerm('activity:transition') &&
+              <Button onClick={() => setClosing(true)}>归档复核</Button>}
             {previousStatus && hasPerm('activity:transition') && (
               <Popconfirm
                 title={`回退到「${ACTIVITY_STATUS_LABEL[previousStatus]}」？`}

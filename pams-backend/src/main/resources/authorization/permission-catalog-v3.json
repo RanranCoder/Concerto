@@ -1,6 +1,8 @@
 {
   "version": 3,
   "permissions": [
+    {"code":"quality:reverse","dependencies":["quality:view"],"description":"按明细全额冲正，保留原账。","risk":true},
+    {"code":"party:stage_correct","dependencies":["party:manage"],"description":"按当前发展阶段纠正档案身份。","risk":true},
     {"code":"party:sensitive:view","dependencies":["party:view"],"description":"读取本组织党务敏感字段，仍须持有当前领域包批次并通过来源记录权限。","risk":true},
     {
       "code": "activity:view",
@@ -163,7 +165,7 @@
       "dependencies": [
         "quality:view"
       ],
-      "description": "删除本组织素拓加分记录。",
+      "description": "旧版删除入口已停用，纠错需单独授予素拓冲正。",
       "risk": true
     },
     {

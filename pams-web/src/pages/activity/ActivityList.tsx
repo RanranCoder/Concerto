@@ -1,3 +1,4 @@
+import ClosurePanel from './ClosurePanel'
 import ActivityEditorDrawer from './ActivityEditorDrawer'
 import '@/styles/activity-v6.css'
 import { useEffect, useRef, useState } from 'react'
@@ -174,9 +175,11 @@ export default function ActivityList() {
     setModalOpen(true)
   }
 
+  const [closing, setClosing] = useState<number>()
   const handleAdvance = async (record: ActivityVO) => {
     const next = NEXT_STATUS[record.status]
     if (!next) return
+    if (next === 'ARCHIVED') return setClosing(record.id)
     try {
       await changeActivityStatus(record.id, next)
       message.success(`已推进到「${ACTIVITY_STATUS_LABEL[next]}」`)
@@ -369,7 +372,7 @@ export default function ActivityList() {
             label: `推进至${ACTIVITY_STATUS_LABEL[NEXT_STATUS[r.status]]}`,
           })
         }
-        if (hasPerm('activity:delete')) {
+        if (hasPerm('activity:delete') && r.status !== 'ARCHIVED') {
           items.push({
             key: 'delete',
             icon: <DeleteOutlined />,
@@ -427,6 +430,7 @@ export default function ActivityList() {
 
   return (
     <div className="activity-list-page">
+      {closing && <ClosurePanel id={closing} onClose={() => setClosing(undefined)} refresh={() => { fetchList(); void refreshSummary() }} />}
       <PageHeader
         title="活动管理"
         extra={

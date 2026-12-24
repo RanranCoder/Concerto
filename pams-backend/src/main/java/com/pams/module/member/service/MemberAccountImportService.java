@@ -117,6 +117,12 @@ public class MemberAccountImportService {
             u.setPassword(encoder.encode(newToken())); u.setStatus(0); u.setDeleted(0L);
             u.setCreatedAt(LocalDateTime.now()); u.setUpdatedAt(LocalDateTime.now());
             users.saveAndFlush(u);
+            int linked = db.update("""
+                INSERT INTO member_account_link(org_id,member_id,user_id,session_id,valid_from,source,verified_by)
+                SELECT org_id,id,?,session_id,CURRENT_TIMESTAMP,?,? FROM member WHERE org_id=? AND id=?
+                  AND NOT EXISTS (SELECT 1 FROM member_account_link WHERE org_id=? AND member_id=? AND valid_to IS NULL)
+                """,u.getId(),id,authority.actorId(),authority.orgId(),row.memberId(),authority.orgId(),row.memberId());
+            if (linked != 1) throw new BizException(409, "名册关联已变化，请重新核对");
             ids.add(u.getId());
             db.update("INSERT INTO member_account_credential(user_id,batch_id,org_id,pending_password_hash) VALUES(?,?,?,?)",
                 u.getId(), id, authority.orgId(), u.getPassword());

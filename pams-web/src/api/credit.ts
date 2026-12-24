@@ -1,4 +1,4 @@
-import { get, post, put, del } from './http'
+import { get, post } from './http'
 import type { PageResult } from './types'
 
 export interface CreditVO {
@@ -19,6 +19,7 @@ export interface CreditVO {
 }
 
 export interface CreditSave {
+  operationId?: string
   userId?: number | null
   personName: string
   studentNo?: string | null
@@ -38,24 +39,30 @@ export const CREDIT_BASIS_OPTIONS = [
 export const listCredits = (params: { keyword?: string; page?: number; size?: number }) =>
   get<PageResult<CreditVO>>('/credits', params)
 export const createCredit = (data: CreditSave) => post<CreditVO>('/credits', data)
-export const updateCredit = (id: number, data: CreditSave) => put<void>(`/credits/${id}`, data)
-export const deleteCredit = (id: number) => del<void>(`/credits/${id}`)
 
-/** 活动批量加分 payload */
-export interface ActivityBatchCreditPayload {
+export interface Candidate {
+  sourceId: number
+  personName?: string
+  studentNo?: string
+  status: 'ELIGIBLE' | 'SKIP' | 'REVIEW'
+  reason: string
+}
+export interface BatchPreview {
+  items: Candidate[]
+  baseline: string
+  allowed: boolean
+}
+export interface BatchRequest {
   sourceActivityId: number
-  project: string
   credit: number
-  remark: string | null
-  people: { personName: string; studentNo?: string | null }[]
+  project: string
+  sourceIds?: number[]
+  baseline?: string
+  operationId?: string
 }
+export const previewBatch = (data: BatchRequest) => post<BatchPreview>('/credits/activity-batch/preview', data)
+export const activityBatchCredit = (data: BatchRequest) =>
+  post<{ batchId: string; added: number; skipped: number; reviewCount: number }>('/credits/activity-batch', data)
 
-/** 活动批量加分结果 */
-export interface ActivityBatchCreditResult {
-  added: number
-  skipped: number
-}
-
-export const activityBatchCredit = (data: ActivityBatchCreditPayload) =>
-  post<ActivityBatchCreditResult>('/credits/activity-batch', data)
-export const batchRollbackCredit = (batchId: string) => del<number>(`/credits/batch/${batchId}`)
+export type CreditSource = { id: number; name: string }
+export const creditSources = () => get<CreditSource[]>('/credits/sources')

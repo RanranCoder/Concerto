@@ -11,6 +11,11 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler({org.springframework.dao.OptimisticLockingFailureException.class, jakarta.persistence.OptimisticLockException.class})
+    public ResponseEntity<Result<Void>> conflict() {
+        return ResponseEntity.status(409).body(Result.fail(409, "记录已变化，请刷新后重试"));
+    }
+
     @ExceptionHandler(BizException.class)
     public ResponseEntity<Result<Void>> handleBiz(BizException e) {
         int status = java.util.Set.of(401,403,404,409,429,503).contains(e.getCode()) ? e.getCode() : 400;

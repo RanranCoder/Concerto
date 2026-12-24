@@ -25,15 +25,23 @@ class CreditServiceTest {
     @BeforeEach
     void setup() {
         repo = mock(CreditRecordRepository.class);
-        service = new CreditService(repo);
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        com.pams.common.OrgContext.set(1L);
+        when(jdbc.queryForList(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("2024001"))).thenReturn(java.util.List.of(
+                java.util.Map.of("id",7L,"student_no","2024001","real_name","张三")));
+        service = new CreditService(repo, jdbc);
     }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearOrg() { com.pams.common.OrgContext.clear(); }
 
     private CreditRequest req(BigDecimal credit) {
         CreditRequest r = new CreditRequest();
-        r.setUserId(7L);
+
         r.setPersonName("张三");
         r.setStudentNo("2024001");
-        r.setActivityId(3L);
+
         r.setProject("志愿服务");
         r.setCredit(credit);
         r.setBasis("PARTICIPATE");
@@ -70,26 +78,11 @@ class CreditServiceTest {
     }
 
     @Test
-    void create_roundsHalfUpOnThirdDecimal() {
-        when(repo.save(any(CreditRecord.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        CreditRecord saved = service.create(99L, req(new BigDecimal("1.235")));
-
-        assertThat(saved.getCredit()).isEqualByComparingTo(new BigDecimal("1.24"));
-    }
-
-    @Test
-    void update_overwritesExistingRecord() {
-        CreditRecord existing = new CreditRecord();
-        existing.setId(5L);
-        existing.setPersonName("李四");
-        existing.setCredit(new BigDecimal("1.00"));
-        when(repo.findById(5L)).thenReturn(Optional.of(existing));
-
-        service.update(5L, req(new BigDecimal("2.00")));
-
-        assertThat(existing.getCredit()).isEqualByComparingTo(new BigDecimal("2.00"));
-        assertThat(existing.getPersonName()).isEqualTo("张三");
-        assertThat(existing.getActivityId()).isEqualTo(3L);
+    void rejectsExcessPrecisionAndNonPositiveValues() {
+        for (var value : java.util.List.of("1.235","0","-1","100")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(99L,req(new BigDecimal(value))))
+                    .isInstanceOf(com.pams.common.BizException.class);
+        }
+        org.mockito.Mockito.verifyNoInteractions(repo);
     }
 }

@@ -15,6 +15,8 @@ public class Activity implements OrgScoped {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+    @Version
+    private Long revision = 0L;
     private String name;
     private String theme;
     private String type;

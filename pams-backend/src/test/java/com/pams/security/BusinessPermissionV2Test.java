@@ -456,4 +456,58 @@ class BusinessPermissionV2Test {
     db.update("UPDATE sys_user SET org_id=? WHERE id=?", org, uid);
     call("GET", "/api/users/" + uid + "/effective-permissions", null, 404);
   }
+
+  @Test
+  void creditPermissionMatrixDoesNotGrantImplicitBatchAccess() throws Exception {
+    String owner = token;
+    for (int mask = 0; mask < 4; mask++) {
+      token = owner;
+      long id = activity();
+      var grants = new java.util.ArrayList<String>();
+      grants.add("quality:view");
+      boolean single = (mask & 1) != 0;
+      boolean batch = (mask & 2) != 0;
+      if (single) grants.add("quality:add");
+      if (batch) grants.add("quality:activity_add");
+      long actor = user(role(grants.toArray(String[]::new)));
+      var data = Map.of("sourceActivityId", id, "project", "测试", "credit", 1);
+      call("POST", "/api/credits/activity-batch/preview", data, batch ? 200 : 403);
+      call("POST", "/api/credits/activity-batch", data, batch ? 409 : 403);
+      call("POST", "/api/credits", Map.of("personName", "同名成员", "userId",actor,"project","测试","credit",1),single ? 200 : 403);
+      entities.flush();
+      assertThat(db.queryForObject("SELECT count(*) FROM credit_record WHERE record_by=?",Integer.class,actor))
+          .isEqualTo(single ? 1 : 0);
+    }
+  }
+
+  @Test
+  void closureBlocksLegacyWriteWithoutLoggingSuccess() throws Exception {
+    long id=activity();
+    db.update("UPDATE activity SET status='FINISHED' WHERE id=?",id);
+    entities.clear();
+    String path="/api/activities/"+id;
+    var preview=call("GET",path+"/closure-check",null,200);
+    assertThat(preview.path("allowed").asBoolean()).isTrue();
+    db.update("INSERT INTO task(org_id,activity_id,name,status,deleted) VALUES(1,?,'未完成','TODO',0)",id);
+    call("PUT",path+"/status",Map.of("status","ARCHIVED"),409);
+    assertThat(db.queryForObject("SELECT count(*) FROM activity_event WHERE activity_id=?",Integer.class,id)).isZero();
+  }
+
+  @Test
+  void archiveReceiptAndCreditReceiptsSurviveRetries() throws Exception {
+    long id=activity();
+    db.update("UPDATE activity SET status='FINISHED' WHERE id=?",id);
+    entities.clear();
+    var request=Map.of("status","ARCHIVED","expectedRevision",0,"operationId",UUID.randomUUID().toString());
+    for (int i=0;i<2;i++) {
+      call("PUT","/api/activities/"+id+"/status",request,200);
+      entities.flush();
+    }
+    assertThat(db.queryForObject("SELECT count(*) FROM activity_event WHERE activity_id=?",Integer.class,id)).isOne();
+    var user=db.queryForMap("SELECT id,real_name FROM sys_user WHERE username='teacher'");
+    var single=Map.of("userId",user.get("id"),"personName",user.get("real_name"),"project","测试","credit",1,"operationId",UUID.randomUUID().toString());
+    var record=call("POST","/api/credits",single,200);
+    assertThat(call("POST","/api/credits",single,200).path("id")).isEqualTo(record.path("id"));
+    assertThat(call("GET","/api/credits/summary",null,200).path("points").asDouble()).isPositive();
+  }
 }

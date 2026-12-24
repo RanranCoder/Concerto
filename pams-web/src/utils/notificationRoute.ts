@@ -6,7 +6,7 @@ export function notificationRoute(n: { entityType: string | null; entityId: numb
   if (n.entityType === 'ORG_DIGEST') return '/notifications'
   if (n.entityType === 'MAINTENANCE') return '/notifications?view=operations'
   if (n.entityType === 'ACCOUNT_IMPORT') return useAuthStore.getState().user?.permissions?.includes('member:view') ? '/members' : null
-  if (['QUALITY', 'QUALITY_DELETE'].includes(n.entityType)) return '/archive/credits'
+  if (['QUALITY', 'QUALITY_BATCH', 'QUALITY_DELETE'].includes(n.entityType)) return '/archive/credits'
   if (n.entityType === 'MEMBER_IMPORT') return '/members'
   if (n.entityType === 'SCHEDULE_IMPORT') return '/routine/free-schedules'
   if (n.entityType.startsWith('PARTY_')) {

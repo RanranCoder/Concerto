@@ -82,6 +82,8 @@ public class PlanService {
         Activity a=activityRepository.lockById(activityId).orElseThrow(() -> new BizException(2001,"关联的活动不存在"));
         if (ctx.getLoginUser()==null || !Objects.equals(a.getOrgId(),ctx.getLoginUser().getOrgId()))
             throw new BizException(403,"活动不可见");
+        if (a.getStatus() == com.pams.module.activity.entity.ActivityStatus.ARCHIVED)
+            throw new BizException(409,"活动已归档");
         return a;
     }
     private ActivityPlan writable(Long id) {

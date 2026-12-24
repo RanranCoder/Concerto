@@ -30,6 +30,14 @@ public class PendingWorkService {
     var live=auth.business(uid);
     java.util.function.Predicate<String> can=p->ctx.hasPermission(p) && live.contains(p);
     List<Item> items=new ArrayList<>();
+    if(can.test("activity:view") && can.test("activity:transition")) items.addAll(db.query("""
+      SELECT e.id,e.activity_id,e.source_type,e.status,a.name FROM activity_exception e
+      JOIN activity a ON a.id=e.activity_id AND a.org_id=e.org_id
+      WHERE e.org_id=? AND a.deleted=0 AND a.status='ARCHIVED' AND e.status IN ('OPEN','TRANSFERRED')
+        AND (e.owner_id=? OR (e.owner_id IS NULL AND e.status='OPEN'))
+      """,(r,n)->new Item("EXCEPTION:"+r.getLong("id"),"ARCHIVE_REVIEW","ACTIVITY",r.getLong("activity_id"),
+          r.getLong("activity_id"),r.getString("name"),"SHIFT".equals(r.getString("source_type"))?"核实归档班次":"跟进归档任务",
+          null,false,null,null),org,uid));
     if(can.test("task:view")) items.addAll(db.query("SELECT t.* FROM task t JOIN activity a ON a.id=t.activity_id AND a.org_id=t.org_id "
       +"WHERE t.org_id=? AND t.assignee_user_id=? AND t.deleted=0 AND a.deleted=0 AND a.status<>'ARCHIVED' "
       +"AND t.status<>'DONE' AND COALESCE(t.progress,0)<100",(r,n)->{

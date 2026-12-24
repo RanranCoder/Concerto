@@ -28,9 +28,10 @@ class ArticleServiceTest {
     void review_approve_moves_to_approved() {
         Article a = new Article();
         a.setId(1L);
+        a.setAuthorId(7L);
         a.setStatus(Article.ArticleStatus.PENDING);
         when(repo.findById(1L)).thenReturn(Optional.of(a));
-        service.review(1L, true, "ok", 100L);
+        service.review(1L, true, "ok", 100L, 0L);
         assertThat(a.getStatus()).isEqualTo(Article.ArticleStatus.APPROVED);
         assertThat(a.getReviewerId()).isEqualTo(100L);
         assertThat(a.getReviewComment()).isEqualTo("ok");
@@ -42,9 +43,10 @@ class ArticleServiceTest {
     void review_reject_moves_to_rejected() {
         Article a = new Article();
         a.setId(2L);
+        a.setAuthorId(7L);
         a.setStatus(Article.ArticleStatus.PENDING);
         when(repo.findById(2L)).thenReturn(Optional.of(a));
-        service.review(2L, false, "改标题", 100L);
+        service.review(2L, false, "改标题", 100L, 0L);
         assertThat(a.getStatus()).isEqualTo(Article.ArticleStatus.REJECTED);
         assertThat(a.getReviewComment()).isEqualTo("改标题");
     }
@@ -116,7 +118,7 @@ class ArticleServiceTest {
     @Test
     void review_missing_throws() {
         when(repo.findById(9L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.review(9L, true, "x", 100L))
+        assertThatThrownBy(() -> service.review(9L, true, "x", 100L, 0L))
                 .isInstanceOf(BizException.class);
         verify(repo, never()).save(any());
     }
@@ -178,5 +180,17 @@ class ArticleServiceTest {
         req.setWxUrl("https://mp.weixin.qq.com/s/abc");
         assertThatThrownBy(() -> service.publish(14L, req, 99L, false))
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void rejectsSelfReviewStaleRevisionAndMissingReason() {
+        Article a = new Article();
+        a.setAuthorId(7L);
+        a.setStatus(Article.ArticleStatus.PENDING);
+        when(repo.findById(1L)).thenReturn(Optional.of(a));
+        assertThatThrownBy(() -> service.review(1L,true,null,7L,0L)).hasMessageContaining("作者");
+        assertThatThrownBy(() -> service.review(1L,true,null,8L,1L)).hasMessageContaining("变化");
+        assertThatThrownBy(() -> service.review(1L,false," ",8L,0L)).hasMessageContaining("意见");
+        assertThat(a.getStatus()).isEqualTo(Article.ArticleStatus.PENDING);
     }
 }

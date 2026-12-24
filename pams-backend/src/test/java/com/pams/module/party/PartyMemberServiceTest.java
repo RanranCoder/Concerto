@@ -36,7 +36,7 @@ class PartyMemberServiceTest {
         PartyMember m = new PartyMember();
         m.setId(1L);
         m.setPoliticalStatus("共青团员");
-        when(memberRepo.findById(1L)).thenReturn(Optional.of(m));
+        when(memberRepo.lockById(1L)).thenReturn(Optional.of(m));
 
         service.changeStage(1L, "ACTIVE", "40", "2026-01-01", null, null);
 
@@ -47,7 +47,7 @@ class PartyMemberServiceTest {
 
     @Test
     void changeStage_unknownMember_throws() {
-        when(memberRepo.findById(9L)).thenReturn(Optional.empty());
+        when(memberRepo.lockById(9L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.changeStage(9L, "ACTIVE", "40", null, null, null))
                 .isInstanceOf(BizException.class);
     }
@@ -56,7 +56,7 @@ class PartyMemberServiceTest {
     void changeStage_invalidStage_throwsBiz() {
         PartyMember m = new PartyMember();
         m.setId(1L);
-        when(memberRepo.findById(1L)).thenReturn(Optional.of(m));
+        when(memberRepo.lockById(1L)).thenReturn(Optional.of(m));
         when(stageRepo.findByMemberIdOrderByStartDateAsc(1L)).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.changeStage(1L, "NOT_A_STAGE", "40", null, null, null))
@@ -68,7 +68,7 @@ class PartyMemberServiceTest {
     void changeStage_outOfOrder_throws() {
         PartyMember m = new PartyMember();
         m.setId(1L);
-        when(memberRepo.findById(1L)).thenReturn(Optional.of(m));
+        when(memberRepo.lockById(1L)).thenReturn(Optional.of(m));
         PartyStage current = new PartyStage();
         current.setId(10L);
         current.setMemberId(1L);
@@ -86,7 +86,7 @@ class PartyMemberServiceTest {
         PartyMember m = new PartyMember();
         m.setId(1L);
         m.setPoliticalStatus("入党积极分子");
-        when(memberRepo.findById(1L)).thenReturn(Optional.of(m));
+        when(memberRepo.lockById(1L)).thenReturn(Optional.of(m));
         PartyStage old = new PartyStage();
         old.setId(10L);
         old.setMemberId(1L);
@@ -105,7 +105,7 @@ class PartyMemberServiceTest {
     void update_rejectsDuplicateStudentNo() {
         PartyMember m = new PartyMember();
         m.setId(1L);
-        when(memberRepo.findById(1L)).thenReturn(Optional.of(m));
+        when(memberRepo.lockById(1L)).thenReturn(Optional.of(m));
         PartyMemberRequest req = new PartyMemberRequest();
         req.setStudentNo("2026001");
         when(memberRepo.existsByStudentNoAndIdNot("2026001", 1L)).thenReturn(true);
@@ -119,7 +119,7 @@ class PartyMemberServiceTest {
     void update_allowsOwnStudentNo() {
         PartyMember m = new PartyMember();
         m.setId(1L);
-        when(memberRepo.findById(1L)).thenReturn(Optional.of(m));
+        when(memberRepo.lockById(1L)).thenReturn(Optional.of(m));
         PartyMemberRequest req = new PartyMemberRequest();
         req.setName("张三");
         req.setStudentNo("2026001");

@@ -52,9 +52,9 @@ export interface MemberStats { total: number; byDept: NameCount[]; byPosition: N
 export interface MemberCredit { id: number; project: string; credit: number; basis: string | null; remark: string | null; createdAt: string }
 export interface MemberDetail {
   member: MemberVO
-  scheduleCount: number
-  attendanceCount: number
-  totalCredit: number
+  scheduleCount: number | null
+  attendanceCount: number | null
+  totalCredit: number | null
   credits: MemberCredit[]
 }
 export interface UnregisteredMember {

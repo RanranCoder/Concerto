@@ -3,6 +3,7 @@ import type { PageResult } from './types'
 
 export interface ArticleVO {
   id: number
+  reviewerAvailable?: boolean
   revision?: number | null
   title: string
   summary: string
@@ -67,8 +68,8 @@ export const getArticle = (id: number) => get<ArticleVO>(`/articles/${id}`)
 export const createArticle = (data: ArticleSave) => post<number>('/articles', data)
 export const updateArticle = (id: number, data: ArticleSave) => put<void>(`/articles/${id}`, data)
 export const submitArticle = (id: number) => put<void>(`/articles/${id}/submit`)
-export const reviewArticle = (id: number, approved: boolean, comment?: string) =>
-  put<void>(`/articles/${id}/review`, { approved, comment })
+export const reviewArticle = (id: number, approved: boolean, comment?: string, expectedRevision?: number | null) =>
+  put<void>(`/articles/${id}/review`, { approved, comment, expectedRevision })
 export const publishArticle = (id: number, data: { wxUrl: string }) =>
   put<void>(`/articles/${id}/publish`, data)
 export const updateArticleStats = (id: number, data: { readCount: number; likeCount: number }) =>

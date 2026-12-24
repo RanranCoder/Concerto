@@ -67,11 +67,11 @@ class BusinessNoticeTest {
     assertThat(db.queryForList("SELECT r.user_id FROM notification_outbox_recipient r JOIN notification_outbox o ON o.id=r.outbox_id WHERE o.message_id=?",Long.class,message)).containsExactly(owner);
   }
   @Test void realBusinessHooksKeepSensitiveDetailsOutOfNotifications() {
-    var req=new CreditRequest();req.setPersonName("隐私姓名甲");req.setStudentNo("私密学号");req.setProject("敏感项目");req.setCredit(new java.math.BigDecimal("1.25"));
+    var req=new CreditRequest();req.setUserId(owner);req.setPersonName(db.queryForObject("SELECT real_name FROM sys_user WHERE id=?",String.class,owner));req.setProject("敏感项目");req.setCredit(new java.math.BigDecimal("1.25"));
     tx.executeWithoutResult(s->creditIds.add(credits.create(owner,req).getId()));
     var roster=new PartyRosterRequest();roster.setRosterType("ACTIVE");roster.setName("隐私姓名乙");roster.setRemark("家庭与考察详情");
     tx.executeWithoutResult(s->rosterIds.add(party.createRoster(roster)));
-    assertThat(db.queryForList("SELECT content FROM notification WHERE type IN ('QUALITY_SUMMARY','PARTY_SUMMARY')",String.class)).allSatisfy(c->assertThat(c).doesNotContain("隐私姓名","私密学号","敏感项目","家庭与考察详情"));
+    assertThat(db.queryForList("SELECT content FROM notification WHERE type IN ('QUALITY_SUMMARY','PARTY_SUMMARY')",String.class)).allSatisfy(c->assertThat(c).doesNotContain(req.getPersonName(),"隐私姓名","私密学号","敏感项目","家庭与考察详情"));
   }
   @Test void incidentAggregationSurvivesBusinessRollbackWithoutUsingTheOutbox() {
     long before=count();long initial=db.queryForObject("SELECT COALESCE(SUM(occurrences),0) FROM notification_incident WHERE org_id=1 AND category='KB_INDEX_FAILURE'",Long.class);

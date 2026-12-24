@@ -14,7 +14,8 @@ import org.springframework.transaction.support.*;
 public class BusinessNoticeService {
   public enum Domain {
     QUALITY("素拓记录","quality:view","quality:add",false),
-    QUALITY_DELETE("素拓记录","quality:view","quality:delete",false),
+    QUALITY_BATCH("素拓记录","quality:view","quality:activity_add",false),
+    QUALITY_DELETE("素拓记录","quality:view","quality:reverse",false),
     PARTY_STAGE("党务阶段","party:view","party:manage",false),
     PARTY_RECORD("党务台账","party:view","party:entry",false),
     PARTY_LETTER("党务函调","party:view","party:letter",false),

@@ -8,6 +8,7 @@ import ExtensionSettings from './ExtensionSettings'
 import PageHeader from '@/components/glass/PageHeader'
 import FormSurface from '@/components/form/FormSurface'
 import { InfoList, LoadError, Panel, RelatedLink, StatusTag } from '@/components/admin/AdminSurface'
+import { get } from '@/api/http'
 import { getSystemInfo, type SystemInfoVO } from '@/api/system'
 import { getCurrentOrg, type OrgInfo } from '@/api/org'
 import { kbStats, type KnowledgeStatsVO } from '@/api/knowledge'
@@ -91,9 +92,27 @@ export default function Settings() {
       {tab === 'diagnostics' && <>
         <Panel title="文件存储" description="只读展示服务端配置。"><InfoList items={[{label: '上传目录', value: info?.uploadDir ? <Typography.Text copyable={{text: info.uploadDir}}>{info.uploadDir}</Typography.Text> : '未提供'}, {label: '目录来源', value: '部署环境配置'}, {label: '可用空间', value: '未提供监测数据'}, {label: '读写验证', value: '未执行文件读写测试'}]} /><p className="admin-note">目录路径不等于读写正常。如需调整目录，请由部署维护人员修改服务配置。</p></Panel>
         <Panel title="连接诊断" description={'最近检查 ' + (checkedAt || '—')} extra={<Button onClick={reload} loading={loading}>运行诊断</Button>}><div className="admin-diagnostic-row"><div><strong>系统信息</strong><small>应用版本与上传目录配置</small></div><StatusTag tone={info ? 'success' : 'warning'}>{info ? '可读取' : loading ? '检查中' : '读取失败'}</StatusTag></div><div className="admin-diagnostic-row"><div><strong>基础健康检查</strong><small>应用能够返回健康响应</small></div>{health}</div><div className="admin-diagnostic-row"><div><strong>数据库、磁盘与备份</strong><small>当前接口未提供专项监测</small></div><StatusTag>未检测</StatusTag></div><p className="admin-note">基础健康正常仅表明应用可响应，不能代替数据库、磁盘和备份检查。</p></Panel>
+        {user?.permissions.includes('org:manage') && <ClosureAudit />}
         <Panel title="维护入口">{links}</Panel>
       </>}
     </div></div>
     <FormSurface title={aiDirty ? '放弃未保存的 AI 服务配置？' : '离开前保存偏好？'} description={aiDirty ? '离开后，本次尚未保存的服务修改将丢失。' : '当前用户列表密度尚未保存。'} open={blocker.state === 'blocked'} onCancel={() => blocker.state === 'blocked' && blocker.reset()} footer={<Space wrap><Button onClick={() => blocker.state === 'blocked' && blocker.reset()}>继续编辑</Button><Button onClick={() => {setDensity(savedDensity); if (blocker.state === 'blocked') blocker.proceed()}}>放弃并离开</Button>{!aiDirty && <Button type="primary" onClick={() => {saveDensity(density); if (blocker.state === 'blocked') blocker.proceed()}}>保存并离开</Button>}</Space>}><p>{aiDirty ? '选择继续编辑，或放弃本次服务修改。' : '选择保存后离开，或放弃这次密度修改。'}</p></FormSurface>
   </div>
+}
+
+function ClosureAudit() {
+  const [stats, setStats] = useState<Record<string, number>>()
+  const [busy, setBusy] = useState(false)
+  async function load() {
+    setBusy(true)
+    try { setStats(await get<Record<string, number>>('/orgs/current/closure-audit')) }
+    finally { setBusy(false) }
+  }
+  return <Panel title="业务核对">
+    <Button onClick={load} loading={busy}>核对本组织</Button>
+    {stats && <>
+      <p>归档遗留 · 待核实 {stats.pending}，已处置 {stats.resolved}，已接管 {stats.transferred}</p>
+      <p>未关联名册 {stats.unlinked} · 待核实加分 {stats.unverified} · 已冲正 {stats.reversals} · 发展阶段冲突 {stats.conflicts}</p>
+    </>}
+  </Panel>
 }

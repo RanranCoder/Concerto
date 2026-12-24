@@ -1,3 +1,4 @@
+import { post } from '@/api/http'
 import FormSurface from '@/components/form/FormSurface'
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -269,6 +270,16 @@ export default function PartyMemberDetail() {
         }
       />
       <Spin spinning={loading}>
+        {stages.filter(s => s.status === 'CURRENT').length > 1 && <p role="alert">当前阶段冲突，请先核对历史。</p>}
+        {isMinisterOrAbove && user?.permissions.includes('party:stage_correct') &&
+          stages.filter(s => s.status === 'CURRENT').length === 1 && stages.map(s =>
+            s.status === 'CURRENT' && member?.politicalStatus !== STAGE_LABEL_MAP[s.stage] &&
+            <Button key={s.id} onClick={async () => {
+              const reason = window.prompt(`按当前历程更正为「${STAGE_LABEL_MAP[s.stage]}」，请输入核对原因`)
+              if (!reason?.trim()) return
+              await post(`/party/members/${memberId}/stage-correction`, { stageId: s.id, reason })
+              await fetchDetail()
+            }}>核对档案身份</Button>)}
         <div className="records-stage-strip" aria-label="发展阶段">
           {PARTY_STAGES.map((s) => (
             <div

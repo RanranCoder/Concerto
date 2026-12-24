@@ -20,6 +20,11 @@ public class CreditRecord implements OrgScoped {
     private Long activityId;
     private Long sourceActivityId;
     private String batchId;
+    private Long memberId;
+    private String subjectKey;
+    private String projectCode;
+    private Long evidenceId;
+    private String entryStatus = "ACTIVE";
     @Column(nullable = false, length = 100)
     private String project;
     @Column(nullable = false, precision = 4, scale = 2)

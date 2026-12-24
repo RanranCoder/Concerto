@@ -1,6 +1,12 @@
 package com.pams.module.routine;
 
 import com.pams.common.BizException;
+import com.pams.module.archive.service.CreditService;
+import com.pams.module.archive.service.CreditService.Batch;
+import com.pams.module.content.service.ArticleService;
+import com.pams.module.party.service.PartyMemberService;
+import java.util.List;
+import java.math.BigDecimal;
 import com.pams.common.OrgContext;
 import com.pams.module.activity.entity.ActivityStatus;
 import com.pams.module.activity.service.ActivityService;
@@ -51,6 +57,9 @@ class RoutinePostgresqlConcurrencyTest {
     @Autowired AttendanceManageService attendance;
     @Autowired ActivityScheduleService publication;
     @Autowired ActivityService activities;
+    @Autowired CreditService credits;
+    @Autowired ArticleService articles;
+    @Autowired PartyMemberService party;
 
     static boolean databaseRequested() {
         return "1".equals(System.getenv("PAMS_POSTGRESQL_ACCEPTANCE"));
@@ -369,5 +378,139 @@ class RoutinePostgresqlConcurrencyTest {
 
     private int signCount(Shift shift) {
         return db.queryForObject("SELECT COUNT(*) FROM signin WHERE schedule_id=?", Integer.class, shift.schedule());
+    }
+
+    @Test
+    void archiveRechecksLateShiftsEvenForOldClientsAndQuarantinesLegacyAbsence() throws Exception {
+        var shift = shift(AttendanceWindow.now().minusDays(1));
+        db.update("UPDATE activity SET status='FINISHED' WHERE id=?",shift.activity());
+        db.update("UPDATE schedule SET status='CANCELLED' WHERE id=?",shift.schedule());
+        var check = inOrg(() -> activities.closure(shift.activity()));
+        assertThat(check.get("allowed")).isEqualTo(true);
+        db.update("UPDATE schedule SET status='PUBLISHED' WHERE id=?",shift.schedule());
+        for (Long revision : java.util.Arrays.asList((Long)check.get("baseline"),null)) {
+            assertThatThrownBy(() -> inOrg(() -> {
+                activities.changeStatus(shift.activity(),ActivityStatus.ARCHIVED,revision,null);
+                return true;
+            })).isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(409));
+        }
+        db.update("UPDATE activity SET status='ARCHIVED',created_by=? WHERE id=?",shift.member(),shift.activity());
+        settlement.run();
+        settlement.run();
+        assertThat(db.queryForObject("SELECT count(*) FROM activity_exception WHERE org_id=1 AND source_type='SHIFT' AND source_id=?",
+                Integer.class,shift.schedule())).isOne();
+        assertThat(status(shift)).isEqualTo("PENDING");
+        assertThat(scheduleStatus(shift.schedule())).isEqualTo("PUBLISHED");
+        new TransactionTemplate(manager).executeWithoutResult(tx ->
+                publication.resolveArchivedShift(shift.activity(),shift.schedule(),true));
+        assertThat(status(shift)).isEqualTo("ABSENT");
+        assertThat(scheduleStatus(shift.schedule())).isEqualTo("ENDED");
+    }
+
+    private long insert(String sql,Object... args) {
+        return db.queryForObject(sql+" RETURNING id",Long.class,args);
+    }
+
+    @Test
+    void verifiedCreditsRecheckEvidenceDeduplicateAndReverseOnlyOnce() throws Exception {
+        long id=insert("INSERT INTO activity(name,org_id,status,deleted) VALUES('同名测试',1,'FINISHED',0)");
+        var users=db.queryForList("SELECT id FROM sys_user WHERE org_id=1 AND status=1 AND deleted=0 ORDER BY id LIMIT 2",Long.class);
+        for (var user:List.of(users.getLast(),users.getLast(),users.getLast(),users.getFirst()))
+            db.update("INSERT INTO signin(activity_id,org_id,name,person_id,sign_time,sign_type,scan_verification) VALUES(?,1,'同名',?,CURRENT_TIMESTAMP,'SCAN','ACCOUNT')",id,user);
+        var input=new Batch(id,"参与",BigDecimal.ONE,null,null,null,null);
+        var initial=inOrg(() -> credits.preview(input));
+        assertThat(initial.items()).extracting(CreditService.Candidate::status).containsExactly("ELIGIBLE","SKIP","SKIP","ELIGIBLE");
+        db.update("UPDATE signin SET scan_verification='SELF_REPORTED' WHERE activity_id=? AND person_id=?",id,users.getFirst());
+        var stale=new Batch(id,"参与",BigDecimal.ONE,null,null,initial.baseline(),UUID.randomUUID().toString());
+        assertThatThrownBy(() -> inOrg(() -> credits.confirm(stale,users.getFirst()))).isInstanceOf(BizException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM credit_record WHERE activity_id=?",Integer.class,id)).isZero();
+        var actual=inOrg(() -> credits.preview(input));
+        assertThat(actual.items().getLast().status()).isEqualTo("REVIEW");
+        var request=new Batch(id,"参与",BigDecimal.ONE,null,null,actual.baseline(),UUID.randomUUID().toString());
+        Callable<CreditService.Receipt> call=() -> inOrg(() -> credits.confirm(request,users.getFirst()));
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var one=pool.submit(call);
+            var two=pool.submit(call);
+            var receipt=one.get();
+            assertThat(two.get()).isEqualTo(receipt);
+            assertThat(receipt.added()).isOne();
+            assertThat(db.queryForList("SELECT user_id FROM credit_record WHERE activity_id=?",Long.class,id)).containsExactly(users.getLast());
+            var rows=inOrg(() -> credits.details(receipt.batchId()));
+            var reversal=new CreditService.Reversal(List.of((Long)rows.getFirst().get("id")),"核对",UUID.randomUUID().toString());
+            for (int retry=0;retry<2;retry++)
+                assertThat(inOrg(() -> credits.reverse(receipt.batchId(),reversal,users.getFirst()))).isOne();
+            assertThat(inOrg(() -> credits.page(null,null,id,1,10)).getTotal()).isZero();
+            assertThat(inOrg(() -> credits.details(receipt.batchId())).getFirst().get("reason")).isEqualTo("核对");
+        }
+    }
+
+    private boolean attempt(Runnable task) throws Exception {
+        try {
+            return inOrg(() -> { task.run(); return true; });
+        } catch (BizException | org.springframework.dao.OptimisticLockingFailureException conflict) {
+            return false;
+        }
+    }
+
+    @Test
+    void reviewersAndStageTransitionsHaveOneWinner() throws Exception {
+        long article=insert("INSERT INTO article(org_id,title,content,author_id,status,deleted) VALUES(1,'审核','正文',1,'PENDING',0)");
+        long member=insert("INSERT INTO party_member(org_id,name,deleted) VALUES(1,'阶段测试',0)");
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var a=pool.submit(() -> attempt(() -> articles.review(article,true,null,2L,0L)));
+            var b=pool.submit(() -> attempt(() -> articles.review(article,false,"退回",3L,0L)));
+            assertThat(a.get()).isNotEqualTo(b.get());
+            Callable<Boolean> advance=() -> attempt(() -> party.changeStage(member,"ACTIVE",null,null,null,null));
+            var first=pool.submit(advance);
+            var second=pool.submit(advance);
+            assertThat(first.get()).isNotEqualTo(second.get());
+            var edit=new com.pams.module.party.dto.PartyMemberRequest();
+            edit.setName("阶段测试");
+            edit.setPhone("123");
+            assertThat(attempt(() -> party.update(member,edit))).isTrue();
+            edit.setPoliticalStatus("正式党员");
+            assertThat(attempt(() -> party.update(member,edit))).isFalse();
+            assertThat(db.queryForObject("SELECT political_status FROM party_member WHERE id=?",String.class,member)).isEqualTo("入党积极分子");
+        }
+    }
+
+    @Autowired com.pams.module.member.service.MemberService members;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void termHistoryUsesBoundAccountAndDateRangeOnly() throws Exception {
+        var shift = shift(AttendanceWindow.now().plusMinutes(10));
+        long session=insert("INSERT INTO member_session(org_id,name) VALUES(1,?)",UUID.randomUUID().toString());
+        long next=insert("INSERT INTO member_session(org_id,name) VALUES(1,?)",UUID.randomUUID().toString());
+        long first=insert("INSERT INTO member(org_id,session_id,name,student_no,position,deleted) VALUES(1,?,'回归成员','001','STAFF',0)",session);
+        long second=insert("INSERT INTO member(org_id,session_id,name,student_no,position,deleted) VALUES(1,?,'回归成员','002','STAFF',0)",session);
+        long retained=insert("INSERT INTO member(org_id,session_id,name,student_no,position,deleted) VALUES(1,?,'回归成员','002','STAFF',0)",next);
+        var start=shift.end().toLocalDate().atStartOfDay();
+        db.update("""
+                INSERT INTO member_account_link(org_id,member_id,user_id,session_id,valid_from,valid_to,source,verified_by)
+                VALUES(1,?,?,?,?,?,'test',1),(1,?,?,?,?,NULL,'test',1)
+                """,second,shift.member(),session,start,start.plusYears(1),retained,shift.member(),next,start.plusYears(1));
+        assertThat(inOrg(() -> members.detail(first)).scheduleCount()).isNull();
+        assertThat(inOrg(() -> members.detail(second)).scheduleCount()).isPositive();
+        assertThat(inOrg(() -> members.detail(retained)).attendanceCount()).isZero();
+    }
+
+    @Test
+    void partialReversalPreservesBalanceAndOriginalActor() throws Exception {
+        long id=insert("INSERT INTO activity(name,org_id,status,deleted) VALUES('部分冲正',1,'FINISHED',0)");
+        db.update("""
+            INSERT INTO signin(activity_id,org_id,name,person_id,sign_time,sign_type,scan_verification)
+            SELECT ?,1,real_name,id,CURRENT_TIMESTAMP,'SCAN','ACCOUNT' FROM sys_user
+            WHERE org_id=1 AND status=1 AND deleted=0 ORDER BY id LIMIT 2
+            """,id);
+        var preview=inOrg(() -> credits.preview(new Batch(id,"参与",BigDecimal.ONE,null,null,null,null)));
+        var batch=inOrg(() -> credits.confirm(new Batch(id,"参与",BigDecimal.ONE,null,null,preview.baseline(),UUID.randomUUID().toString()),1L));
+        assertThat(batch.added()).isEqualTo(2);
+        var rows=inOrg(() -> credits.details(batch.batchId()));
+        var request=new CreditService.Reversal(List.of((Long)rows.getFirst().get("id")),"核对",UUID.randomUUID().toString());
+        assertThat(inOrg(() -> credits.reverse(batch.batchId(),request,2L))).isOne();
+        assertThat(inOrg(() -> credits.page(null,null,id,1,10)).getTotal()).isOne();
+        assertThat(inOrg(() -> credits.details(batch.batchId())).getFirst()).containsEntry("record_by",1L).containsEntry("actor_id",2L);
+        assertThat(db.queryForObject("SELECT sum(credit) FROM credit_record WHERE activity_id=? AND entry_status='ACTIVE'",BigDecimal.class,id)).isEqualByComparingTo("1.00");
     }
 }

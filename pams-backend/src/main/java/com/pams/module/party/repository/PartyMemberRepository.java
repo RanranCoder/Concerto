@@ -11,6 +11,10 @@ import java.util.Optional;
 public interface PartyMemberRepository extends JpaRepository<PartyMember, Long>,
         JpaSpecificationExecutor<PartyMember> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from PartyMember m where m.id=?1")
+    Optional<PartyMember> lockById(Long id);
+
     Optional<PartyMember> findByStudentNo(String studentNo);
 
     boolean existsByStudentNo(String studentNo);

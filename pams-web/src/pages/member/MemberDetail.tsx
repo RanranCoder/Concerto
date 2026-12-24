@@ -58,7 +58,8 @@ export default function MemberDetail() {
         extra={<Space wrap><Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/members')}>返回列表</Button>{hasPerm('member:manage') && <Button onClick={() => navigate(`/members?edit=${m.id}`)}>编辑资料</Button>}</Space>}
       />
 
-      <RecordsSummary items={[{ label: '排班次数', value: detail.scheduleCount, note: '次' }, { label: '考勤记录', value: detail.attendanceCount, note: '条' }, { label: '素拓累计', value: detail.totalCredit.toFixed(2), note: '分' }]} />
+      <p>{detail.scheduleCount == null ? '账号待确认，暂无法统计履历' : '账号已关联 · 仅统计本届有效时段，未分届记录不计入'}</p>
+      <RecordsSummary items={[{ label: '排班次数', value: detail.scheduleCount ?? '—', note: '次' }, { label: '考勤记录', value: detail.attendanceCount ?? '—', note: '条' }, { label: '素拓累计', value: detail.totalCredit?.toFixed(2) ?? '—', note: '分' }]} />
       <div className="records-two">
       <GlassCard className="records-panel">
         <h3>基本资料</h3>

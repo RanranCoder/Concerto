@@ -26,7 +26,7 @@ class AgentToolActivityNameSchemaTest {
         ActivityResolver resolver = new ActivityResolver(null);
         return List.of(
                 new QueryRosterSigninStatsTool(null, resolver),
-                new PreviewCreditBatchTool(null, null, resolver),
+                new PreviewCreditBatchTool(null, resolver, null),
                 new DraftArticleFromActivityTool(null, null, resolver),
                 new CreateSeatLayoutTool(null, resolver),
                 new GenerateActivityScheduleTool(null, resolver),

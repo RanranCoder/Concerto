@@ -1,8 +1,6 @@
 package com.pams.module.routine.service;
 
-import com.pams.module.routine.entity.Attendance;
 import com.pams.module.routine.entity.Schedule;
-import com.pams.module.routine.repository.AttendanceRepository;
 import com.pams.module.routine.repository.ScheduleRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,18 +28,15 @@ public class AttendanceAutoJob {
     private static final Logger log = LoggerFactory.getLogger(AttendanceAutoJob.class);
 
     private final ActivityScheduleService publication;
-    private final AttendanceRepository attendanceRepository;
     private final ScheduleRepository scheduleRepository;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
 
     public AttendanceAutoJob(ActivityScheduleService publication,
-                             AttendanceRepository attendanceRepository,
                              ScheduleRepository scheduleRepository,
                              JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.publication = publication;
-        this.attendanceRepository = attendanceRepository;
         this.scheduleRepository = scheduleRepository;
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -64,6 +59,12 @@ public class AttendanceAutoJob {
             for (Long orgId : jdbc.queryForList(
                     "SELECT id FROM organization WHERE status=1 AND deleted=0 ORDER BY id", Long.class)) {
                 OrgContext.set(orgId);
+                // A late legacy import can arrive after V87. Do not create attendance to fill the gap.
+                try {
+                    transactions.executeWithoutResult(status -> quarantine(orgId));
+                } catch (RuntimeException failure) {
+                    log.warn("归档班次核对失败 org={}",orgId,failure);
+                }
                 List<Long> eligible = transactions.execute(status -> scheduleRepository.findByStatus(Schedule.STATUS_PUBLISHED)
                         .stream().filter(s -> eligible(s, now, upcoming)).map(Schedule::getId).toList());
                 if (eligible == null) continue;
@@ -81,6 +82,19 @@ public class AttendanceAutoJob {
         }
     }
 
+    private void quarantine(Long orgId) {
+        String missing = """
+            SELECT a.org_id,a.id,'SHIFT',s.id,a.created_by FROM schedule s
+            JOIN activity a ON a.org_id=s.org_id AND a.id=s.activity_id
+            WHERE s.org_id=? AND a.deleted=0 AND a.status='ARCHIVED' AND s.status IN ('DRAFT','PUBLISHED')
+              AND NOT EXISTS (SELECT 1 FROM activity_exception e WHERE e.org_id=s.org_id
+                              AND e.source_type='SHIFT' AND e.source_id=s.id)
+            """;
+        if (jdbc.queryForList(missing+" LIMIT 1",orgId).isEmpty()) return;
+        publication.lockPublicationOrg();
+        jdbc.update("INSERT INTO activity_exception(org_id,activity_id,source_type,source_id,owner_id) "+missing,orgId);
+    }
+
     private void apply(Long id, LocalDateTime now, boolean upcoming) {
         scheduleRepository.lockById(id)
                 .filter(s -> Schedule.STATUS_PUBLISHED.equals(s.getStatus()) && eligible(s, AttendanceWindow.now(), upcoming))
@@ -90,10 +104,7 @@ public class AttendanceAutoJob {
                         publication.ensureUpcomingAttendanceRows(s);
                         return;
                     }
-                    markAbsent(id, now);
-                    s.setStatus(Schedule.STATUS_ENDED);
-                    s.setUpdatedAt(now);
-                    scheduleRepository.save(s);
+                    publication.settle(s, now);
                 });
     }
 
@@ -104,13 +115,4 @@ public class AttendanceAutoJob {
                 : !now.isBefore(schedule.getScheduleDate().atTime(schedule.getEndTime()));
     }
 
-    private void markAbsent(Long scheduleId, LocalDateTime now) {
-        for (Attendance row : attendanceRepository.findByScheduleId(scheduleId)) {
-            if (Attendance.SOURCE_MANUAL.equals(row.getStatusSource())
-                    || !Attendance.STATUS_PENDING.equals(Attendance.normalizedStatus(row.getStatus()))) continue;
-            row.setStatus(Attendance.STATUS_ABSENT);
-            row.setRecordTime(now);
-            attendanceRepository.save(row);
-        }
-    }
 }

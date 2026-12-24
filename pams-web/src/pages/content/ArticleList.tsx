@@ -284,13 +284,17 @@ export default function ArticleList() {
         reviewTarget.id,
         approved,
         values.comment?.trim() || undefined,
+        reviewTarget.revision,
       )
       message.success(approved ? '审核通过，待发布' : '已驳回')
       setReviewTarget(null)
       reviewForm.resetFields()
       fetchList()
-    } catch {
-      /* http 拦截已提示 */
+    } catch (error) {
+      if ((error as { response?: { status?: number } }).response?.status === 409) {
+        setReviewTarget(null)
+        fetchList()
+      }
     } finally {
       setReviewing(false)
     }
@@ -425,7 +429,9 @@ export default function ArticleList() {
                 提交
               </Button>
             )}
-          {r.status === 'PENDING' && canReview && (
+          {r.status === 'PENDING' && r.reviewerAvailable === false && <span>无人可审，请联系管理员指派</span>}
+          {r.status === 'PENDING' && r.reviewerAvailable !== false && r.authorId === user?.id && <span>等待他人审核</span>}
+          {r.status === 'PENDING' && canReview && r.authorId != null && r.authorId !== user?.id && (
             <Button
               type="link"
               size="small"

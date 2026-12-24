@@ -65,7 +65,7 @@ public class ArticleController {
     public Result<Void> review(@PathVariable Long id, @Valid @RequestBody ReviewRequest req,
                                @AuthenticationPrincipal LoginUser current) {
         boolean approved = req.getApproved() != null && req.getApproved();
-        service.review(id, approved, req.getComment(), current.getId());
+        service.review(id, approved, req.getComment(), current.getId(), req.getExpectedRevision());
         return Result.ok();
     }
 
