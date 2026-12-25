@@ -10,6 +10,7 @@ export type DemoAccount = {
 }
 
 export type DemoCatalog = {
+  quickLogin?: boolean
   orgName: string
   password: string
   accounts: DemoAccount[]
@@ -159,7 +160,7 @@ export async function loadDemoCatalog(signal: AbortSignal): Promise<DemoCatalog 
   if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return null
 
   type AccountData = Omit<DemoAccount, 'password'>
-  const value: { orgName?: unknown; password?: unknown; accounts?: unknown } | null = await response.json()
+  const value: { quickLogin?: unknown; orgName?: unknown; password?: unknown; accounts?: unknown } | null = await response.json()
   if (!value || typeof value.orgName !== 'string' || !value.orgName.trim()
     || typeof value.password !== 'string' || !value.password || !Array.isArray(value.accounts)
     || !value.accounts.length || !value.accounts.every((account): account is AccountData =>
@@ -169,6 +170,7 @@ export async function loadDemoCatalog(signal: AbortSignal): Promise<DemoCatalog 
 
   const { orgName, password, accounts } = value
   return {
+    quickLogin: import.meta.env.DEV && value.quickLogin === true,
     orgName,
     password,
     accounts: accounts.map(({ username, name, dept, position, role }) => ({

@@ -196,6 +196,8 @@ public class DataSeeder implements ApplicationRunner {
      * 只对空库生效（activity 表原生 COUNT>0 即跳过），不污染已有 dev 库。
      */
     private void seedDemoData() {
+        // 示例活动依赖内置演示账号和部门，自定义名册不混入这批数据。
+        if (userId("zhuren") == null || deptId("组织部") == null) return;
         // 幂等须计软删行：activity 表带 @SQLRestriction("deleted = 0")，
         // count() 漏掉软删行会导致演示数据被删光后重启时复活（原生 COUNT 绕过该过滤）
         Object cnt = entityManager.createNativeQuery(

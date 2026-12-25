@@ -46,7 +46,7 @@ function DemoAccountList({ brand, catalog, disabled, onPick, showClose, onClose 
   }
 
   const pick = (account: DemoAccount) => {
-    setPicked(account)
+    if (!catalog.quickLogin) setPicked(account)
     onPick(account)
   }
 
@@ -76,7 +76,7 @@ function DemoAccountList({ brand, catalog, disabled, onPick, showClose, onClose 
           allowClear
           size="small"
           prefix={<SearchOutlined />}
-          placeholder="搜索姓名 / 账号 / 部门"
+          placeholder="搜索姓名 / 学号 / 部门 / 职位"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           aria-label="搜索演示账号"
@@ -107,7 +107,7 @@ function DemoAccountList({ brand, catalog, disabled, onPick, showClose, onClose 
                       className={`demo-account-row${selected ? ' selected' : ''}`}
                       onClick={() => pick(account)}
                       disabled={disabled}
-                      aria-label={`填充 ${account.name}（${account.username}）`}
+                      aria-label={`${catalog.quickLogin ? '登录' : '填充'} ${account.name}（${account.username}）`}
                     >
                       <span className="demo-account-avatar" aria-hidden="true">{account.position.slice(0, 1)}</span>
                       <span className="demo-account-copy">
@@ -119,7 +119,7 @@ function DemoAccountList({ brand, catalog, disabled, onPick, showClose, onClose 
                       </span>
                       {selected
                         ? <CheckOutlined className="demo-account-check" aria-hidden="true" />
-                        : <span className="demo-account-fill" aria-hidden="true">填充</span>}
+                        : <span className="demo-account-fill" aria-hidden="true">{catalog.quickLogin ? '登录' : '填充'}</span>}
                     </button>
                   )
                 })}
@@ -131,7 +131,7 @@ function DemoAccountList({ brand, catalog, disabled, onPick, showClose, onClose 
       </div>
 
       <div className="demo-accounts-foot" aria-live="polite">
-        {picked ? `已填充：${picked.name}（${picked.username}）` : '填充后仍可修改，再点击登录'}
+        {catalog.quickLogin ? '点击账号直接登录工作台' : picked ? `已填充：${picked.name}（${picked.username}）` : '填充后仍可修改，再点击登录'}
       </div>
     </div>
   )

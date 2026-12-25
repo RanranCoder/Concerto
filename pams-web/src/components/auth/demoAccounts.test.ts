@@ -12,9 +12,16 @@ describe('loadDemoCatalog', () => {
     const signal = new AbortController().signal
 
     await expect(loadDemoCatalog(signal)).resolves.toEqual({
-      orgName: '演示组织', password: 'test-demo', accounts: [{ ...account, password: 'test-demo' }],
+      quickLogin: false, orgName: '演示组织', password: 'test-demo', accounts: [{ ...account, password: 'test-demo' }],
     })
     expect(fetch).toHaveBeenCalledWith('/demo-accounts.json', { cache: 'no-store', redirect: 'error', signal })
+  })
+
+  it('allows explicit quick login in development', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      quickLogin: true, orgName: '演示组织', password: 'test-demo', accounts: [account],
+    })))
+    expect((await loadDemoCatalog(new AbortController().signal))?.quickLogin).toBe(true)
   })
 
   it('ignores a SPA fallback page or an incomplete account record', async () => {

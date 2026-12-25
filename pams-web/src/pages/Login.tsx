@@ -73,6 +73,10 @@ export default function Login() {
       { name: 'password', errors: [] },
     ])
     setError('')
+    if (demoCatalog.quickLogin) {
+      void onFinish({ username: account.username, password: account.password })
+      return
+    }
     const passwordInput = form.getFieldInstance('password') as { focus?: () => void } | undefined
     passwordInput?.focus?.()
   }
