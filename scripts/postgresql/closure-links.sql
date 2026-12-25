@@ -2,6 +2,15 @@
 -- psql -v org=... -v actor=... -v batch=... -v member=... -v account=... -v start=... -v finish=... -f ...
 -- An empty finish denotes an ongoing term. Undo with the same org/actor/batch and -v undo=1.
 \set ON_ERROR_STOP on
+\if :{?undo}
+\else
+\set undo 0
+\endif
+SELECT :'undo' = '1' AS is_undo, :'undo' IN ('0','1') AS valid_mode \gset
+\if :valid_mode
+\else
+DO $$ BEGIN RAISE EXCEPTION 'undo must be 0 or 1'; END $$;
+\endif
 BEGIN;
 SET LOCAL search_path=pams;
 SET LOCAL lock_timeout='5s';
@@ -15,7 +24,7 @@ BEGIN
    RAISE EXCEPTION 'invalid actor or batch';
  END IF;
 END $$;
-\if :{?undo}
+\if :is_undo
 -- Retain the original link, actor, and interval for audit. Refuse if later entries depend on the link.
 DO $$
 BEGIN

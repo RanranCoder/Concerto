@@ -61,7 +61,7 @@ curl --fail http://127.0.0.1:18074/api/ping
 curl --fail http://127.0.0.1:18074/api/ready
 ```
 
-候选启动时验证只读权限、初始化模式和成功迁移版本。当前发布要求 PostgreSQL 结构 V90，新增交接批次、推优办理结果、公告催办与待办索引。V89 新增签到用途、课表批次、换班、异议及志愿结算。升级后旧无课表标为未知，须重新导入核对账号后再自动排班。升级前暂停写入、备份，旧版本不可混跑写入。先运行一次性迁移，再启动候选或读写应用。版本检查由 `pams.postgresql.min-schema-version` 和 `pams.postgresql.max-schema-version` 配置。候选关闭 Flyway、业务种子、启动租约续期、后台恢复和定时任务。默认读写运行使用 `postgresql` profile 与运行角色。Windows 开发可填入本机可访问的 `PAMS_PG_URL`、运行角色密码 `PAMS_PG_PASSWORD` 和自定义的 `PAMS_PG_USER`（如有），然后执行 `start.bat`。
+候选启动时验证只读权限、初始化模式和成功迁移版本。当前发布要求 PostgreSQL 结构 V91，新增专项办理记录、外部回填批次与明细。V90 新增交接批次、推优办理结果、公告催办与待办索引。V89 新增签到用途、课表批次、换班、异议及志愿结算。升级后旧无课表标为未知，须重新导入核对账号后再自动排班。升级前暂停写入、备份，旧版本不可混跑写入。先运行一次性迁移，再启动候选或读写应用。版本检查由 `pams.postgresql.min-schema-version` 和 `pams.postgresql.max-schema-version` 配置。候选关闭 Flyway、业务种子、启动租约续期、后台恢复和定时任务。默认读写运行使用 `postgresql` profile 与运行角色。Windows 开发可填入本机可访问的 `PAMS_PG_URL`、运行角色密码 `PAMS_PG_PASSWORD` 和自定义的 `PAMS_PG_USER`（如有），然后执行 `start.bat`。
 
 ## 独立 Compose 环境
 
@@ -90,3 +90,13 @@ PGSERVICE=concerto-audit psql -X -f scripts/postgresql/audit-data-integrity.sql
 ## 历史 MySQL V74 数据
 
 使用固定的旧版维护 JAR 将 V74 快照导入独立 PostgreSQL V76 库，再用当前发布升级。完整流程包含版本核对、重跑对账、开写顺序和恢复边界。 [历史导入流程](historical-cutover.md)
+
+### 闭环核对与撤销开关
+
+使用只读候选执行 `psql -XAt -f scripts/postgresql/audit-closure.sql`。默认按组织汇总，仅显式 `-v details=1` 输出风险明细。项目代码为空表示历史项目未知。停用责任人按未完任务、开放班次和未归档未取消活动的策划负责人去重，完整交接仍须核对管理待办。
+
+关联回填参数见 [S0 与 S1 验收记录](../../docs/Concerto-S0-S1验收记录.md)。closure-links.sql 不传 undo 或传 0 时执行回填，只有 1 才撤销，其他值拒绝。回归脚本会写入合成数据，仅在本机将 V86 样本升级至 V91 后新建一次性克隆，配置迁移与只读账号的本地连接凭据，再执行以下命令。
+
+```bash
+PGHOST=127.0.0.1 PGDATABASE=pams_acceptance_closure_flags bash scripts/postgresql/test-closure.sh
+```

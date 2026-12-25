@@ -1,6 +1,6 @@
 # 协奏 Concerto 业务闭环优化实施方案
 
-适用基线为 feature 分支 e9d04c5，PostgreSQL 18、Flyway V86、Spring Boot 4.0.10、Java 21、React 18、Ant Design 5。本文是待评审设计。拟新增接口、表、权限和字段尚未实现。配套 CSV 可按编号跟踪；审查项沿用上一份《业务闭环审查与优化路线》的 P0-1～5、A1～6、B1～8、C1～5、D1～5。
+适用基线为 feature 分支 e9d04c5，PostgreSQL 18、Flyway V86、Spring Boot 4.0.10、Java 21、React 18、Ant Design 5。本文保留原始设计基线。当前实现已迁移至 V91，逐项结果见[任务清单](Concerto-开发任务清单.csv)和[复验记录](Concerto-S0-S5复验记录.md)。配套 CSV 可按编号跟踪；审查项沿用上一份《业务闭环审查与优化路线》的 P0-1～5、A1～6、B1～8、C1～5、D1～5。
 
 ## 1. 发布目标与预算
 
