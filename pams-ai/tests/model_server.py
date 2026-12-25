@@ -27,7 +27,29 @@ def model_server(cert, key):
             name = "queryActivityOverview"
             arguments = {}
             transcript = json.dumps(messages, ensure_ascii=False)
-            if "协作规划夹具" in prompt:
+            if "普通取消夹具" in transcript:
+                unblock.wait(15)
+            if "瞬时超时夹具" in transcript and sum(
+                "瞬时超时夹具" in json.dumps(row, ensure_ascii=False) for row in records
+            ) == 1:
+                self.send_error(408)
+                return
+            if "附件续读夹具" in transcript and "协调 Agent" not in system:
+                source = re.search(r"附件续读夹具#(\d+)", transcript)
+                name = "readMaterialDocument"
+                arguments = {"materialId": int(source[1])}
+                evidence = transcript.replace(chr(92), "")
+                fingerprint = re.search(r'"baseline":\s*"([^"]+)"', evidence)
+                if fingerprint:
+                    arguments.update(cursor=4, baseline=fingerprint[1])
+                calls = "续读末页" not in transcript
+                text = "" if calls else "已核对续读末页"
+            elif "普通对话补充夹具" in prompt and body.get("tools"):
+                unblock.wait(15)
+                calls = "只需回答" not in prompt
+                name, arguments = "createActivity", {"name": "不应创建", "startDate": "2026-12-10"}
+                text = "" if calls else "已按补充要求回答"
+            elif "协作规划夹具" in prompt:
                 goal = json.loads(prompt)["goal"]
                 text = json.dumps({"goal": goal, "constraints": [], "clarifications": [], "steps": [{
                     "id": 1, "agent": "retrieval", "capability": "queryActivityOverview", "task": "核对活动数据",
@@ -73,10 +95,11 @@ def model_server(cert, key):
                     arguments = {"activityId": activity}
                 calls = True
                 text = ""
-            elif body.get("tools") and '"tool_results"' not in prompt:
+            elif (body.get("tools") and '"tool_results"' not in prompt
+                  and not any(item.get("type") == "function_call_output" for item in messages)):
                 text = ""
                 calls = True
-                if "创建活动" in prompt:
+                if "普通预览夹具" in transcript or ("创建活动" in prompt and "Java 回执已确认" not in prompt):
                     name = "createActivity"
                     arguments = {"name": "Python 撤权活动" if "撤权" in prompt else "Python 确认活动"}
                     if "缺日期" not in prompt:
@@ -96,9 +119,13 @@ def model_server(cert, key):
                     message["tool_calls"] = [{"id": "call_fixture", "function": {"name": name, "arguments": encoded_args}}]
                 result = {"choices": [{"message": message, "finish_reason": "tool_calls" if calls else "stop"}]}
             data = json.dumps(result, ensure_ascii=False).encode()
+            streaming = responses and body.get("stream")
+            if streaming:
+                event = {"type": "response.completed", "response": result}
+                data = ("data: " + json.dumps(event) + "\n\n").encode()
             with suppress(OSError):
                 self.send_response(200 if allowed else 401)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)

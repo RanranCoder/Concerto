@@ -119,9 +119,10 @@ def verify_scheduling(public, sql, actor, wait, gate, measure_preview, use_grpc)
             pending = workers.submit(confirm, shown)
             wait(lambda: gate.with_suffix(".entered").exists(), timeout=5)
             # The organization row must be available while the calculation is in flight.
-            sql(f"""SELECT id FROM pams.organization WHERE id=1 FOR UPDATE NOWAIT;
-                    UPDATE pams.no_class_schedule SET created_at=created_at+interval '1 second'
-                    WHERE dept_id={department}""")
+            sql("SELECT id FROM pams.organization WHERE id=1 FOR UPDATE NOWAIT")
+            # Current calendars use the published batch ID as their revision, not created_at.
+            replacement = public.post(import_route, data=upload, files=files).raise_for_status().json()["data"]
+            assert replacement["published"] and replacement["batchId"] != imported["batchId"]
         finally:
             gate.unlink(missing_ok=True)
         assert pending.result().status_code == 409

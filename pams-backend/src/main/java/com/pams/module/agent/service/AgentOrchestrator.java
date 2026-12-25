@@ -489,8 +489,11 @@ public class AgentOrchestrator {
                     // ⚠️ 修复（审计 A2）：此前直接用了 ① 的结果，把 ② 的返回值丢掉，
                     //    导致 SENSITIVE 的 mask() 从未生效（restricted 因 null 判断反而正常）。
                     String text = tool.toLlmText(ctx, result);
-                    String egress = policyGuard.egressText(tool.sensitivity(),
-                            text == null || text.isBlank() ? result.status() : text);
+                    if (text == null || text.isBlank()) text = result.status();
+                    // The next page must present the exact source baseline, even when it contains long digit runs.
+                    String egress = "readMaterialDocument".equals(tool.name()) && result.isOk()
+                            ? policyGuard.egressWorkerToolText(tool.sensitivity(), text)
+                            : policyGuard.egressText(tool.sensitivity(), text);
                     if (egress == null) {
                         // restricted：不经 LLM，由模板渲染固定话术（D4）
                         Map<String, Object> ref = policyGuard.reference("restricted", null,

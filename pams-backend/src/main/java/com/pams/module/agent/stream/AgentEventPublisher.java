@@ -31,6 +31,8 @@ public class AgentEventPublisher {
     private final Map<String,com.pams.module.agent.entity.AgentRequest> identities=new ConcurrentHashMap<>();
     private final Map<String,Long> touched=new ConcurrentHashMap<>();
     private final java.util.Set<String> finished=ConcurrentHashMap.newKeySet();
+    private record Timing(long started, Long firstTextMs) {}
+    private final Map<String, Timing> timings = new ConcurrentHashMap<>();
     private final Set<String> backgroundChats = ConcurrentHashMap.newKeySet();
     private static final Set<String> TERMINAL = Set.of(
             AgentStreamEvent.MESSAGE_DONE, AgentStreamEvent.ERROR, AgentStreamEvent.ABORTED, AgentStreamEvent.RUN_DONE);
@@ -150,6 +152,22 @@ public class AgentEventPublisher {
             boolean terminal = TERMINAL.contains(event.type());
             event = buffers.get(sid).append(event, terminal);
             if (event == null) return 0;
+            var timing = timings.get(sid);
+            if (timing != null) {
+                long elapsed = (System.nanoTime() - timing.started()) / 1_000_000;
+                if (timing.firstTextMs() == null && (AgentStreamEvent.MESSAGE_DELTA.equals(event.type())
+                        || AgentStreamEvent.MESSAGE_DONE.equals(event.type()))
+                        && event.payload().getOrDefault("text", event.payload().get("reply")) instanceof String text
+                        && !text.isBlank()) {
+                    timing = new Timing(timing.started(), elapsed);
+                    timings.put(sid, timing);
+                }
+                if (terminal) {
+                    timings.remove(sid);
+                    log.info("agent.finish request={} firstTextMs={} elapsedMs={} state={}", event.payload().get("requestId"),
+                            timing.firstTextMs(), elapsed, event.payload().getOrDefault("executionState", event.type()));
+                }
+            }
             if (terminal && !backgroundChats.contains(sid)) finished.add(sid);
             if (backgroundChats.contains(sid)) return event.seq();
         }
@@ -302,6 +320,7 @@ public class AgentEventPublisher {
         String request=ctx.getRequestId()==null?java.util.UUID.randomUUID().toString():ctx.getRequestId();
         var bound=ctx.derive(ctx.getConversationId(),stream).withRequestId(request);
         if(requests!=null) identities.put(stream,requests.begin(request,stream,bound));
+        timings.put(stream, new Timing(System.nanoTime(), null));
         return bound;
     }
     public synchronized void identify(com.pams.module.agent.core.ToolContext ctx) {
@@ -344,6 +363,7 @@ public class AgentEventPublisher {
         }
     }
     private void evict(String stream) {
+        timings.remove(stream);
         if(trace!=null) trace.clear(stream);
         var buffer = buffers.remove(stream);
         if (buffer != null) buffer.finish(true);

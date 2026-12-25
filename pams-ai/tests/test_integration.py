@@ -28,6 +28,7 @@ from model_server import (
     SYNTHETIC_MODEL_KEY,
     model_server,
 )
+from ordinary_acceptance import compare_engine, verify_worker
 from scheduling_acceptance import verify_scheduling
 from worker_business_acceptance import verify_draft, verify_material, verify_revision
 
@@ -164,6 +165,14 @@ def jwt(secret, uid):
 
 
 def test_java_rabbit_python_sse_contract(tmp_path):
+    run_contract(tmp_path, ordinary_only=False)
+
+
+def test_ordinary_chat_contract(tmp_path):
+    run_contract(tmp_path, ordinary_only=True)
+
+
+def run_contract(tmp_path, *, ordinary_only):
     transport = os.environ.get("PAMS_AI_TEST_COMPUTE_TRANSPORT", "grpc")
     assert transport in ("https", "grpc")
     use_grpc = transport == "grpc"
@@ -220,7 +229,7 @@ def test_java_rabbit_python_sse_contract(tmp_path):
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
             "-out", str(cert), "-keyout", str(key))
-        run("keytool", "-importcert", "-noprompt", "-storetype", "PKCS12", "-keystore", str(trust),
+        run("keytool", "-importcert", "-noprompt", "-storetype", "JKS" if ordinary_only else "PKCS12", "-keystore", str(trust),
             "-storepass", passwords["trust"], "-alias", "test-only", "-file", str(cert))
         key.chmod(0o644)
         tmp_path.chmod(0o755)
@@ -316,10 +325,13 @@ ssl_options.fail_if_no_peer_cert = false
         assert f"passed at V{current}" in run(*preflight, current, current, env=preflight_env, cwd=tmp_path, timeout=20)
 
         def start_java(name, **overrides):
-            return start(name, ["java", "-jar", str(jar), f"--server.port={http_port}", "--pams.agent.provider=stub",
+            jvm = ["java"]
+            if ordinary_only:
+                jvm.append(f"-Djavax.net.ssl.trustStore={trust}")
+            return start(name, [*jvm, "-jar", str(jar), f"--server.port={http_port}", "--pams.agent.provider=stub",
                                 "--pams.agent.python.lease-seconds=6"], {**java_env, **overrides}, tmp_path)
 
-        java = start_java("java")
+        java = start_java("java", **({"PAMS_AGENT_PYTHON_SYNC_WAIT_MS": "5000"} if ordinary_only else {}))
         gate = tmp_path / "citation.gate"
         scheduling_gate = tmp_path / "scheduling.gate"
 
@@ -424,6 +436,29 @@ ssl_options.fail_if_no_peer_cert = false
                 })
                 response.raise_for_status()
                 return response.json()["data"]
+
+            if ordinary_only:
+                with model_server(cert, key) as (model_url, model_requests, unblock):
+                    provider = int(sql(f"""
+                        INSERT INTO pams.agent_provider_config
+                            (org_id, display_name, protocol, base_url, model_id, api_key_ciphertext)
+                        VALUES (1, 'Synthetic', 'openai_responses', '{model_url}', 'fixture', '{SYNTHETIC_CIPHERTEXT}')
+                        RETURNING id
+                        """))
+                    sql(f"INSERT INTO pams.agent_provider_default (org_id, config_id) VALUES (1, {provider})")
+                    worker("ordinary", 0, model=True)
+                    wait(lambda: "consuming" in (tmp_path / "ordinary.log").read_text(encoding="utf-8").lower())
+                    material = verify_worker(public, sql, uid, tmp_path, submit, wait, dbjob, model_requests, unblock)
+                    baseline = (public, submit, wait, dbjob, model_requests, unblock, material, worker_grpc)
+                    compare_engine("python", *baseline)
+                    stop(java)
+                    java = start_java("java-baseline", PAMS_AGENT_PYTHON_ORG_IDS="",
+                                      PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="",
+                                      PAMS_AGENT_PYTHON_KB_ORG_IDS="", PAMS_AGENT_PYTHON_COLLAB_ORG_IDS="")
+                    wait(lambda: public.get("ready").status_code == 200)
+                    compare_engine("java", *baseline)
+                    assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 确认活动'") == "1"
+                return
 
             def restart_api():
                 api(use_gates=True)

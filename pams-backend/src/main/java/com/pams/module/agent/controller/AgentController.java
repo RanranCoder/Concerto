@@ -7,6 +7,7 @@ import com.pams.module.agent.core.ChatRefsResolver;
 import com.pams.module.agent.core.PolicyGuard;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.agent.core.ToolRegistry;
+import com.pams.module.agent.python.PythonAgentJobs;
 import com.pams.module.agent.service.AgentOrchestrator;
 import com.pams.module.agent.service.ConversationStore;
 import com.pams.module.agent.service.TaskGate;
@@ -40,10 +41,13 @@ import java.util.Map;
  * 但诱导不出"批量加分"这种工具。
  * <b>不在此处按角色宏拦截，否则会把灵思做成"只有领导能用"</b>，违背产品定位。
  */
+@lombok.extern.slf4j.Slf4j
 @RestController
 @RequestMapping("/api/agent")
 public class AgentController {
 
+    @org.springframework.beans.factory.annotation.Value("${pams.agent.python.sync-wait-ms:25000}")
+    private long syncWaitMs = 25000;
     private final AgentOrchestrator orchestrator;
     private final ConversationStore conversations;
     private final TaskGate taskGate;
@@ -53,7 +57,7 @@ public class AgentController {
     @org.springframework.beans.factory.annotation.Autowired private com.pams.module.agent.service.AgentRequestService requests;
     @org.springframework.beans.factory.annotation.Autowired private com.pams.module.agent.orchestration.WorkItemState workItems;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.pams.module.agent.python.PythonAgentJobs pythonJobs;
+    private PythonAgentJobs pythonJobs;
 
     public AgentController(AgentOrchestrator orchestrator, ConversationStore conversations,
                            TaskGate taskGate, ToolRegistry registry,
@@ -90,11 +94,42 @@ public class AgentController {
         ToolContext context = ctx(user, conversationId, str(body.get("mode")))
                 .withRequestId(str(body.get("requestId"))).withTimezone(str(body.get("timezone")));
         var refs = extractRefs(body.get("refs"));
-        if (!Boolean.TRUE.equals(body.get("background")))
-            return Result.ok(orchestrator.chatSync(message, conversationId, context, refs, collab));
-        if (pythonJobs != null && pythonJobs.routes(message, context, refs, collab))
-            return Result.ok(pythonJobs.submit(message, context, refs));
-        return Result.ok(orchestrator.submitChat(message, conversationId, context, refs, collab));
+        boolean background = Boolean.TRUE.equals(body.get("background"));
+        var route = pythonJobs == null ? new PythonAgentJobs.Route(false, "disabled")
+                : pythonJobs.route(message, context, refs, collab);
+        if (context.getRequestId() == null) context = context.withRequestId(java.util.UUID.randomUUID().toString());
+        if (!context.getRequestId().matches("[A-Za-z0-9_-]{8,64}")) return Result.fail(400, "请求标识无效");
+        log.info("agent.route request={} mode={} background={} engine={} reason={}", context.getRequestId(),
+                context.getMode(), background, route.worker() ? "python" : "java", route.reason());
+        if (route.worker()) {
+            var accepted = pythonJobs.submit(message, context, refs);
+            if (background) return Result.ok(accepted);
+            return awaitWorker(accepted, context);
+        }
+        return Result.ok(background ? orchestrator.submitChat(message, conversationId, context, refs, collab)
+                : orchestrator.chatSync(message, conversationId, context, refs, collab));
+    }
+
+    // Submission has committed. Never hold a database transaction while waiting for the Worker.
+    private Result<Map<String, Object>> awaitWorker(Map<String, Object> accepted, ToolContext ctx) {
+        long start = System.nanoTime();
+        long wait = Math.clamp(syncWaitMs, 0L, 120000L);
+        for (long delay = 50; ; delay = Math.min(500, delay * 2)) {
+            long elapsed = (System.nanoTime() - start) / 1_000_000;
+            var result = pythonJobs.syncResult(ctx, elapsed);
+            if (result != null) return Result.ok(result);
+            long left = wait - (System.nanoTime() - start) / 1_000_000;
+            if (left <= 0) break;
+            try {
+                Thread.sleep(Math.min(delay, left));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        var pending = Result.<Map<String, Object>>fail(202, "请求已受理，请使用 requestId 查询进度");
+        pending.setData(accepted);
+        return pending;
     }
 
     /** 中止一次进行中的回答（编排器在下一个阶段边界退出） */

@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @Profile("postgresql & !postgresql-candidate")
 @ConditionalOnProperty(name = "pams.agent.python.enabled", havingValue = "true")
@@ -136,15 +137,31 @@ public class PythonAgentJobs {
             throw new IllegalStateException("Python agent requires PostgreSQL schema V79");
     }
 
-    public boolean routes(String message, ToolContext ctx, List<Map<String, Object>> refs, boolean collab) {
+    public record Route(boolean worker, String reason) {}
+
+    public Route route(String message, ToolContext ctx, List<Map<String, Object>> refs, boolean collab) {
         long org = ctx.getLoginUser().getOrgId();
-        if (ctx.isKb()) return knowledgeOrganizations.contains(org) && refs.isEmpty()
-                && !LongTermMemory.isCommand(message) && providers.workerProvider(org) != null;
-        if (!refs.isEmpty() && !grpcEnabled) return false;
-        if (!refs.isEmpty() && (!modelOrganizations.contains(org) || providers.workerProvider(org) == null)) return false;
-        if (ctx.isReadonly()) return organizations.contains(org) || modelOrganizations.contains(org);
-        return writeOrganizations.contains(org) && providers.workerProvider(org) != null
-                && !collaboration.route(message, ctx.getMode(), collab).upgrade();
+        if (LongTermMemory.isCommand(message)) return new Route(false, "memory");
+        if (ctx.isKb()) {
+            if (!knowledgeOrganizations.contains(org) || !refs.isEmpty()) return new Route(false, "kb_scope");
+            return modelRoute(org, "knowledge");
+        }
+        if (!refs.isEmpty() && (!grpcEnabled || !modelOrganizations.contains(org)))
+            return new Route(false, "attachment_scope");
+        if (ctx.isReadonly()) {
+            if (modelOrganizations.contains(org) && providers.workerProvider(org) != null)
+                return new Route(true, "readonly_model");
+            if (!refs.isEmpty()) return new Route(false, "model_unavailable");
+            if (organizations.contains(org) || modelOrganizations.contains(org)) return new Route(true, "readonly_rule");
+            return new Route(false, "readonly_scope");
+        }
+        if (!writeOrganizations.contains(org)) return new Route(false, "write_scope");
+        if (collaboration.route(message, ctx.getMode(), collab).upgrade()) return new Route(false, "collaboration");
+        return modelRoute(org, "standard");
+    }
+
+    private Route modelRoute(long org, String reason) {
+        return providers.workerProvider(org) == null ? new Route(false, "model_unavailable") : new Route(true, reason);
     }
 
     @Transactional
@@ -175,11 +192,48 @@ public class PythonAgentJobs {
             throw new BizException(409, "模型配置已变化，请重新发起");
         var attached = refsResolver.resolve(refs, bound);
         queue(request, ctx.getMode(), prompt, model, provider, null);
-        if (ctx.isKb()) requests.openSteering(stream);
+        if (model) requests.openSteering(stream);
         conversations.save(conversation.getId(), AgentMessage.ROLE_USER, message, Sensitivity.NORMAL, null,
                 null, attached.references(), stream, null, null, ctx.getMode(), null);
         conversations.touch(conversation.getId());
         return accepted;
+    }
+
+    // Each poll reads committed request state and rechecks access before returning the persisted message.
+    @Transactional(readOnly = true, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Map<String, Object> syncResult(ToolContext ctx, long elapsed) {
+        var request = requests.owned(ctx.getRequestId(), ctx.getUserId());
+        if (!requests.live(request)) throw new BizException(403, "请求权限已变化");
+        if (request.isCancelled()) {
+            var cancelled = new java.util.LinkedHashMap<String, Object>();
+            cancelled.put("streamId", request.getStreamId());
+            cancelled.put("requestId", request.getId());
+            cancelled.put("conversationId", request.getConversationId());
+            cancelled.put("messageId", null);
+            cancelled.put("executionState", "CANCELLED");
+            cancelled.put("reply", "本次生成已停止。已提交的业务动作请查看执行结果。");
+            return cancelled;
+        }
+        String status = request.getStatus();
+        if ("RUNNING".equals(status)) return null;
+        if (!WAITING.contains(status) && !"SUCCESS".equals(status)) throw new BizException(502, "助手执行失败");
+        var conversation = request.getConversationId();
+        var stream = request.getStreamId();
+        var message = conversations.requestMessage(conversation, ctx.getUserId(), stream, ctx.derive(conversation, stream));
+        if (message == null) throw new BizException(409, "请求结果不可用");
+        var out = new java.util.LinkedHashMap<String, Object>();
+        for (String field : List.of("toolCalls", "plan", "form", "references", "citations", "thinking",
+                "thinkingNotes", "mode", "provider")) out.put(field, message.get(field));
+        out.put("requestId", request.getId());
+        out.put("streamId", stream);
+        out.put("conversationId", conversation);
+        out.put("messageId", message.get("id"));
+        out.put("reply", message.get("content"));
+        out.put("executionState", status);
+        out.put("degraded", "stub".equals(message.get("provider")));
+        out.put("durationMs", elapsed);
+        out.put("pendingTaskCount", taskGate.countPending(ctx.getUserId()));
+        return out;
     }
 
     private String newStream(long user) {
@@ -206,6 +260,8 @@ public class PythonAgentJobs {
                 model ? "MODEL" : "STUB", model ? 2 : 1,
                 model && !ToolContext.MODE_KB.equals(mode) ? snapshotHistory(request.getConversationId()) : null, parent);
         dispatch(id, 1, "work", 0);
+        afterCommit(() -> log.info(
+                "agent.dispatch request={} mode={} engine={}", request.getId(), mode, model ? "python_model" : "python_rule"));
     }
 
     public boolean exists(String request) {
@@ -359,6 +415,14 @@ public class PythonAgentJobs {
                 summary += "\n\n" + attachment;
             }
         }
+        // Only the expert turn can act on corrections. Keep the original prompt immutable for draft authorization.
+        if (summary != null) {
+            var inputs = requests.steeringAfter(job.stream(), 0, false);
+            if (!inputs.isEmpty()) {
+                summary += policy.egressText(Sensitivity.SENSITIVE, SteeringInput.appendTo("", inputs));
+                requests.markSteeringConsumed(job.stream(), inputs.size());
+            }
+        }
         return new ModelTurn(connection, history, summary, operation == null ? modelTools(job, false) : List.of());
     }
 
@@ -459,6 +523,7 @@ public class PythonAgentJobs {
         if (job == null || !job.model() || ToolContext.MODE_KB.equals(job.mode())) return null;
         var identity = authority(job);
         if (!ready(job, identity) || !leaseLive(id)) return null;
+        if (rescheduleIfCorrected(job)) return null;
         var ctx = toolContext(job);
         var tool = registry.find(call.name())
                 .filter(candidate -> ToolContractPolicy.canOfferToWorker(candidate, grpc) && registry.visibleTo(candidate, ctx)).orElse(null);
@@ -496,7 +561,8 @@ public class PythonAgentJobs {
         var raw = result.plan();
         var plan = raw == null ? null : taskGate.createPlan(ctx, tool, raw.summary(), raw.total(), raw.items(),
                 raw.skipped(), raw.detailLines(), raw.reversible(), raw.preview());
-        if (grpc && plan != null && tool instanceof com.pams.module.agent.core.WriteAgentTool draft
+        if (grpc && plan != null && requests.steeringAfter(job.stream(), 0, false).isEmpty()
+                && tool instanceof com.pams.module.agent.core.WriteAgentTool draft
                 && draft.saveDraftInTurn(arguments)) {
             var receipt = taskGate.completeWorkerDraft(plan, ctx, arguments);
             if (receipt != null) {
@@ -712,6 +778,7 @@ public class PythonAgentJobs {
         var authority = authority(job);
         if (!ready(job, authority) || !leaseLive(id)) return false;
 
+        if ("SUCCESS".equals(completion.status()) && job.model() && rescheduleIfCorrected(job)) return true;
         if ("SUCCESS".equals(completion.status()) && !materialSourcesReadable(job)) {
             terminal(job, "FAILED", authority.username(), false);
             return true;
@@ -896,17 +963,30 @@ public class PythonAgentJobs {
         return false;
     }
 
+    // authority() holds the request row lock through tool dispatch or final commit.
+    // Fence the previous lease before dispatching a new attempt with the same request and budgets.
+    private boolean rescheduleIfCorrected(Job job) {
+        var request = requests.byStream(job.stream()).orElseThrow();
+        if (requests.steeringAfter(job.stream(), request.getSteeringConsumed(), false).isEmpty()) return false;
+        requeue(job, 0);
+        return true;
+    }
+
     private void retry(Job job, String username) {
         if (job.attempt() > RETRY_SECONDS.length) {
             terminal(job, "FAILED", username, true);
             return;
         }
+        requeue(job, RETRY_SECONDS[job.attempt() - 1]);
+    }
+
+    private void requeue(Job job, int delaySeconds) {
         long version = job.dispatch() + 1;
         db.update("""
                 UPDATE agent_python_job SET status = 'QUEUED', lease_token = NULL, lease_until = NULL,
                     dispatch_version = ? WHERE id = ?
                 """, version, job.id());
-        dispatch(job.id(), version, "work", RETRY_SECONDS[job.attempt() - 1]);
+        dispatch(job.id(), version, "work", delaySeconds);
     }
 
     private void terminal(Job job, String status, String username, boolean dead) {
