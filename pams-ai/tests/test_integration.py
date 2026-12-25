@@ -172,7 +172,11 @@ def test_ordinary_chat_contract(tmp_path):
     run_contract(tmp_path, ordinary_only=True)
 
 
-def run_contract(tmp_path, *, ordinary_only):
+def test_collaboration_contract(tmp_path):
+    run_contract(tmp_path, ordinary_only=True, collaboration_only=True)
+
+
+def run_contract(tmp_path, *, ordinary_only, collaboration_only=False):
     transport = os.environ.get("PAMS_AI_TEST_COMPUTE_TRANSPORT", "grpc")
     assert transport in ("https", "grpc")
     use_grpc = transport == "grpc"
@@ -398,6 +402,12 @@ ssl_options.fail_if_no_peer_cert = false
                     'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish',
                     'plan:view', 'plan:edit', 'material:view', 'file:view')
                 """)
+            if collaboration_only:
+                sql(f"""
+                    INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
+                    SELECT 1, u.role_id, p.id, 'ORG' FROM pams.sys_user u CROSS JOIN pams.permission p
+                    WHERE u.id = {uid} AND p.code = 'task:view'
+                    """)
             assert internal.get("health").json() == {"schema_version": 1}
             assert internal.get("knowledge/v1/health").json() == {"schema_version": 1}
             if worker_grpc:
@@ -437,6 +447,83 @@ ssl_options.fail_if_no_peer_cert = false
                 response.raise_for_status()
                 return response.json()["data"]
 
+            def verify_collaboration(provider, model_requests):
+                assert check_health(collab_target, cert, collab_token, COLLABORATION_SERVICE)
+                for token, code in ((api_token, grpc.StatusCode.UNAUTHENTICATED),
+                                    (collab_token, grpc.StatusCode.INVALID_ARGUMENT)):
+                    with worker_channel(collab_target, cert, token) as channel:
+                        rejects_rpc(code, CollaborationInferenceServiceStub(channel).Infer, InferRequest())
+                for protocol, endpoint in (("openai_responses", "/v1/responses"),
+                                           ("openai_chat_completions", "/v1/chat/completions")):
+                    sql(f"UPDATE pams.agent_provider_config SET protocol='{protocol}', version=version+1 WHERE id={provider}")
+                    preview = public.post("agent/team/plan/controlled", json={
+                        "goal": "查询活动，协作规划夹具", "toolMode": "readonly",
+                    }).raise_for_status().json()["data"]
+                    assert preview["status"] == "MODEL_PLAN_VALIDATED" and preview["previewOnly"]
+                    assert model_requests[-1][0] == endpoint and model_requests[-1][2]
+                    count = len(model_requests)
+                    name = "协作确认活动" if protocol == "openai_responses" else "协作确认活动 Chat"
+                    collaboration = submit("查询活动并策划方案，协作夹具 " + name, mode="standard", collab=True)
+                    stream = collaboration["streamId"]
+                    request_id = collaboration["requestId"]
+                    assert not dbjob(request_id)
+                    action = wait(lambda stream=stream: sql(f"""
+                        SELECT action_task_id FROM pams.agent_work_item w JOIN pams.agent_run r ON r.id=w.run_id
+                        WHERE r.stream_id='{stream}' AND w.status='WAITING_CONFIRM'
+                        """), timeout=25)
+                    frames = public.get(f"agent/streams/{stream}/events").text
+                    events = [line.removeprefix("event:") for line in frames.splitlines() if line.startswith("event:")]
+                    assert {"COLLAB_DECISION", "TOOL_END", "PLAN_READY", "MESSAGE_DONE", "stream_closed"} <= set(events), events
+                    assert '"executionState":"WAITING_CONFIRM"' in frames and '"provider":"python"' in frames
+                    captures = model_requests[count:]
+                    assert all(path == endpoint and allowed for path, _, allowed in captures)
+                    history = [item for _, body, _ in captures
+                               for item in body["input" if protocol == "openai_responses" else "messages"]]
+                    assert any(item.get("type") == "function_call_output" or item.get("role") == "tool"
+                               for item in history)
+                    assert sql(f"SELECT count(*) FROM pams.activity WHERE name='{name}'") == "0"
+                    plan = public.get(f"agent/tasks/{action}").raise_for_status().json()["data"]["plan"]
+                    assert sql(f"""SELECT blackboard_json->>'pythonScheduled' FROM pams.agent_run
+                                   WHERE stream_id='{stream}' AND dispatch_token IS NULL""") == "true"
+                    if collaboration_only and protocol == "openai_responses":
+                        stop(api_proc)
+                        api()
+                        wait(lambda: httpx.get(health, verify=tls, trust_env=False).status_code == 401)
+                        assert check_health(collab_target, cert, collab_token, COLLABORATION_SERVICE)
+                    for _ in range(2):
+                        confirmation = public.post(f"agent/tasks/{action}/confirm", json={
+                            "mode": "standard", "confirmToken": plan["confirmToken"],
+                        }).raise_for_status().json()["data"]
+                        assert confirmation["status"] == "SUCCESS"
+                    wait(lambda stream=stream: sql(f"SELECT status FROM pams.agent_run WHERE stream_id='{stream}'")
+                         == "SUCCESS")
+                    assert sql(f"SELECT count(*) FROM pams.activity WHERE name='{name}'") == "1"
+                    wait(lambda stream=stream: sql(f"""
+                        SELECT blackboard_json->'findings'->0->>'agent' FROM pams.agent_run
+                        WHERE stream_id='{stream}' AND dispatch_token IS NULL
+                        """) == "reviewer")
+                    assert sql(f"""
+                        SELECT ref.value->>'actionId' FROM pams.agent_step s
+                        JOIN pams.agent_run r ON r.id=s.run_id,
+                        LATERAL jsonb_each(s.input_json->'inputRefs') ref
+                        WHERE r.stream_id='{stream}' AND s.agent_name='reviewer' AND ref.value->>'actionId'<>'0'
+                        """) == action
+                    assert sql(f"""
+                        SELECT string_agg(w.agent_name || ':' || w.attempt, ',' ORDER BY w.node_key)
+                        FROM pams.agent_work_item w JOIN pams.agent_run r ON r.id=w.run_id
+                        WHERE r.stream_id='{stream}' AND w.status='SUCCESS'
+                        """) == "retrieval:1,planning:1,reviewer:1"
+
+                if collaboration_only:
+                    failed = submit("查询活动资料和本人待办并写推文，并行协作夹具", mode="standard", collab=True)
+                    stream = failed["streamId"]
+                    public.get(f"agent/streams/{stream}/events").raise_for_status()
+                    assert sql(f"""
+                        SELECT string_agg(w.agent_name || ':' || w.status || ':' || w.attempt, ',' ORDER BY w.node_key)
+                        FROM pams.agent_work_item w JOIN pams.agent_run r ON r.id=w.run_id
+                        WHERE r.stream_id='{stream}' AND r.dispatch_token IS NULL
+                        """) == "retrieval:SUCCESS:1,retrieval:SUCCESS:1,writing:FAILED:1,reviewer:QUEUED:0"
+
             if ordinary_only:
                 with model_server(cert, key) as (model_url, model_requests, unblock):
                     provider = int(sql(f"""
@@ -446,6 +533,9 @@ ssl_options.fail_if_no_peer_cert = false
                         RETURNING id
                         """))
                     sql(f"INSERT INTO pams.agent_provider_default (org_id, config_id) VALUES (1, {provider})")
+                    if collaboration_only:
+                        verify_collaboration(provider, model_requests)
+                        return
                     worker("ordinary", 0, model=True)
                     wait(lambda: "consuming" in (tmp_path / "ordinary.log").read_text(encoding="utf-8").lower())
                     material = verify_worker(public, sql, uid, tmp_path, submit, wait, dbjob, model_requests, unblock)
@@ -728,49 +818,7 @@ ssl_options.fail_if_no_peer_cert = false
                     assert "Python Worker 正在处理，完成后显示完整答复。" in frames
 
                 if worker_grpc:
-                    assert check_health(collab_target, cert, collab_token, COLLABORATION_SERVICE)
-                    for token, code in ((api_token, grpc.StatusCode.UNAUTHENTICATED),
-                                        (collab_token, grpc.StatusCode.INVALID_ARGUMENT)):
-                        with worker_channel(collab_target, cert, token) as channel:
-                            rejects_rpc(code, CollaborationInferenceServiceStub(channel).Infer, InferRequest())
-                    for protocol, endpoint in (("openai_responses", "/v1/responses"),
-                                               ("openai_chat_completions", "/v1/chat/completions")):
-                        sql(f"UPDATE pams.agent_provider_config SET protocol='{protocol}', version=version+1 WHERE id={provider}")
-                        preview = public.post("agent/team/plan/controlled", json={
-                            "goal": "查询活动，协作规划夹具", "toolMode": "readonly",
-                        }).raise_for_status().json()["data"]
-                        assert preview["status"] == "MODEL_PLAN_VALIDATED" and preview["previewOnly"]
-                        assert model_requests[-1][0] == endpoint and model_requests[-1][2]
-                        count = len(model_requests)
-                        name = "协作确认活动" if protocol == "openai_responses" else "协作确认活动 Chat"
-                        collaboration = submit("查询活动并策划方案，协作夹具 " + name, mode="standard", collab=True)
-                        stream = collaboration["streamId"]
-                        request_id = collaboration["requestId"]
-                        assert not dbjob(request_id)
-                        action = wait(lambda stream=stream: sql(f"""
-                            SELECT action_task_id FROM pams.agent_work_item w JOIN pams.agent_run r ON r.id=w.run_id
-                            WHERE r.stream_id='{stream}' AND w.status='WAITING_CONFIRM'
-                            """), timeout=25)
-                        frames = public.get(f"agent/streams/{stream}/events").text
-                        events = [line.removeprefix("event:") for line in frames.splitlines() if line.startswith("event:")]
-                        assert {"COLLAB_DECISION", "TOOL_END", "PLAN_READY", "MESSAGE_DONE", "stream_closed"} <= set(events), events
-                        assert '"executionState":"WAITING_CONFIRM"' in frames and '"provider":"python"' in frames
-                        captures = model_requests[count:]
-                        assert all(path == endpoint and allowed for path, _, allowed in captures)
-                        history = [item for _, body, _ in captures
-                                   for item in body["input" if protocol == "openai_responses" else "messages"]]
-                        assert any(item.get("type") == "function_call_output" or item.get("role") == "tool"
-                                   for item in history)
-                        assert sql(f"SELECT count(*) FROM pams.activity WHERE name='{name}'") == "0"
-                        plan = public.get(f"agent/tasks/{action}").raise_for_status().json()["data"]["plan"]
-                        for _ in range(2):
-                            confirmation = public.post(f"agent/tasks/{action}/confirm", json={
-                                "mode": "standard", "confirmToken": plan["confirmToken"],
-                            }).raise_for_status().json()["data"]
-                            assert confirmation["status"] == "SUCCESS"
-                        wait(lambda stream=stream: sql(f"SELECT status FROM pams.agent_run WHERE stream_id='{stream}'")
-                             == "SUCCESS")
-                        assert sql(f"SELECT count(*) FROM pams.activity WHERE name='{name}'") == "1"
+                    verify_collaboration(provider, model_requests)
                     verify_worker_answers(public, sql, submit, wait, dbjob, model_requests, unblock)
                     unblock.clear()
                     count = len(model_requests)

@@ -6,6 +6,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.protobuf.ByteString;
 import com.pams.contracts.agent.v1.CollaborationInferenceServiceGrpc;
 import com.pams.contracts.agent.v1.InferRequest;
+import com.pams.contracts.agent.v1.CollabGoal;
+import com.pams.contracts.agent.v1.CollabPlan;
+import com.pams.contracts.agent.v1.CollabSnapshot;
+import com.pams.contracts.agent.v1.CollabDecision;
 import com.pams.contracts.agent.v1.ModelConnection;
 import com.pams.contracts.agent.v1.ModelProtocol;
 import com.pams.module.agent.llm.LlmCancellation;
@@ -42,6 +46,14 @@ public class PythonCollaborationGrpc {
         stub = CollaborationInferenceServiceGrpc.newBlockingStub(channel)
                 .withCallCredentials(PythonComputeGrpc.bearer(token));
         this.deadlineMs = Math.max(1, deadlineMs);
+    }
+
+    public CollabPlan plan(CollabGoal goal) {
+        return stub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS).plan(goal);
+    }
+
+    public CollabDecision advance(CollabSnapshot snapshot) {
+        return stub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS).advance(snapshot);
     }
 
     public JsonNode infer(WorkerModelConnection model, ObjectNode body) {

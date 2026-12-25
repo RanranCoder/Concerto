@@ -1,4 +1,4 @@
-"""Bounded unary model inference for the Java collaboration scheduler."""
+"""Collaboration planning, scheduling and bounded unary inference."""
 
 import asyncio
 import json
@@ -17,6 +17,7 @@ from concerto.contracts.agent.v1 import collaboration_pb2 as collaboration
 from concerto.contracts.agent.v1 import collaboration_pb2_grpc as rpc
 
 from . import model
+from .collaboration import advance, plan
 from .compute_grpc import ServiceIdentity
 from .contracts import ModelConnection
 
@@ -32,6 +33,17 @@ class Inference(rpc.CollaborationInferenceServiceServicer):
     def __init__(self, model_tls, workers):
         self.model_tls = model_tls
         self.slots = BoundedSemaphore(workers)
+
+    def Plan(self, request, context):
+        if not request.goal.strip() or request.ByteSize() > MAX_BODY_BYTES:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid collaboration goal")
+        return plan(request)
+
+    def Advance(self, request, context):
+        try:
+            return advance(request)
+        except ValueError:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid collaboration snapshot")
 
     def Infer(self, request, context):
         try:

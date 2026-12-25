@@ -9,6 +9,8 @@ option java_package = "com.pams.contracts.agent.v1";
 
 service CollaborationInferenceService {
   rpc Infer(InferRequest) returns (InferResponse);
+  rpc Plan(CollabGoal) returns (CollabPlan);
+  rpc Advance(CollabSnapshot) returns (CollabDecision);
 }
 
 message InferRequest {
@@ -20,4 +22,50 @@ message InferRequest {
 message InferResponse {
   // Native JSON retains tool call IDs, token usage and stateless Responses continuation items.
   bytes response_json = 1;
+}
+
+message CollabGoal {
+  string goal = 1;
+  repeated string enabled = 2;
+}
+
+message CollabPlan {
+  message Step {
+    string expert = 1;
+    string instruction = 2;
+    repeated int32 dependencies = 3; // one-based positions
+  }
+  repeated Step steps = 1;
+}
+
+// Only references cross this boundary. Facts and action receipts stay in Java.
+message CollabSnapshot {
+  message Node {
+    int64 id = 1;
+    int32 key = 2;
+    int32 revision = 3;
+    int32 attempt = 4;
+    string status = 5;
+    repeated int32 dependencies = 6;
+    int64 action_id = 7;
+    string expert = 8;
+    bool has_output = 9;
+  }
+  int64 run_id = 1;
+  int64 version = 2;
+  string lease = 3;
+  int32 capacity = 4;
+  repeated Node nodes = 5;
+}
+
+message CollabDecision {
+  message Dispatch {
+    int64 id = 1;
+    repeated int64 inputs = 2;
+  }
+  int64 run_id = 1;
+  int64 version = 2;
+  string lease = 3;
+  repeated Dispatch batch = 4;
+  repeated int64 findings = 5;
 }

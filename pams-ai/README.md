@@ -69,7 +69,9 @@ Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选
 
 `PAMS_AI_COLLAB_GRPC_ENABLED=true` 在 `ai-api:8447` 启用协作推理监听。配置独立的 `PAMS_AI_COLLAB_GRPC_TOKEN` 和 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`。`PAMS_AI_COLLAB_GRPC_WORKERS` 默认为 2。组织模型使用私有 CA 时，通过 `PAMS_AI_COLLAB_MODEL_CA_FILE` 指定 `ai-api` 容器可读取的 CA 文件。
 
-`PAMS_AGENT_PYTHON_COLLAB_ORG_IDS` 启用有组织级模型的协作专家、预览审查和受控规划。Python 执行已授权的单轮模型请求，Java 处理节点状态、工具、确认与回执。 [批次 6 启用与回退](../docs/Concerto-平台升级-批次6.md)
+`PAMS_AGENT_PYTHON_COLLAB_ORG_IDS` 启用有组织级模型的协作专家、预览审查和受控规划。普通多专家协作通过同一服务的 `Plan` 和 `Advance` 完成规划与分批调度，`Infer` 继续执行已授权的模型请求。Java 校验节点版本、保存进度、执行工具并处理确认与回执。受控能力计划保留原执行路径。 [批次 6 启用与回退](../docs/Concerto-平台升级-批次6.md)
+
+升级时先部署包含两个新 RPC 的 Python API，再部署 Java。关闭组织名单仅影响新任务的调度选择。在途 Python 协作任务仍需要新版服务，请在回退服务前完成或取消这些任务。修改共享 proto 后在本目录运行 `python generate_proto.py`。构建后端 JAR 后，可用 `PAMS_AI_INTEGRATION=1 python -m pytest -q tests/test_integration.py::test_collaboration_contract` 单独验收协作链路。
 
 ## 知识库计算与重建
 

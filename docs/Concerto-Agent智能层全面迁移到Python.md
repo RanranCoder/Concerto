@@ -32,7 +32,7 @@
 | 标准模式 | 需要开放写入、可用模型且未升级为协作 | 不满足条件时记录明确原因，避免静默进入另一套推理流程 |
 | 含引用聊天 | 普通 Worker 需要 gRPC 和可用的组织模型 | 文件变化、失权及超长材料续读 |
 | 知识库 | 专用名单、无附加引用、非记忆命令且模型可用时走 Python | 补充指令重新检索，带引用和记忆命令走明确路径 |
-| 多 Agent 协作 | Java 安排节点，可委托 Python 完成单轮推理 | Python 选择后续节点，重启后从已保存的进度继续 |
+| 多 Agent 协作 | 试点组织绑定模型后由 Python 提交协作计划和调度批次，其余沿用 Java | Python 选择后续节点，重启后从已保存的进度继续 |
 
 核查部署时分别记录 `PAMS_AGENT_PYTHON_ENABLED` 和同前缀的 `ORG_IDS`、`MODEL_ORG_IDS`、`WRITE_ORG_IDS`、`KB_ORG_IDS`、`COLLAB_ORG_IDS`。同时核对传输方式、模型可用性和实际消费记录。单看容器健康检查无法确定请求使用了哪条路径。
 
@@ -85,11 +85,34 @@ PAMS_AI_INTEGRATION=1 uv run --locked pytest -q tests/test_integration.py::test_
 
 ### 第二阶段 · 迁移多 Agent 调度
 
-- [ ] 将任务拆分、专家选择、依赖判断、共享上下文更新、审查和汇总移入 Python。复用现有协作推理接口。
-- [ ] 约定每个节点的任务 ID、版本、租约、输入引用和回执 ID。Python 提交下一步计划，Java 校验版本并持久化。每个任务只允许一个调度方。
-- [ ] 遇到等待补参或确认时释放执行资源。恢复后先读取业务回执，遇到结果不明的写入先核对。
+- [x] 将任务拆分、专家选择、依赖判断、共享上下文更新、审查和汇总移入 Python。复用现有协作推理接口。
+- [x] 约定每个节点的任务 ID、版本、租约、输入引用和回执 ID。Python 提交下一步计划，Java 校验版本并持久化。每个任务只允许一个调度方。
+- [x] 遇到等待补参或确认时释放执行资源。恢复后先读取业务回执，遇到结果不明的写入先核对。
 
 **验收**　用“查活动资料 → 生成预览 → 人工确认 → 汇总结果”测试并行读取、专家失败、Worker 重启和重复确认。已完成节点无需重做，业务只提交一次。
+
+#### 调度协议和适用范围
+
+普通协作沿用 Java 的入口升级判断、组织名单与模型绑定。进入协作后，Python 按脱敏目标和启用的专家拆分任务，返回指令、依赖和审查节点。Java 在本地加入原始目标和已授权引用。补充指令重排时沿用同一调度方。原有受控能力计划、未命中试点和存量无标记的任务继续使用 Java 调度。
+
+- `Plan` 生成有序无环图。活动资料和本人待办可拆成两个读取节点。P1 串行，其他模式沿用 Java 并发上限。
+- `Advance` 读取任务 ID、事件版本、调度租约和各节点的 ID、依赖键、修订号、尝试号、状态与动作 ID。Python 选择可执行批次和上游证据引用，审查专家结合业务回执汇总，返回的要点顺序优先展示审查结论。Java 负责从本地解析引用、脱敏、渲染状态和保存黑板。
+- `agent_run.blackboard_json.pythonScheduled` 固定调度方。Java 加锁复核整份快照，拒绝重复节点、失效租约、越界输入或过期版本。并发结算改变版本时重新取快照。节点尝试的 `inputRefs` 以工作项 ID 为键，记录上游修订号、尝试号和动作 ID，后者为 0 表示没有业务动作。
+- 等待期间释放调度租约。确认后使用动作 ID 读取持久化回执。结果不明的动作保留 `NEEDS_RECONCILE`，依赖节点不得抢跑。Python API 无需保存会话内存。服务不可用时不切换调度方，恢复后可从任务详情续跑。
+
+#### 本地复测
+
+使用 JDK 21、Docker、OpenSSL 和项目 Python 虚拟环境。隔离验收使用模拟模型和真实 PostgreSQL、RabbitMQ、Java 及 Python API。协作 RPC 由 Python API 承载，重启测试针对该进程。
+
+```bash
+mvn -pl pams-backend -Dtest=DagSchedulerTest,CollaborationRouterTest,MultiAgentBaseTest,SpecialistLoopTest,ControlledExecutionIntegrationTest package
+cd pams-ai
+python generate_proto.py
+python -m pytest -q tests/test_collaboration.py
+PAMS_AI_INTEGRATION=1 python -m pytest -q tests/test_integration.py::test_collaboration_contract
+```
+
+本次隔离验收中，Responses 与 Chat Completions 均通过查询、创建预览、重复确认与审查。每个协议分别创建一条活动记录，检索、策划和审查各执行一次，审查输入引用已确认的动作 ID。Responses 在等待确认时重启了 Python API。另一个 P3 场景使用双请求同步屏障验证并行读取活动与本人待办，写作专家请求越界工具后失败，审查节点保持排队且尝试次数为零。真实模型质量、延迟和生产切换未在此次验证范围内。
 
 ### 第三阶段 · 补齐工具覆盖
 

@@ -2,6 +2,7 @@ package com.pams.module.agent.orchestration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.*;
+import com.pams.contracts.agent.v1.CollabDecision;
 import com.pams.module.agent.core.*;
 import com.pams.module.agent.entity.*;
 import com.pams.module.agent.llm.LlmProvider;
@@ -31,6 +32,36 @@ import static org.mockito.ArgumentMatchers.*;
 /** Real H2, real tool previews/commits, scripted model. No paid model or business writes outside test data. */
 @SpringBootTest @ActiveProfiles("test")
 class DagSchedulerTest {
+    @Test void remoteBatchIsBoundToLeaseVersionAndAuthorizedInputs() {
+        var run = runService.startRun(null, 1L, "协作调度", "P2");
+        Long id = run.getId();
+        runIds.add(id);
+        var board = new Blackboard();
+        board.setPythonScheduled(true);
+        board.setPlan(List.of(node(1, "first"), node(2, "second"), node(3, "review", 1, 2)));
+        state.initialize(id, board, ctx.withRunId(id));
+        assertThat(state.acquire(id, "lease")).isTrue();
+        var sent = state.snapshot(state.owned(id, 1L), "lease", 2);
+        long first = sent.getNodes(0).getId();
+        long second = sent.getNodes(1).getId();
+        var proposal = CollabDecision.newBuilder().setRunId(id).setVersion(sent.getVersion()).setLease("lease")
+                .addBatch(CollabDecision.Dispatch.newBuilder().setId(second))
+                .addBatch(CollabDecision.Dispatch.newBuilder().setId(first)).build();
+        assertThatThrownBy(() -> state.begin(id, first, "lease")).isInstanceOf(BizException.class);
+        var invalid = List.of(proposal.toBuilder().setLease("old").build(),
+                proposal.toBuilder().setVersion(0).build(),
+                proposal.toBuilder().setBatch(1, proposal.getBatch(0)).build(),
+                proposal.toBuilder().setBatch(1, proposal.getBatch(1).toBuilder().addInputs(second)).build(),
+                proposal.toBuilder().setBatch(1, proposal.getBatch(1).toBuilder().setId(sent.getNodes(2).getId())).build());
+        for (var stale : invalid)
+            assertThatThrownBy(() -> state.accept(sent, stale)).isInstanceOf(BizException.class);
+        assertThat(state.nodes(id)).extracting(AgentWorkItem::getAttempt).containsExactly(0, 0, 0);
+        assertThat(state.accept(sent, proposal).orElseThrow()).extracting(AgentWorkItem::getId)
+                .containsExactly(second, first);
+        assertThat(state.accept(sent, proposal)).isEmpty();
+        assertThat(state.nodes(id)).extracting(AgentWorkItem::getAttempt).containsExactly(1, 1, 0);
+    }
+
     @Test void revokedConfirmationDoesNotStartDescendants() {
         var run=initialize(node(1,"creation"),node(2,"downstream",1));
         when(caller.callIsolated(anyList(),anyList(),any())).thenReturn(create("-denied"));

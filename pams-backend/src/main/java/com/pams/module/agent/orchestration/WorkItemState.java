@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
 import com.pams.common.OrgContext;
+import com.pams.contracts.agent.v1.CollabSnapshot;
+import com.pams.contracts.agent.v1.CollabDecision;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.agent.core.PolicyGuard;
 import com.pams.module.agent.core.Sensitivity;
@@ -85,6 +87,7 @@ public class WorkItemState {
         AgentRun run=lock(runId);
         if(!Objects.equals(run.getUserId(),ctx.getUserId())) throw new BizException(403,"无权执行任务");
         if(!nodes(runId).isEmpty()) throw new BizException(4400,"任务已初始化");
+        if (bb.isPythonScheduled()) run.setBlackboardJson(encode(bb));
         run.setStreamId(ctx.getStreamId()); run.setToolMode(ctx.getMode()); run.setAuthorityJson(encode(ctx.getAuthorities()));
         run.setRequestId(ctx.getRequestId());
         run.setUserTimezone(ctx.getTimezone());
@@ -120,18 +123,77 @@ public class WorkItemState {
         AgentRun run=lock(id);
         requireActive(run);
         if(!Objects.equals(token,run.getDispatchToken())) throw new BizException(4400,"调度权已变化");
+        if (pythonScheduled(run)) throw new BizException(409, "任务由 Python 调度");
         AgentWorkItem n=items.findById(nodeId).orElseThrow();
         if(!Objects.equals(n.getRunId(),id) || ready(id).filter(x->x.getId().equals(nodeId)).isEmpty()) throw new BizException(4400,"任务暂不可执行");
+        return startAttempt(run, n, null);
+    }
+
+    private AgentWorkItem startAttempt(AgentRun run, AgentWorkItem n, CollabDecision.Dispatch dispatch) {
+        Long id = run.getId();
         n.setStatus("RUNNING"); n.setAttempt(n.getAttempt()+1); n.setUpdatedAt(LocalDateTime.now());
         items.saveAndFlush(n);
         AgentStep step=new AgentStep(); step.setRunId(id); step.setWorkItemId(n.getId()); step.setAgentName(n.getAgentName());
         step.setRevision(n.getRevision()); step.setAttempt(n.getAttempt()); step.setStatus("RUNNING");
         step.setSeq((int)steps.countByRunId(id)+1); step.setCreatedAt(LocalDateTime.now());
         var input=new LinkedHashMap<String,Object>();input.put("instruction",n.getInstruction());input.put("dependsOn",dependencies(n));
+        if (dispatch != null) {
+            var refs = new LinkedHashMap<Long, Object>();
+            for (Long inputId : dispatch.getInputsList()) {
+                var source = items.findById(inputId).orElseThrow();
+                refs.put(inputId, Map.of("revision", source.getRevision(), "attempt", source.getAttempt(),
+                        "actionId", Objects.requireNonNullElse(source.getActionTaskId(), 0L)));
+            }
+            input.put("inputRefs", refs);
+        }
         if(n.getContractJson()!=null)input.put("contract",ControlledBindings.tree(n.getContractJson()));
         step.setInputJson(encode(input)); steps.save(step);
         update(run); return n;
     }
+    private com.fasterxml.jackson.databind.JsonNode snapshotData(AgentRun run) {
+        if (run.getBlackboardJson() == null) return json.createObjectNode();
+        try { return AgentJson.readTree(json, run.getBlackboardJson()); }
+        catch (java.io.IOException e) { throw new IllegalStateException("协作快照损坏", e); }
+    }
+
+    boolean pythonScheduled(AgentRun run) {
+        return snapshotData(run).path("pythonScheduled").asBoolean();
+    }
+
+    CollabSnapshot snapshot(AgentRun run, String token, int capacity) {
+        var snapshot = CollabSnapshot.newBuilder().setRunId(run.getId()).setVersion(run.getEventSeq())
+                .setLease(token).setCapacity(capacity);
+        for (var n : nodes(run.getId())) {
+            snapshot.addNodes(CollabSnapshot.Node.newBuilder().setId(n.getId()).setKey(n.getNodeKey())
+                    .setRevision(n.getRevision()).setAttempt(n.getAttempt()).setExpert(n.getAgentName())
+                    .setStatus(n.getStatus()).addAllDependencies(dependencies(n))
+                    .setActionId(Objects.requireNonNullElse(n.getActionTaskId(), 0L)).setHasOutput(n.getOutputText() != null));
+        }
+        return snapshot.build();
+    }
+
+    /** Empty Optional means a concurrent settlement changed the snapshot during the RPC. */
+    @Transactional
+    public Optional<List<AgentWorkItem>> accept(CollabSnapshot sent, CollabDecision reply) {
+        AgentRun run = lock(sent.getRunId());
+        requireActive(run);
+        if (!pythonScheduled(run) || !sent.getLease().equals(run.getDispatchToken()))
+            throw new BizException(409, "协作调度权已变化");
+        if (!sent.equals(snapshot(run, sent.getLease(), sent.getCapacity()))) return Optional.empty();
+        PythonDispatch.validate(sent, reply);
+        var batch = new ArrayList<AgentWorkItem>();
+        for (var dispatch : reply.getBatchList()) {
+            var node = items.findById(dispatch.getId()).orElseThrow();
+            batch.add(startAttempt(run, node, dispatch));
+        }
+        if (batch.isEmpty()) {
+            var board = blackboard(run, nodes(run.getId()));
+            board.setSummaryOrder(reply.getFindingsList());
+            run.setBlackboardJson(encode(board));
+        }
+        return Optional.of(batch);
+    }
+
     /** Called inside the same transaction as gate creation: a token always belongs to one revision. */
     @Transactional
     public void attach(AgentTask action) {
@@ -176,6 +238,7 @@ public class WorkItemState {
         AgentRun run = lock(id);
         requireActive(run);
         if (!Objects.equals(token, run.getDispatchToken())) throw new BizException(409, "协作调度权已变化");
+        if (pythonScheduled(run) != replacement.isPythonScheduled()) throw new BizException(409, "调度方已变化");
         validate(replacement.getPlan());
         var oldNodes = nodes(id);
         if (oldNodes.stream().anyMatch(node -> "RUNNING".equals(node.getStatus()) || node.getContractJson() != null)) return false;
@@ -439,11 +502,21 @@ public class WorkItemState {
     }
     public Blackboard blackboard(AgentRun run,List<AgentWorkItem> all) {
         var bb=new Blackboard(); bb.setGoal(run.getGoal()); bb.setMode(run.getMode()); bb.setPersistedState(overall(run,all));
+        var data = snapshotData(run);
+        bb.setPythonScheduled(data.path("pythonScheduled").asBoolean());
+        if (bb.isPythonScheduled()) data.path("summaryOrder").forEach(id -> bb.getSummaryOrder().add(id.asLong()));
         for(var n:all) {
             var p=new Blackboard.PlanItem(); p.setId(n.getNodeKey()); p.setAgent(n.getAgentName()); p.setTask(n.getInstruction());
             if(n.getContractJson()!=null)p.setContract(json.convertValue(ControlledBindings.tree(n.getContractJson()),new TypeReference<Map<String,Object>>(){}));
             p.setStatus(n.getStatus()); p.setDependsOn(dependencies(n)); p.setWorkItemId(n.getId()); p.setRevision(n.getRevision()); p.setAttempt(n.getAttempt()); bb.getPlan().add(p);
-            if(n.getOutputText()!=null) bb.addFinding(n.getAgentName(),n.getOutputText(),null);
+        }
+        var outputs = new LinkedHashMap<Long, AgentWorkItem>();
+        for (var n : all) if (n.getOutputText() != null) outputs.put(n.getId(), n);
+        if (!outputs.keySet().equals(new HashSet<>(bb.getSummaryOrder()))) bb.getSummaryOrder().clear();
+        Collection<Long> order = bb.getSummaryOrder().isEmpty() ? outputs.keySet() : bb.getSummaryOrder();
+        for (Long id : order) {
+            var n = outputs.get(id);
+            bb.addFinding(n.getAgentName(), n.getOutputText(), null);
         }
         return bb;
     }

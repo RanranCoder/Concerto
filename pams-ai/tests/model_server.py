@@ -14,6 +14,7 @@ SYNTHETIC_CIPHERTEXT = "AAAAAAAAAAAAAAAA.833IxZ3PWdUeRZFUtstL6byRSJ2RVwZdHbPpdo7
 def model_server(cert, key):
     records = []
     unblock = threading.Event()
+    parallel_reads = threading.Barrier(2, timeout=8)
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -60,8 +61,16 @@ def model_server(cert, key):
                 has_result = any(item.get("type") == "function_call_output" or item.get("role") == "tool"
                                  for item in messages)
                 if "你是检索专家" in system:
+                    if "并行协作夹具" in transcript and not has_result:
+                        parallel_reads.wait()
+                        if "仅查询本人的待办" in transcript:
+                            name = "queryMyPendingWork"
                     calls = not has_result
                     text = "已核对活动数据。" if has_result else ""
+                elif "并行协作夹具" in transcript:
+                    calls = True
+                    name = "outsideExpertScope"
+                    text = ""
                 elif "你是策划专家" in system:
                     calls = True
                     name = "createActivity"
