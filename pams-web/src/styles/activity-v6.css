@@ -808,3 +808,10 @@
     width: 100%;
   }
 }
+
+.activity-detail-v6 .activity-more-toggle { display: none; }
+@media (max-width: 760px) {
+  .activity-detail-v6 .activity-more-toggle { display: inline-flex; }
+  #activity-secondary-actions:not(.expanded) { display: none; }
+  .activity-detail-v6 .ant-space-item:has(> #activity-secondary-actions.expanded) { flex-basis: 100%; }
+}

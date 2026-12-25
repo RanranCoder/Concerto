@@ -347,7 +347,6 @@ export default function PartyMemberList() {
     return (
       <FormSurface
         mode="workspace"
-        description="填写身份资料、组织信息与联系方式。"
         title={editing ? '编辑成员' : '新增成员'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}

@@ -221,7 +221,7 @@ function AgendaTab({ activityId }: { activityId: number }) {
         <header className="activity-panel-head">
           <div>
             <h2>活动议程</h2>
-            <p>{list.length} 个环节 / 按步骤顺序执行</p>
+            <p>{list.length} 个环节</p>
           </div>
         </header>
         {list.length ? (
@@ -231,7 +231,7 @@ function AgendaTab({ activityId }: { activityId: number }) {
                 <span>{item.stepNo}</span>
                 <div>
                   <h3>{item.title}</h3>
-                  <p>{item.remark || '暂无补充说明'}</p>
+                  {item.remark && <p>{item.remark}</p>}
                 </div>
                 <Space>
                   <Button
@@ -259,12 +259,11 @@ function AgendaTab({ activityId }: { activityId: number }) {
             ))}
           </ol>
         ) : (
-          <Empty description="尚未安排议程，添加环节后明确执行顺序。" />
+          <Empty description="暂无议程" />
         )}
       </GlassCard>
       <FormSurface
         mode="drawer"
-        description="填写步骤顺序、标题与补充说明。"
         title={editing ? '编辑议程' : '新增议程'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -583,7 +582,6 @@ function SeatTab({ activityId }: { activityId: number }) {
 
       <FormSurface
         mode="drawer"
-        description="指定座位位置、就座人和座位类型。"
         title={editing ? '编辑座位' : '新增座位'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -694,10 +692,14 @@ export default function ActivityDetail({
       : 'basic'
   })
   const route = useLocation()
+  const clearIncomingTemplate = useCallback(() => {
+    navigate(route.pathname + route.search, { replace: true, state: null })
+  }, [navigate, route.pathname, route.search])
   useEffect(() => {
     const tab = new URLSearchParams(route.search).get('tab')
     if (tab) setActiveTab(tab)
   }, [route.key, route.search])
+  const [moreActions, setMoreActions] = useState(false)
   const [editorOpen, setEditorOpen] = useState(editOnOpen)
   const [focusTaskId, setFocusTaskId] = useState<number | undefined>(() => Number(new URLSearchParams(location.search).get('taskId')) || undefined)
   const [failed, setFailed] = useState(false)
@@ -840,8 +842,6 @@ export default function ActivityDetail({
           materials={materials}
           tasks={ganttPreviewTasks}
           onTab={changeTab}
-          onEdit={() => setEditorOpen(true)}
-          canEdit={canEditActivity}
           canViewTasks={hasPerm('task:view')}
           onTaskPlan={taskId => { setFocusTaskId(taskId); changeTab('gantt') }}
         />
@@ -875,6 +875,8 @@ export default function ActivityDetail({
           activityId={activityId}
           activity={detail.activity}
           plan={detail.plan}
+          incomingId={route.state?.templateId}
+          onTemplateHandled={clearIncomingTemplate}
           onChanged={fetchDetail}
         />
       ) : null,
@@ -923,6 +925,7 @@ export default function ActivityDetail({
         description={
           activity ? (
             <span className="activity-detail-metadata">
+              {activity?.cancelledAt ? <span>已取消 · {activity.cancelReason}</span> : activity && <StatusTag status={activity.status} />}
               <span>
                 {activity.startDate || '日期待定'}
                 {activity.endDate && activity.endDate !== activity.startDate
@@ -941,29 +944,6 @@ export default function ActivityDetail({
         }
         extra={
           <Space wrap>
-            {activity?.cancelledAt ? <span>已取消 · {activity.cancelReason}</span> : activity && <StatusTag status={activity.status} />}
-            {activity && canEditActivity && hasPerm('activity:transition') &&
-              <ActivityChange activity={activity} refresh={fetchDetail} />}
-            {activity && hasPerm('schedule:view') && (
-              <>
-                <Button
-                  onClick={() =>
-                    navigate(
-                      `/routine/activity-schedules?activityId=${activityId}`,
-                    )
-                  }
-                >
-                  岗位排班
-                </Button>
-                <Button
-                  onClick={() =>
-                    navigate(`/routine/attendance?activityId=${activityId}`)
-                  }
-                >
-                  活动考勤
-                </Button>
-              </>
-            )}
             {canEditActivity && (
               <Button
                 aria-label="编辑活动"
@@ -972,20 +952,6 @@ export default function ActivityDetail({
               >
                 编辑
               </Button>
-            )}
-            {closing && <ClosurePanel id={activityId} onClose={() => setClosing(false)} refresh={fetchDetail} />}
-            {activity && !activity.cancelledAt && activity.status !== 'ARCHIVED' && hasPerm('activity:transition') &&
-              <Button onClick={() => setClosing(true)}>收尾清单</Button>}
-            {activity?.status === 'ARCHIVED' && hasPerm('activity:transition') &&
-              <Button onClick={() => setClosing(true)}>归档复核</Button>}
-            {previousStatus && hasPerm('activity:transition') && (
-              <Popconfirm
-                title={`回退到「${ACTIVITY_STATUS_LABEL[previousStatus]}」？`}
-                description="请确认当前活动的实际进度。"
-                onConfirm={() => handleStatusChange(previousStatus)}
-              >
-                <Button loading={changing}>回退阶段</Button>
-              </Popconfirm>
             )}
             {nextStatus && hasPerm('activity:transition') && (
               <Popconfirm
@@ -998,11 +964,59 @@ export default function ActivityDetail({
               </Popconfirm>
             )}
             <Button
-              icon={<ArrowLeftOutlined />}
-              onClick={() => navigate('/activities')}
+              className="activity-more-toggle"
+              aria-expanded={moreActions}
+              aria-controls="activity-secondary-actions"
+              onClick={() => setMoreActions(open => !open)}
             >
-              返回列表
+              {moreActions ? '收起' : '更多操作'}
             </Button>
+            <div id="activity-secondary-actions" className={moreActions ? 'expanded' : ''}>
+              <Space wrap>
+                {activity && canEditActivity && hasPerm('activity:transition') &&
+                  <ActivityChange activity={activity} refresh={fetchDetail} />}
+                {activity && hasPerm('schedule:view') && (
+                  <>
+                    <Button
+                      onClick={() =>
+                        navigate(
+                          `/routine/activity-schedules?activityId=${activityId}`,
+                        )
+                      }
+                    >
+                      岗位排班
+                    </Button>
+                    <Button
+                      onClick={() =>
+                        navigate(`/routine/attendance?activityId=${activityId}`)
+                      }
+                    >
+                      活动考勤
+                    </Button>
+                  </>
+                )}
+                {closing && <ClosurePanel id={activityId} onClose={() => setClosing(false)} refresh={fetchDetail} />}
+                {activity && !activity.cancelledAt && activity.status !== 'ARCHIVED' && hasPerm('activity:transition') &&
+                  <Button onClick={() => setClosing(true)}>收尾清单</Button>}
+                {activity?.status === 'ARCHIVED' && hasPerm('activity:transition') &&
+                  <Button onClick={() => setClosing(true)}>归档复核</Button>}
+                {previousStatus && hasPerm('activity:transition') && (
+                  <Popconfirm
+                    title={`回退到「${ACTIVITY_STATUS_LABEL[previousStatus]}」？`}
+                    description="请确认当前活动的实际进度。"
+                    onConfirm={() => handleStatusChange(previousStatus)}
+                  >
+                    <Button loading={changing}>回退阶段</Button>
+                  </Popconfirm>
+                )}
+                <Button
+                  icon={<ArrowLeftOutlined />}
+                  onClick={() => navigate('/activities')}
+                >
+                  返回列表
+                </Button>
+              </Space>
+            </div>
           </Space>
         }
       />

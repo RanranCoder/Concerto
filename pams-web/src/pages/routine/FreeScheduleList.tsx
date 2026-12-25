@@ -180,7 +180,7 @@ export default function FreeScheduleList() {
           {loading ? (
             <div className="routine-empty" aria-busy="true" />
           ) : loadFailed ? (
-            <Alert type="error" showIcon message="无课表加载失败" description="请点击刷新重试。" />
+            <Alert type="error" showIcon message="无课表加载失败" />
           ) : data ? (
             <>
               <div className="business-section-head">
@@ -188,7 +188,7 @@ export default function FreeScheduleList() {
                   <h3>{data.deptName}无课表</h3>
                   <p className="routine-muted">
                     {data.semester} /{" "}
-                    {week ? `第 ${week} 周可参与人员` : "姓名后显示无课周次"}
+                    {week ? `第 ${week} 周可参与人员` : "全部周次"}
                   </p>
                 </div>
                 <span className="tone-tag tone-success">最新结果</span>
@@ -197,13 +197,8 @@ export default function FreeScheduleList() {
                 <span>
                   最近生成：{dayjs(data.createdAt).format("YYYY-MM-DD HH:mm")}
                 </span>
-                <span>单 = 单数周 / 双 = 双数周</span>
               </div>
               <FreeScheduleGrid rows={data.rows} week={week} />
-              <div className="routine-table-foot">
-                <span>节次 × 周一至周五 / 只读结果</span>
-                <span>同部门、同学期只保留最新一份</span>
-              </div>
             </>
           ) : (
             <div className="routine-empty">

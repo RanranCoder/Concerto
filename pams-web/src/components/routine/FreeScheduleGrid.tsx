@@ -42,7 +42,7 @@ export default function FreeScheduleGrid({
                         <span>{c.name}</span>
                         <small>
                           {week === undefined
-                            ? c.freeWeeks || '未标注周次'
+                            ? c.freeWeeks?.replace(/([单双])(?!周)/g, '$1周') || '未标注周次'
                             : `第 ${week} 周`}
                         </small>
                       </div>

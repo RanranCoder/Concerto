@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Alert, App, Button, Empty, Input, Spin, Table, Tag } from 'antd'
-import { ApartmentOutlined, FolderOutlined, PlusOutlined, RightOutlined, SearchOutlined, TeamOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, FolderOutlined, PlusOutlined, RightOutlined, SearchOutlined, TeamOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { deleteUnit, getCurrentOrg, getOrgStructure, type OrgAccount, type OrgInfo, type OrgStructureData, type OrgUnitNode } from '@/api/org'
 import PageHeader from '@/components/glass/PageHeader'
@@ -100,7 +100,7 @@ export default function OrgStructure() {
     })}</ul>
   }
   const memberUrl = `/members${currentId ? `?deptId=${currentId}` : ''}`, userUrl = `/admin/users${currentId ? `?deptId=${currentId}` : ''}`
-  const related = <div className="org-next"><TeamOutlined /><div><h3>让分工与成员归属保持一致</h3><p>花名册在成员管理中维护；账号归属与角色在用户管理中设置。</p></div><Button type="link" onClick={() => setEntryOpen(true)}>成员与账号入口</Button></div>
+  const related = <div className="org-next"><TeamOutlined /><Button type="link" onClick={() => setEntryOpen(true)}>成员与账号入口</Button></div>
 
   return <div className="ui-v6 org-v6">
     <PageHeader title="组织架构" extra={<>
@@ -121,7 +121,7 @@ export default function OrgStructure() {
           <Button type="link" className="org-mobile-toggle" aria-expanded={mobileOpen} aria-controls="org-tree-navigation" onClick={() => setMobileOpen(!mobileOpen)}>{mobileOpen ? '收起导航' : '切换节点'}</Button></header>
         <Input className="org-tree-search" prefix={<SearchOutlined />} placeholder="搜索部门 / 小组" aria-label="搜索架构节点" allowClear value={query} onChange={e => setQuery(e.target.value)} />
         <nav className="org-tree" id="org-tree-navigation" aria-label="选择架构节点"><div className="org-tree-root"><div className={`org-tree-row${!currentId ? ' selected' : ''}`}><span className="org-fold" /><button type="button" className="org-node" aria-current={!currentId ? 'page' : undefined} onClick={() => select(0)}><ApartmentOutlined /><span>{shortName}</span><small>{accounts.length}</small></button></div></div>
-          {filtered.length ? tree(filtered) : <p className="org-search-empty">{units.length ? '没有匹配的节点，请调整名称。' : '还没有部门，添加一个作为协作的起点。'}</p>}</nav>
+          {filtered.length ? tree(filtered) : <p className="org-search-empty">{units.length ? '没有匹配的节点，请调整名称。' : '暂无部门'}</p>}</nav>
         <footer className="org-directory-foot">{canStructure && <Button block type="dashed" icon={<PlusOutlined aria-hidden />} disabled={disabled} onClick={() => openCreate(null)}>添加一级节点</Button>}<p>右侧数字为含下级的账号数</p></footer>
       </aside><section className="org-detail" aria-label={`${selected?.name || shortName}详情`}>
         <header className="org-detail-head"><nav className="org-path" aria-label="节点路径"><button type="button" onClick={() => select(0)}>{shortName}</button>{(index.paths.get(currentId) ?? []).map(n => <span key={n.id}><RightOutlined /><button type="button" onClick={() => select(n.id)}>{n.name}</button></span>)}{!selected && <span><RightOutlined />组织总览</span>}</nav>
@@ -136,7 +136,7 @@ export default function OrgStructure() {
         ] as const).map(([id, label, count]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}{count !== null && <small>{count}</small>}</button>)}</div>
         <div className="org-detail-body">
           {!selected && !!index.unassigned.length && <Alert type="warning" showIcon message={`${index.unassigned.length} 个账号尚未分配架构节点，可在用户管理中完善归属。`} />}
-          {tab === 'children' && <><div className="org-section-caption"><h3>{selected ? '直属下级' : '一级部门与中心'}</h3><small>按排序值排列，可点击查看</small></div>{childNodes.length ? <div className="org-children">{childNodes.map(n => <button type="button" className="org-child" key={n.id} onClick={() => select(n.id)}><div className="org-child-top"><span className="org-unit-icon">{n.unitType === '小组' ? <TeamOutlined /> : <FolderOutlined />}</span><strong>{n.name}<span className="org-child-type">{n.unitType}</span></strong><RightOutlined /></div><div className="org-child-bottom">{leader(n)}<span className="org-child-count">{index.totals.get(n.id) ?? 0} 人{n.children.length ? ` / ${n.children.length} 个下级` : ''}</span></div></button>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<><strong>还没有{selected ? '下级' : '架构'}节点</strong><p>添加部门、小组或分队，让每一份分工有明确的位置。</p></>}>{canStructure && <Button disabled={disabled} onClick={() => openCreate(currentId || null)}>添加{selected ? '下级' : '一级'}节点</Button>}</Empty>}{related}</>}
+          {tab === 'children' && <><div className="org-section-caption"><h3>{selected ? '直属下级' : '一级部门与中心'}</h3></div>{childNodes.length ? <div className="org-children">{childNodes.map(n => <button type="button" className="org-child" key={n.id} onClick={() => select(n.id)}><div className="org-child-top"><span className="org-unit-icon">{n.unitType === '小组' ? <TeamOutlined /> : <FolderOutlined />}</span><strong>{n.name}<span className="org-child-type">{n.unitType}</span></strong><RightOutlined /></div><div className="org-child-bottom">{leader(n)}<span className="org-child-count">{index.totals.get(n.id) ?? 0} 人{n.children.length ? ` / ${n.children.length} 个下级` : ''}</span></div></button>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<><strong>还没有{selected ? '下级' : '架构'}节点</strong></>}>{canStructure && <Button disabled={disabled} onClick={() => openCreate(currentId || null)}>添加{selected ? '下级' : '一级'}节点</Button>}</Empty>}{related}</>}
           {tab === 'accounts' && <><div className="org-section-caption"><h3>{selected ? '只显示直属账号，不含下级节点' : '当前组织的全部账号'}</h3><Button type="link" onClick={() => setEntryOpen(true)}>成员与账号入口</Button></div><Table<OrgAccount> rowKey="id" size="small" dataSource={direct} scroll={{x: selected ? 490 : 620}}
             pagination={direct.length > 10 ? { pageSize: 10, showSizeChanger: false, showTotal: total => `共 ${total} 个账号` } : false} columns={[
               { title: '姓名 / 账号', dataIndex: 'realName', render: (_, a) => <div className="org-account"><Avatar name={nameOf(a)} /><div>{nameOf(a)}<small>{a.username}</small></div></div> },
@@ -147,8 +147,8 @@ export default function OrgStructure() {
             ['节点名称', selected.name], ['节点类型', selected.unitType], ['所属上级', selected.parentId ? index.byId.get(selected.parentId)?.name || shortName : `${shortName}（组织根节点）`], ['节点负责人', nameOf(accountMap.get(selected.leaderUserId ?? 0)) || '尚未设置'], ['显示排序', String(selected.sortOrder ?? 0)], ['完整路径', [shortName, ...(index.paths.get(currentId) ?? []).map(n => n.name)].join(' / ')],
           ]} /> : <Info pairs={[
             ['组织全称', org.name], ['组织简称', org.shortName || '未填写'], ['组织类型', ORG_TYPE_LABELS[org.type] || org.type], ['组织主题色', primary], ['扩展功能', packs.length ? packs.join('、') : '未启用'],
-          ]} />}<div className="org-next"><SafetyCertificateOutlined /><div><h3>{selected ? '从创建到日常维护，沿用同一份架构' : '登录展示与工作台使用同一份组织资料'}</h3><p>{selected ? '修改节点名称后，按部门关联的成员与工作资料继续归属原节点。' : '名称、简称与主题色修改后，可以打开登录页预览核对展示。'}</p></div>{!selected && canProfile && <Button type="link" disabled={disabled} onClick={() => setProfileOpen(true)}>编辑组织资料</Button>}</div></>}
-        </div><footer className="org-detail-foot"><span>{selected ? '调整分工后，请同步核对成员归属与账号权限。' : '组织根节点代表当前组织，不能作为普通部门删除。'}</span>{selected && canStructure && <Button type="link" danger disabled={disabled} onClick={removeSelected}>删除节点</Button>}</footer>
+          ]} />}{!selected && canProfile && <Button type="link" disabled={disabled} onClick={() => setProfileOpen(true)}>编辑组织资料</Button>}</>}
+        </div>{selected && canStructure && <footer className="org-detail-foot"><Button type="link" danger disabled={disabled} onClick={removeSelected}>删除节点</Button></footer>}
       </section></div>
     </> : !loading && !loadError ? <Empty description="组织信息尚未就绪，请刷新重试" /> : <div className="org-loading-space" />}</Spin>
     {editor && <UnitEditor key={`${editor.kind}-${editor.node?.id ?? editor.parentId ?? 'root'}`} target={editor} accounts={accounts} allNodes={allNodes} parentName={editor.parentId ? index.byId.get(editor.parentId)?.name || shortName : `${shortName}（组织根节点）`} onCancel={() => setEditor(null)} onSaved={savedUnit} />}
@@ -163,7 +163,7 @@ export default function OrgStructure() {
       <div className="org-entry"><h3>账号归属与权限</h3><p>已开户成员在用户管理调整所属节点与主角色，管理员身份在权限管理中维护。</p>{has('user:view') && <Link to={userUrl}>打开用户管理</Link>}{has('role:view') && <Link to="/admin/permissions">打开权限管理</Link>}</div>
     </FormSurface>
     <FormSurface open={previewOpen} title="登录页预览" description="此处仅预览组织展示，实际归属由账号决定。" width={600} onCancel={() => setPreviewOpen(false)} footer={<Button onClick={() => setPreviewOpen(false)}>完成预览</Button>}>
-      {org && <div className="org-login-preview" style={{'--auth-brand': primary} as CSSProperties}><BrandIdentity /><h2>欢迎回来</h2><p>登录协奏，继续你的组织工作。</p><LoginOrganization selected={org} /><p className="org-form-hint">账号由组织管理员分配，登录后自动进入所属组织。</p><Link to="/login" target="_blank" rel="noreferrer">打开登录页</Link></div>}
+      {org && <div className="org-login-preview" style={{'--auth-brand': primary} as CSSProperties}><BrandIdentity /><h2>欢迎回来</h2><LoginOrganization selected={org} /><Link to="/login" target="_blank" rel="noreferrer">打开登录页</Link></div>}
     </FormSurface>
   </div>
 }

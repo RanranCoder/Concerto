@@ -772,7 +772,7 @@ export default function ActivityScheduleList() {
         ]}
       />
       <RoutineNote>
-        生成结果按节次分别选人。周末活动请使用人工排班；发布后自动建立待签到记录。
+        发布后自动建立待签到记录。
       </RoutineNote>
       <ScheduleDetail
         shift={detail}
@@ -817,17 +817,32 @@ export default function ActivityScheduleList() {
       {genOpen && (
         <FormSurface
           mode="drawer"
-          description="设置活动范围与人员来源，先预览人员与时段，确认后才保存草稿。"
           title="从无课表生成活动排班"
           width={650}
-          open={!preview}
-          onCancel={() => setGenOpen(false)}
-          confirmLoading={busy}
-          okText="预览排班"
-          onOk={() => genForm.submit()}
+          open
+          onCancel={() => {
+            if (busy) return
+            setGenOpen(false)
+            setPreview(null)
+          }}
+          footer={
+            <Space wrap>
+              <Button disabled={busy} onClick={() => { setGenOpen(false); setPreview(null) }}>取消</Button>
+              {!preview ? (
+                <Button key="preview" aria-label="预览排班" type="primary" loading={busy} onClick={() => genForm.submit()}>预览排班</Button>
+              ) : previewStale ? (
+                <Button type="primary" loading={busy} onClick={() => void refreshGeneration()}>重新预览</Button>
+              ) : (
+                <Button key="confirm" type="primary" loading={busy} disabled={!preview.review.draftCount}
+                  onClick={() => void confirmGeneration()}>确认生成草稿</Button>
+              )}
+            </Space>
+          }
         >
           <Form
             form={genForm}
+            disabled={busy}
+            onValuesChange={() => setPreview(null)}
             preserve={false}
             layout="vertical"
             initialValues={{
@@ -922,72 +937,51 @@ export default function ActivityScheduleList() {
               <Form.Item name="peoplePerSlot" label="每节次人数（留空不限）">
                 <InputNumber min={1} precision={0} />
               </Form.Item>
-              <RoutineNote>
-                按每个覆盖节次分别匹配无课人员，在本次生成范围内尽量均衡安排。生成后先存为草稿。
-              </RoutineNote>
               <RoutineNote warning>
                 按教学周记录的无课表需要填写第一教学周的周一。周末请手动排班。
               </RoutineNote>
             </FormSection>
           </Form>
+          {preview && (
+            <section aria-label="复核活动排班" ref={node => node?.scrollIntoView?.({ block: 'nearest' })}>
+              <h3 role="status">预计生成 {preview.review.draftCount} 个草稿班次</h3>
+              {previewStale && <Alert type="warning" showIcon message="名单或已排班次有变化，请重新预览后确认。" />}
+              {preview.review.days.map((r) => (
+                <div key={r.date}>
+                  <h4>{r.date}</h4>
+                  {'sourceBatches' in r && <p>部门 / 导入批次 {Object.entries(r.sourceBatches ?? {}).map(([dept,b])=>dept+' / '+(b ?? '未知')).join('，') || '暂无课表'}</p>}
+                  {r.slots?.length ? (
+                    r.slots.map((slot) => (
+                      <div className="routine-preview-row" key={slot.period}>
+                        <span>
+                          {slot.label}
+                          <small>
+                            {slot.startTime?.slice(0, 5)}–{slot.endTime?.slice(0, 5)}
+                          </small>
+                        </span>
+                        <span>
+                          {slot.persons.map((p) => p.name).join('、')}
+                          <small>{slot.count} 人</small>
+                        </span>
+                        {!!slot.missingCount && <small>缺 {slot.missingCount} 人</small>}
+                        {!!slot.unboundNames?.length && <small>未关联账号：{slot.unboundNames.join('、')}</small>}
+                        {!!slot.conflictingNames?.length && <small>已有值班：{slot.conflictingNames.join('、')}</small>}
+                        {!!slot.existingShiftIds?.length && <small>该活动已有重叠班次，本时段跳过</small>}
+                      </div>
+                    ))
+                  ) : (
+                    <RoutineNote warning>
+                      当天无可排班时段，请核对无课表，或人工安排周末班次。
+                    </RoutineNote>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
         </FormSurface>
       )}
       <FormSurface
-        mode="dialog"
-        title="复核活动排班"
-        width={650}
-        open={preview !== null}
-        onCancel={() => { if (!busy) setPreview(null) }}
-        footer={
-          <Space wrap>
-            <Button disabled={busy} onClick={() => setPreview(null)}>返回调整</Button>
-            {previewStale ? (
-              <Button type="primary" loading={busy} onClick={() => void refreshGeneration()}>重新预览</Button>
-            ) : (
-              <Button type="primary" loading={busy} disabled={!preview?.review.draftCount}
-                onClick={() => void confirmGeneration()}>确认生成草稿</Button>
-            )}
-          </Space>
-        }
-      >
-        <p className="routine-muted">
-          预计生成 {preview?.review.draftCount ?? 0} 个草稿班次。清单版本 {preview?.review.fingerprint.slice(0, 8)}
-        </p>
-        {previewStale && <Alert type="warning" showIcon message="名单或已排班次有变化，请重新预览后确认。" />}
-        {preview?.review.days.map((r) => (
-          <div key={r.date}>
-            <h4>{r.date}</h4>
-            {'sourceBatches' in r && <p>部门 / 导入批次 {Object.entries(r.sourceBatches ?? {}).map(([dept,b])=>dept+' / '+(b ?? '未知')).join('，') || '暂无课表'}</p>}
-            {r.slots?.length ? (
-              r.slots.map((slot) => (
-                <div className="routine-preview-row" key={slot.period}>
-                  <span>
-                    {slot.label}
-                    <small>
-                      {slot.startTime?.slice(0, 5)}–{slot.endTime?.slice(0, 5)}
-                    </small>
-                  </span>
-                  <span>
-                    {slot.persons.map((p) => p.name).join('、')}
-                    <small>{slot.count} 人</small>
-                  </span>
-                  {!!slot.missingCount && <small>缺 {slot.missingCount} 人</small>}
-                  {!!slot.unboundNames?.length && <small>未关联账号：{slot.unboundNames.join('、')}</small>}
-                  {!!slot.conflictingNames?.length && <small>已有值班：{slot.conflictingNames.join('、')}</small>}
-                  {!!slot.existingShiftIds?.length && <small>该活动已有重叠班次，本时段跳过</small>}
-                </div>
-              ))
-            ) : (
-              <RoutineNote warning>
-                当天无可排班时段，请核对无课表，或人工安排周末班次。
-              </RoutineNote>
-            )}
-          </div>
-        ))}
-      </FormSurface>
-      <FormSurface
         mode="drawer"
-        description="指定活动、时段与值班人员，保存后核对并发布。"
         title={manualEditing ? '编辑班次' : '人工创建活动排班'}
         className="routine-drawer"
         width="min(540px, 100vw)"

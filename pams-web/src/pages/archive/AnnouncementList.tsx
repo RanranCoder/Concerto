@@ -288,7 +288,6 @@ export default function AnnouncementList() {
 
       <FormSurface
         mode="drawer"
-        description="填写公告标题与内容，发布后成员可在公告列表查看。"
         title="发布公告"
         open={publishOpen}
         onCancel={closePublish}
@@ -333,7 +332,7 @@ export default function AnnouncementList() {
           {!audienceAll && <Form.Item name="audienceUserIds" label="通知接收人" rules={[{ required: true, message: '请选择接收人' }]}>
             <Select mode="multiple" showSearch optionFilterProp="label" options={users.map(u => ({ value: u.id, label: `${u.realName} (${u.username})` }))} placeholder="选择账号" />
           </Form.Item>}
-          <Typography.Paragraph type="secondary">这里选择通知接收人；公告正文仍按当前公告查看权限开放。</Typography.Paragraph>
+          <Typography.Paragraph type="secondary">通知对象不影响公告可见范围。</Typography.Paragraph>
           <Form.Item name="important" valuePropName="checked"><Checkbox>重要公告，启用即时提醒</Checkbox></Form.Item>
           <Form.Item name="requireConfirmation" valuePropName="checked"><Checkbox>要求接收人单独确认</Checkbox></Form.Item>
         </Form>

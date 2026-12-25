@@ -88,9 +88,9 @@ export default function VolunteerWorkspace() {
               {canReview && row.status === 'PENDING' && <><Button onClick={() => setEditor({ type: 'review', row, approved: true })}>确认时长</Button>
                 <Button onClick={() => setEditor({ type: 'review', row, approved: false })}>退回</Button></>}
             </div></>} />
-      </Panel> : <Panel title="志愿活动" description="选择活动查看报名、待审核记录和已确认时长。">
+      </Panel> : <Panel title="志愿活动">
       <RecordList result={query.data && 'total' in query.data ? query.data : undefined} error={query.error} reload={query.reload}
-        page={page} onPage={setPage} empty="暂无志愿活动" render={row => <><div><h4>{row.name}</h4>
+        page={page} onPage={setPage} empty="暂无志愿活动" render={row => <><div><h4><Link to={`/volunteer/${row.id}`}>{row.name}</Link></h4>
           <p>{dateLabel(row.startDate)} · {row.activityDeleted ? '原活动已删除' : ACTIVITY_STATUS_LABEL[row.status] || row.status}</p>
           <p>{row.registered} 人报名 · {row.pending} 条待审核 · 已确认 {minutes(row.approvedMinutes)}</p></div>
           <Link to={`/volunteer/${row.id}`}>管理服务记录</Link></>} />

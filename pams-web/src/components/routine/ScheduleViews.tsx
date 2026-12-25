@@ -1,7 +1,7 @@
 import { Button, Drawer, Empty, Popconfirm, Space, Table } from 'antd'
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
 import type { ScheduleVO } from '@/api/schedule'
@@ -87,8 +87,17 @@ export function ScheduleGrid({
   onCreate?: (day: number, p: ScheduleConfigVO) => void
   sevenDays?: boolean
 }) {
+  const [day, setDay] = useState(() => (dayjs().day() + 6) % 7)
   return (
-    <div className="routine-table-scroll">
+    <div className={sevenDays ? 'routine-personal-week' : undefined}>
+      {sevenDays && <div className="routine-date-picker" role="group" aria-label="选择日期">
+        {WEEK_DAYS.map((label, index) => (
+          <button key={label} type="button" aria-pressed={day === index} onClick={() => setDay(index)}>
+            {label}<strong>{start.add(index, 'day').date()}</strong>
+          </button>
+        ))}
+      </div>}
+      <div className="routine-table-scroll">
       <table className="routine-week-table">
         <thead>
           <tr>
@@ -96,6 +105,7 @@ export function ScheduleGrid({
             {WEEK_DAYS.slice(0, sevenDays ? 7 : 5).map((d, i) => (
               <th
                 scope="col"
+                data-selected={day === i}
                 key={d}
                 className={
                   start.add(i, 'day').isSame(dayjs(), 'day') ? 'today' : ''
@@ -125,6 +135,7 @@ export function ScheduleGrid({
                 )
                 return (
                   <td
+                    data-selected={day === di}
                     key={d}
                     className={
                       start.add(di, 'day').isSame(dayjs(), 'day') ? 'today' : ''
@@ -176,6 +187,7 @@ export function ScheduleGrid({
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }

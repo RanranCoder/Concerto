@@ -82,12 +82,16 @@ export default function Handovers() {
       {snapshot && <>
         <h4>待交接 {snapshot.items.length} 项</h4>
         {[...snapshot.blockers,...snapshot.warnings].map(s=><p key={s}>{s}</p>)}
-        {snapshot.items.map(d=><p key={d.type+d.id}>{names[d.type]} #{d.id} · {d.title} · 版本 {d.revision}</p>)}
+        <ul className="admin-result-list">
+          {snapshot.items.map(d => <li key={d.type + d.id}>
+            <strong>{d.title}</strong> <small>{names[d.type]} #{d.id} · 版本 {d.revision}</small>
+          </li>)}
+        </ul>
         <Button type="primary" disabled={!snapshot.allowed} loading={busy} onClick={()=>void run(async ()=>{
           await post('/handovers',{fromUserId:from,toUserId:to,baseline:snapshot.baseline,operationId:operation})
           setSnapshot(undefined)
           await load()
-        })}>发起交接并替换这些事项的旧申请</Button>
+        })}>发起交接并替换旧申请</Button>
       </>}
     </section>}
     {!rows ? !error && <Spin /> : !rows.length ? <Empty description="暂无交接记录" /> :

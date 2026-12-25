@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 // 使用隔离的接口样本验证真实 React 页面；不调用真实后端或写入用户数据。
 test.use({ channel: process.platform === 'win32' ? 'msedge' : undefined, viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Shanghai' })
 const output = resolve('..', 'docs', 'ui-v6-implementation')
-const user = { id: 1, username: 'teacher', realName: '林老师', roleCode: 'TEACHER', roleLevel: 5, deptName: '党建办公室', permissions: ['activity:view', 'activity:create', 'activity:edit', 'activity:delete', 'schedule:view', 'material:view', 'member:view', 'kb:read', 'template:view', 'quality:view', 'notice:view', 'user:view', 'user:permission'] }
+const user = { id: 1, username: 'teacher', realName: '林老师', roleCode: 'TEACHER', roleLevel: 5, deptName: '党建办公室', permissions: ['activity:view', 'activity:create', 'activity:edit', 'activity:delete', 'schedule:view', 'material:view', 'member:view', 'party:view', 'kb:read', 'template:view', 'quality:view', 'notice:view', 'user:view', 'user:permission'] }
 
 async function setup(page: Page, viewer = user) {
   await page.clock.setFixedTime(new Date('2026-10-14T10:00:00+08:00'))
@@ -102,7 +102,7 @@ test('工作台新增入口、活动筛选、密度和详情材料可用', async
   await page.screenshot({ path: resolve(output, 'activities-light.png'), fullPage: true, animations: 'disabled' })
   await page.getByRole('button', { name: '详情', exact: true }).click()
   await expect(page.locator('.activity-stage-strip .current')).toContainText('策划审核')
-  await page.getByRole('tab', { name: '材料', exact: true }).click()
+  await page.getByRole('tab', { name: '材料 1', exact: true }).click()
   await expect(page.getByText('培训班策划书', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '切换深色' }).click()
   await page.screenshot({ path: resolve(output, 'detail-dark.png'), fullPage: true, animations: 'disabled' })
@@ -134,6 +134,7 @@ test('手机周历与抽屉导航可操作，登录表单适配明暗主题', as
   await expect(page.locator('.workbench-week')).toBeVisible()
   await page.getByText('全周', { exact: true }).click()
   await page.locator('.workbench-mobile-days button').nth(5).click()
+  await expect(page.locator('.workbench-today')).toContainText('周末志愿服务')
   await expect(page.locator('.workbench-day.selected-day')).toContainText('周末志愿服务')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: '打开导航' }).click()
@@ -150,7 +151,7 @@ test('手机周历与抽屉导航可操作，登录表单适配明暗主题', as
   await page.keyboard.press('Escape')
   await page.screenshot({ path: resolve(output, 'dashboard-mobile-dark.png'), fullPage: true, animations: 'disabled' })
   await page.goto('/login')
-  await expect(page.locator('.auth-panel')).toHaveCSS('background-color', 'rgb(30, 33, 39)')
+  await expect(page.locator('.onboarding-body')).toHaveCSS('background-color', 'rgb(21, 21, 21)')
   await page.screenshot({ path: resolve(output, 'login-mobile-dark.png'), fullPage: true, animations: 'disabled' })
 })
 

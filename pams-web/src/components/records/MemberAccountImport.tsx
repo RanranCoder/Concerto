@@ -127,7 +127,6 @@ export default function MemberAccountImport({ sessionId: initialSessionId, onCre
   return <>
     <Button icon={<ImportOutlined />} onClick={() => setOpen(true)}>从花名册导入账号</Button>
     <FormSurface mode="drawer" width={980} title="从花名册批量开户" open={open}
-      description="选择成员、确认授权，再将每个人的一次性设密链接分别交付。"
       onCancel={close} closable={!busy} keyboard={!busy} confirmLoading={busy}
       footer={<Space wrap>
         <Button onClick={close} disabled={busy}>{result ? '完成' : '取消'}</Button>

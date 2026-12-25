@@ -880,3 +880,26 @@
     transition: none !important;
   }
 }
+
+.routine-date-picker { display: none; }
+@media (max-width: 760px) {
+  .routine-date-picker {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+    margin-block: var(--sp-2);
+  }
+  .routine-date-picker button {
+    padding: var(--sp-1) 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--fs-caption);
+    border: 0;
+    border-radius: var(--r-sm);
+  }
+  .routine-date-picker strong { display: block; font-size: var(--fs-body-lg); }
+  .routine-date-picker button[aria-pressed="true"] { color: var(--on-brand); background: var(--brand); }
+  .routine-personal-week .routine-week-table { min-width: 0; }
+  .routine-personal-week [data-selected="false"] { display: none; }
+}

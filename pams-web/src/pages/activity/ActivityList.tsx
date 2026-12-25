@@ -290,6 +290,7 @@ export default function ActivityList() {
       title: (
         <Button
           type="text"
+          size="small"
           aria-label="按活动日期排序"
           onClick={() => {
             setDateOrder(dateOrder === 'asc' ? 'desc' : 'asc')
@@ -446,54 +447,6 @@ export default function ActivityList() {
           )
         }
       />
-
-      <section className="business-summary" aria-label="组织活动概览">
-        {[
-          [
-            '全部活动',
-            stats
-              ? Object.values(stats).reduce(
-                  (sum, count) => sum + (Number(count) || 0),
-                  0,
-                )
-              : null,
-            '组织活动总数',
-          ],
-          ['策划审核', stats?.PLAN_REVIEW, '需要处理'],
-          ['执行中', stats?.EXECUTING, '持续跟进'],
-          ['已归档', stats?.ARCHIVED, '材料可查'],
-        ].map(([label, value, note], index) => (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => {
-              setStatus(
-                [undefined, 'PLAN_REVIEW', 'EXECUTING', 'ARCHIVED'][index],
-              )
-              setPage(1)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                setStatus(
-                  [undefined, 'PLAN_REVIEW', 'EXECUTING', 'ARCHIVED'][index],
-                )
-                setPage(1)
-              }
-            }}
-            className={
-              index === 1 ? 'business-metric attention' : 'business-metric'
-            }
-            key={String(label)}
-          >
-            <span>{label}</span>
-            <div>
-              <strong>{value ?? '—'}</strong>
-              <small>{note}</small>
-            </div>
-          </div>
-        ))}
-      </section>
 
       <GlassCard className="business-activity-surface">
         <div

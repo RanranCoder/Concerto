@@ -60,7 +60,8 @@ export default function NotificationList() {
   const [size, setSize] = useState(10)
   const [loading, setLoading] = useState(false)
   const [prefs, setPrefs] = useState<Array<{ type: string; enabled: boolean; system: boolean }>>([])
-  const [prefLoading, setPrefLoading] = useState(false)
+  const [savingType, setSavingType] = useState<string>()
+  const [savedType, setSavedType] = useState<string>()
 
   const fetchList = useCallback(() => {
     const token = useAuthStore.getState().token
@@ -83,6 +84,7 @@ export default function NotificationList() {
   }, [fetchList, revision])
 
   const fetchPrefs = useCallback(() => {
+    setSavedType(undefined)
     setPrefsError(false)
     setPrefsReady(false)
     getNotificationPreferences()
@@ -115,15 +117,16 @@ export default function NotificationList() {
   const togglePref = async (type: string, enabled: boolean) => {
     const next = prefs.map((p) => (p.type === type ? { ...p, enabled } : p))
     setPrefs(next)
-    setPrefLoading(true)
+    setSavingType(type)
+    setSavedType(undefined)
     try {
       await saveNotificationPreferences(next)
-      message.success('偏好已保存')
+      setSavedType(type)
     } catch {
       /* 拦截已提示 */
       fetchPrefs()
     } finally {
-      setPrefLoading(false)
+      setSavingType(undefined)
     }
   }
 
@@ -154,13 +157,13 @@ export default function NotificationList() {
       </Spin>
       <div className="notification-pagination"><Pagination current={page} pageSize={size} total={total} showSizeChanger showTotal={t => `共 ${t} 条`} onChange={(p, s) => { setPage(p); setSize(s) }} /></div>
     </section>}
-    <FormSurface mode="drawer" title="通知设置" description="选择需要接收的协作消息，修改后自动保存" open={settingsOpen} onCancel={() => setSettingsOpen(false)} width={520} footer={<Button aria-label="完成" onClick={() => setSettingsOpen(false)}>完成</Button>}>
-      {prefsError ? <Alert type="error" message="通知设置加载失败" action={<Button onClick={fetchPrefs}>重试</Button>} /> : <Spin spinning={!prefsReady || prefLoading}>
+    <FormSurface mode="drawer" title="通知设置" open={settingsOpen} onCancel={() => setSettingsOpen(false)} width={520} footer={<Button aria-label="完成" onClick={() => setSettingsOpen(false)}>完成</Button>}>
+      {prefsError ? <Alert type="error" message="通知设置加载失败" action={<Button onClick={fetchPrefs}>重试</Button>} /> : <Spin spinning={!prefsReady}>
         {prefsReady && !prefs.length && <Empty description="暂无可配置的通知" />}
         {['任务与活动', '新媒体与推文', '排班与签到', '组织与系统'].map(group => {
           const items = prefs.filter(p => preferenceGroup(p.type) === group && (partyEnabled || p.type !== 'PARTY_SUMMARY'))
-          return items.length > 0 && <section className="notification-pref-group" key={group}><h3>{group}</h3>{items.map(p => <div className="notification-pref-row" key={p.type}><span>{TYPE_LABEL[p.type] ?? p.type}{p.system && <small>系统必收</small>}</span><Switch aria-label={TYPE_LABEL[p.type] ?? p.type} size="small" checked={p.enabled} disabled={p.system || prefLoading} onChange={v => togglePref(p.type, v)} /></div>)}</section>
-        })}<p className="notification-pref-note">密码重置等系统级通知不可关闭。</p>
+          return items.length > 0 && <section className="notification-pref-group" key={group}><h3>{group}</h3>{items.map(p => <div className="notification-pref-row" key={p.type}><span>{TYPE_LABEL[p.type] ?? p.type}{p.system && <small>系统必收</small>}{p.type === savedType && <small role="status">已保存</small>}</span><Switch aria-label={TYPE_LABEL[p.type] ?? p.type} size="small" checked={p.enabled} loading={p.type === savingType} disabled={p.system || !!savingType} onChange={v => togglePref(p.type, v)} /></div>)}</section>
+        })}
       </Spin>}
     </FormSurface>
   </div>

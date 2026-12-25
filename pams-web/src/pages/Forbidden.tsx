@@ -31,12 +31,12 @@ export default function Forbidden() {
         >
           <LockOutlined />
         </div>
-        <div style={{ fontSize: 'var(--fs-hero)', fontWeight: 'calc(700 - var(--font-weight-compensation))', color: 'var(--text-primary)', lineHeight: 1.2 }}>
+        <div style={{ fontSize: 'var(--fs-body-lg)', fontWeight: 'calc(700 - var(--font-weight-compensation))', color: 'var(--text-primary)', lineHeight: 1.2 }}>
           403
         </div>
-        <div style={{ fontSize: 16, color: 'var(--text-primary)', margin: '8px 0 4px' }}>无权访问</div>
+        <div style={{ fontSize: 'var(--fs-pageTitle)', color: 'var(--text-primary)', margin: '8px 0 4px' }}>无权访问</div>
         <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 24 }}>
-          您的当前角色没有访问该页面的权限，请联系指导老师或主任开通。
+          请联系指导老师或主任开通权限。
         </div>
         <Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => navigate('/')}>
           返回首页

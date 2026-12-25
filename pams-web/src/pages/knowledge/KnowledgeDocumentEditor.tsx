@@ -32,7 +32,7 @@ export default function KnowledgeDocumentEditor({document, restored, onClose, on
       message.success('文档已保存并建立索引'); onSaved()
     } catch (err) {setError(errorText(err, '文档保存失败，请重试。'))} finally {running.current = false; setSaving(false)}
   }
-  return <FormSurface mode="drawer" title={document ? '编辑文档' : '录入文档'} description="保留来源和章节条款，便于Concerto引用后核对。" open onCancel={close} onOk={() => form.submit()} okText="保存并建立索引" confirmLoading={saving} cancelButtonProps={{disabled: saving}} keyboard={!saving} closable={!saving}>
+  return <FormSurface mode="drawer" title={document ? '编辑文档' : '录入文档'} open onCancel={close} onOk={() => form.submit()} okText="保存并建立索引" confirmLoading={saving} cancelButtonProps={{disabled: saving}} keyboard={!saving} closable={!saving}>
     {error && <Alert showIcon type="error" message={error} className="admin-form-error" />}
     {restored && <p role="status">已恢复未保存的文档草稿，请核对后保存。</p>}
     <Form form={form} layout="vertical" preserve={false} onFinish={save} initialValues={{ ...(document || {docType: 'REGULATION', visibility: 'ALL'}), ...restored }}>

@@ -113,7 +113,6 @@ export default function ActivityEditorDrawer({
       mode="drawer"
       className="activity-form-drawer"
       title={activityId ? '编辑活动' : '新建活动'}
-      description="明确活动安排、组织分工与参与范围。"
       open={open}
       onCancel={close}
       footer={

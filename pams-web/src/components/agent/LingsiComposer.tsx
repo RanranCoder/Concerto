@@ -264,7 +264,7 @@ export default function LingsiComposer({
                 ? '正在加载会话…'
                 : kb
                   ? '输入想核对的资料问题…'
-                  : welcome ? '描述你要办理的事项，或使用上方的任务模板…' : '把你想推进的事，交给Concerto…'
+                  : welcome ? '想处理什么？' : '把你想推进的事，交给Concerto…'
             }
             autoSize={{ minRows: 2, maxRows: 6 }}
             disabled={disabled}

@@ -41,6 +41,7 @@ function toNum(v: unknown): number | null {
  */
 export default function SeatExcelEditor({ seats, legend, onChangeLegend, onChangeSeats }: SeatExcelEditorProps) {
   const { message } = App.useApp()
+  const [feedback, setFeedback] = useState('')
   const [newType, setNewType] = useState('')
 
   const rows = useMemo<RowModel[]>(
@@ -120,13 +121,17 @@ export default function SeatExcelEditor({ seats, legend, onChangeLegend, onChang
       personName: updated.personName,
       seatType: updated.seatType,
     }
+    const cell = `${source.zone} ${source.rowNo}排${source.colNo}列 · ${columns.find(c => c.prop === prop)?.name ?? ''}`
+    setFeedback(`${cell} 保存中…`)
     try {
       await updateSeat(seatId, payload)
     } catch {
       // http 拦截器已 toast；回传原 seats 触发 source 重设，把 revogrid 已临时提交的格子回滚为旧值
-      onChangeSeats(seats)
+      setFeedback(`${cell} 保存失败，已还原`)
+      onChangeSeats([...seats])
       return
     }
+    setFeedback(`${cell} 已保存`)
     onChangeSeats(seats.map((s) => (s.id === seatId ? updated : s)))
   }
 
@@ -196,7 +201,7 @@ export default function SeatExcelEditor({ seats, legend, onChangeLegend, onChang
         readonly={false}
       />
       <div style={{ marginTop: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
-        双击或回车进入单元格编辑，修改后逐格保存到后端（保存成功格子才保留，失败自动回滚）；切视图或刷新后仍然保留。
+        <span role="status">{feedback || '双击或按回车编辑'}</span>
       </div>
     </div>
   )

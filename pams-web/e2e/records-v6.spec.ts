@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 test.use({ channel: process.platform === 'win32' ? 'msedge' : undefined, viewport: { width: 1440, height: 1000 } })
 test.setTimeout(30_000)
 const output = resolve('..', 'docs', 'ui-v6-records-implementation')
-const permissions = ['member:view', 'member:manage', 'member:export', 'member:import_account', 'material:view', 'material:upload', 'material:delete', 'template:view', 'template:manage', 'quality:view', 'quality:add', 'notice:view', 'notice:publish', 'notice:manage', 'chat:view', 'chat:manage', 'chat:category', 'activity:view', 'user:view', 'content:view', 'content:manage', 'article:review', 'article:publish', 'news:manage', 'party:view', 'party:manage']
+const permissions = ['member:view', 'member:manage', 'member:export', 'member:import_account', 'material:view', 'material:upload', 'material:delete', 'template:view', 'template:manage', 'quality:view', 'quality:add', 'notice:view', 'notice:publish', 'notice:manage', 'chat:view', 'chat:manage', 'chat:category', 'activity:view', 'user:view', 'content:view', 'content:manage', 'article:create', 'article:manage', 'article:review', 'article:publish', 'news:manage', 'party:view', 'party:manage', 'party:entry', 'party:letter']
 const teacher = { id: 1, username: 'teacher', realName: '林老师', roleCode: 'TEACHER', roleLevel: 5, deptName: '党建办公室', permissions, managementCapabilities: ['user:manage'] }
 async function setup(page: Page, viewer = teacher) {
   await page.addInitScript(user => {
@@ -19,7 +19,7 @@ async function setup(page: Page, viewer = teacher) {
   let pending = [members[1]]
   const party = { id: 1, name: '陈禾', studentNo: '2024240208', className: '计算机2402', branchName: '学生第一党支部', college: '信息与智能工程学院', politicalStatus: '入党积极分子', gender: '男', nation: '汉族', phone: '13900000000', idCard: '440000000000000001', homeAddress: '示例地址', education: '本科在读' }
   const stages = [{ id: 1, memberId: 1, stage: 'ACTIVE', issueNo: '40', status: 'CURRENT', startDate: '2026-03-15', remark: '完成培养登记' }]
-  const articles = [{ id: 1, title: '青春向党，学思践悟启新程', summary: '培训班专题学习报道', content: '学院党建办公室组织开展专题学习。\n各部门共同完成会务准备、现场记录和材料整理。', articleType: 'REPORT', status: 'PENDING', authorId: 1, activityId: 1, activityName: '第四十期培训班', deadline: '2026-10-20', imageUrls: [], readCount: 0, likeCount: 0, reviewComment: '' }]
+  const articles = [{ id: 1, title: '青春向党，学思践悟启新程', summary: '培训班专题学习报道', content: '学院党建办公室组织开展专题学习。\n各部门共同完成会务准备、现场记录和材料整理。', articleType: 'REPORT', status: 'PENDING', authorId: 2, activityId: 1, activityName: '第四十期培训班', deadline: '2026-10-20', imageUrls: [], readCount: 0, likeCount: 0, reviewComment: '' }]
   const materials = [{ id: 1, name: '培训班策划书', bizType: 'PLAN', activityId: 1, deptId: 1, uploaderId: 1, fileId: 7, originFilename: '培训班策划书.docx', tag: '活动材料', description: '培训班活动工作安排', createdAt: '2026-10-13T09:00:00' }]
   const roster = [{ id: 1, rosterType: 'RECOMMEND', issueNo: '40', name: '陈禾', studentNo: '2024240208', className: '计算机2402', branchName: '学生第一党支部' }]
   const writeRequests: { path: string; body: Record<string, unknown> }[] = []
@@ -58,6 +58,8 @@ async function setup(page: Page, viewer = teacher) {
     else if (path === '/api/party/members/1') data = party
     else if (path === '/api/party/members') { const records = !url.searchParams.get('stage') || url.searchParams.get('stage') === party.politicalStatus ? [party] : []; data = { records, total: records.length } }
     else if (path === '/api/party/rosters') data = roster
+    else if (path === '/api/credits/sources') data = []
+    else if (path === '/api/credits/summary') data = { entries: 0, points: 0 }
     else if (path === '/api/credits') data = { records: [], total: 0 }
     await route.fulfill({ json: { code: 200, data } })
   })
@@ -139,7 +141,8 @@ test('成员导入展示真实接口的成功与跳过结果', async ({ page }) 
 test('推文文档审阅、驳回校验与发布登记', async ({ page }) => {
   const { writeRequests } = await setup(page)
   await page.goto('/content/articles')
-  await expect(page.locator('.records-flow')).toContainText('先审核')
+  await expect(page.locator('.ant-table-row')).toContainText('待审')
+  await expect(page.getByRole('button', { name: /标记发布$/ })).toHaveCount(0)
   await page.getByRole('button', { name: /审核$/ }).click()
   await expect(page.locator('.records-paper')).toContainText('青春向党')
   await page.getByRole('button', { name: /驳\s*回$/ }).click()
@@ -155,7 +158,8 @@ test('推文文档审阅、驳回校验与发布登记', async ({ page }) => {
   await expect(page.locator('.ant-table-row')).toContainText('已发布')
   expect(writeRequests.find(r => r.path.endsWith('/publish'))?.body.wxUrl).toContain('https://mp.weixin.qq.com/')
   await page.locator('.records-nav').getByRole('link', { name: '新闻稿' }).click()
-  await expect(page.locator('.records-flow')).toContainText('新闻稿独立维护')
+  await expect(page.locator('.ant-table-row')).toContainText('学院举办培训班')
+  await expect(page.getByRole('button', { name: /审核$/ })).toHaveCount(0)
   await page.getByRole('button', { name: /编辑$/ }).click()
   await expect(page.getByLabel('关联活动')).toBeVisible()
   await page.getByRole('button', { name: /取\s*消/ }).click()

@@ -453,8 +453,6 @@ export default function ScheduleList() {
             <h3>排班依据</h3>
             {permissions.includes('schedule:free_table') && (
               <div className="routine-side-link">
-                <strong>核对无课周次</strong>
-                <small>查看成员在对应教学周的可参与时段</small>
                 <Button
                   type="link"
                   onClick={() => navigate('/routine/free-schedules')}
@@ -464,8 +462,6 @@ export default function ScheduleList() {
               </div>
             )}
             <div className="routine-side-link">
-              <strong>活动筹备岗位</strong>
-              <small>活动排班的草稿、发布与签到独立管理</small>
               <Button
                 type="link"
                 onClick={() => navigate('/routine/activity-schedules')}
@@ -473,9 +469,6 @@ export default function ScheduleList() {
                 进入活动排班
               </Button>
             </div>
-            <RoutineNote>
-              导出当前视图和筛选范围内的例行班次。
-            </RoutineNote>
           </GlassCard>
         </aside>
       </div>
@@ -536,7 +529,6 @@ export default function ScheduleList() {
       />
       <FormSurface
         mode="drawer"
-        description="设置班次时间、地点和人员，保存后返回排班表。"
         title={editing ? '编辑班次' : '新建排班'}
         className="routine-drawer"
         width="min(540px, 100vw)"

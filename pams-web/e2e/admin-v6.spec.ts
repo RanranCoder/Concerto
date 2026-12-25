@@ -6,7 +6,7 @@ test.use({channel: process.platform === 'win32' ? 'msedge' : undefined, viewport
 test.setTimeout(40_000)
 const output = path.resolve('../docs/design/ui-v6-admin-implementation')
 async function setup(page: Page, options: {readOnly?: boolean; theme?: 'light' | 'dark'; failSystem?: boolean} = {}) {
-  const full = ['user:view', 'user:manage', 'role:assign', 'role:view', 'role:manage', 'role:grant', 'org:manage', 'org:structure:manage', 'kb:read', 'kb:manage', 'member:import_account', 'member:view']
+  const full = ['user:view', 'user:manage', 'role:assign', 'role:view', 'role:manage', 'role:grant', 'org:manage', 'org:structure:manage', 'kb:read', 'kb:manage', 'kb:document:manage', 'member:import_account', 'member:view']
   const caps = options.readOnly ? ['user:view'] : full
   const user = {id: 1, username: 'admin', realName: '林晓', roleCode: 'TEACHER', roleLevel: 5, deptId: 1, deptName: '文秘部', orgId: 1, orgName: '信息与智能工程学院党建办公室', roleId: 1, isOwner: !options.readOnly, authzVersion: 1, permissions: [...caps, 'kb:read', 'org:manage'], businessPermissions: ['kb:read'], managementCapabilities: caps}
   let people = [

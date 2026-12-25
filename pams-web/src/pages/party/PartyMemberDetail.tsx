@@ -54,6 +54,8 @@ export default function PartyMemberDetail() {
   const canReadYouthReceipts = isMinisterOrAbove && youthEnabled && !!user?.permissions.includes('youth:view')
   const { message } = App.useApp()
   const [stageOpen, setStageOpen] = useState(false)
+  const [correction, setCorrection] = useState<{ id: number; label: string }>()
+  const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [stageForm] = Form.useForm<{
     stage: string
@@ -279,12 +281,33 @@ export default function PartyMemberDetail() {
         {isMinisterOrAbove && user?.permissions.includes('party:stage_correct') &&
           stages.filter(s => s.status === 'CURRENT').length === 1 && stages.map(s =>
             s.status === 'CURRENT' && member?.politicalStatus !== STAGE_LABEL_MAP[s.stage] &&
-            <Button key={s.id} onClick={async () => {
-              const reason = window.prompt(`按当前历程更正为「${STAGE_LABEL_MAP[s.stage]}」，请输入核对原因`)
-              if (!reason?.trim()) return
-              await post(`/party/members/${memberId}/stage-correction`, { stageId: s.id, reason })
-              await fetchDetail()
+            <Button key={s.id} onClick={() => {
+              setReason('')
+              setCorrection({ id: s.id, label: STAGE_LABEL_MAP[s.stage] })
             }}>核对档案身份</Button>)}
+        <FormSurface
+          title={`更正为「${correction?.label}」`}
+          open={!!correction}
+          okText="确认更正"
+          confirmLoading={saving}
+          okButtonProps={{ disabled: !reason.trim() }}
+          onCancel={() => { if (!saving) setCorrection(undefined) }}
+          onOk={async () => {
+            if (!correction || saving || !reason.trim()) return
+            setSaving(true)
+            try {
+              await post(`/party/members/${memberId}/stage-correction`, { stageId: correction.id, reason: reason.trim() })
+              setCorrection(undefined)
+              await fetchDetail()
+            } catch {
+              // 保留核对原因，接口错误由拦截器提示
+            } finally {
+              setSaving(false)
+            }
+          }}
+        >
+          <Input.TextArea aria-label="核对原因" placeholder="核对原因" value={reason} onChange={e => setReason(e.target.value)} />
+        </FormSurface>
         <div className="records-stage-strip" aria-label="发展阶段">
           {PARTY_STAGES.map((s) => (
             <div

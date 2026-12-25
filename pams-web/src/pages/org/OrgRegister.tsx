@@ -22,10 +22,10 @@ const ORG_TYPES = [
 const COLORS = [DEFAULT_PRIMARY_COLOR, '#087F8C', '#6750A4', '#C44C35', '#B23363']
 const PACKS = EXTENSION_PACKS.filter(pack => pack.available)
 const STEPS = [
-  { title: '组织信息', detail: '名称、类型与专属颜色', heading: '先认识一下你的组织', description: '这些信息将用于组织展示，之后也可以在设置中修改。' },
-  { title: '组织架构', detail: '搭建部门与下级小组', heading: '让每一份分工，都有位置', description: '至少添加一个部门或小组。点击「子节点」可继续添加下级。' },
-  { title: '管理员账号', detail: '设置第一个登录账号', heading: '为组织设置一位管理员', description: '这个账号将负责组织设置、成员邀请与权限管理，请妥善保管。' },
-  { title: '确认并创建', detail: '核对信息，选择功能', heading: '准备好，开启团队协作', description: '核对以下信息，再选择组织需要的扩展功能。' },
+  { title: '组织信息', detail: '名称、类型与专属颜色', heading: '先认识一下你的组织' },
+  { title: '组织架构', detail: '搭建部门与下级小组', heading: '搭建组织架构' },
+  { title: '管理员账号', detail: '设置第一个登录账号', heading: '为组织设置一位管理员' },
+  { title: '确认并创建', detail: '核对信息，选择功能', heading: '核对并创建组织' },
 ]
 interface RegisterValues {
   orgName: string
@@ -67,6 +67,7 @@ export default function OrgRegister() {
   const navigate = useNavigate()
   const [form] = Form.useForm<RegisterValues>()
   const values = Form.useWatch([], form) as Partial<RegisterValues> | undefined
+  const [reviewing, setReviewing] = useState(false)
   const [step, setStep] = useState(0)
   const [units, setUnits] = useState<OrgUnitInput[]>([{ name: '', unitType: '部门' }])
   const [packs, setPacks] = useState<string[]>([])
@@ -97,7 +98,8 @@ export default function OrgRegister() {
         if (problem) return
       }
       if (step === 2) await form.validateFields(['username', 'password', 'confirmPassword', 'realName', 'phone'])
-      setStep((current) => Math.min(current + 1, 3))
+      setStep(current => reviewing ? 3 : Math.min(current + 1, 3))
+      setReviewing(false)
     } catch { /* 字段旁显示校验信息，保持当前步骤 */ }
     finally { advancing.current = false }
   }
@@ -127,7 +129,7 @@ export default function OrgRegister() {
     finally { busy.current = false; setSubmitting(false) }
   }
 
-  const editStep = (index: number) => { if (!submitting) { setError(''); setStep(index) } }
+  const editStep = (index: number) => { if (!submitting) { setError(''); setReviewing(step === 3 || reviewing); setStep(index) } }
 
   return <AuthLayout register brand={brand} aside={<>
     <div className="register-intro"><h1>从一个组织，<br />到一群同行的人。</h1><p>搭好工作台，让协作从这里开始。</p></div>
@@ -150,7 +152,7 @@ export default function OrgRegister() {
       <p className="onboarding-hint">登录后继续完善组织架构、设置负责人，再添加组织成员。</p>
     </div> : <div className="register-form-wrap">
       <div className="register-step-counter" role="status">创建组织 <span>第 {step + 1} 步，共 4 步</span></div>
-      <div className="onboarding-title"><h2 ref={titleRef} tabIndex={-1}>{STEPS[step].heading}</h2><p>{STEPS[step].description}</p></div>
+      <div className="onboarding-title"><h2 ref={titleRef} tabIndex={-1}>{STEPS[step].heading}</h2>{step === 1 && <p>至少添加一个部门或小组。</p>}</div>
       <Form form={form} name="org-register" layout="vertical" requiredMark={false} disabled={submitting}
         initialValues={{ orgType: 'STUDENT_UNION', themeColor: DEFAULT_PRIMARY_COLOR }}
         onKeyDown={(event) => {
@@ -216,8 +218,8 @@ export default function OrgRegister() {
         </div>
         {error && <div className="onboarding-error" role="alert">{error}<span>请检查后重试，已填写的信息会保留。</span></div>}
         <div className="register-footer">
-          {step > 0 ? <Button aria-label="上一步" disabled={submitting} icon={<ArrowLeftOutlined />} onClick={() => editStep(step - 1)}>上一步</Button> : <span className="onboarding-hint">创建后，你将成为组织管理员</span>}
-          <Button type="primary" htmlType="button" onClick={step === 3 ? submit : next} loading={submitting} className="onboarding-primary">{step === 3 ? '创建组织' : '下一步：' + STEPS[step + 1].title}</Button>
+          {step > 0 ? <Button aria-label="上一步" disabled={submitting} icon={<ArrowLeftOutlined />} onClick={() => editStep(step - 1)}>上一步</Button> : <span className="onboarding-hint">创建后成为组织管理员</span>}
+          <Button type="primary" htmlType="button" onClick={step === 3 ? submit : next} loading={submitting} className="onboarding-primary">{step === 3 ? '创建组织' : reviewing ? '返回核对' : '下一步：' + STEPS[step + 1].title}</Button>
         </div>
       </Form>
     </div>}

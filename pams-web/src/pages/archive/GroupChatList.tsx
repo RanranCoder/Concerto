@@ -13,7 +13,6 @@ import {
   Select,
   Space,
   Tag,
-  Tooltip,
 } from 'antd'
 import {
   AppstoreOutlined,
@@ -82,6 +81,7 @@ export default function GroupChatList() {
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<GroupChatVO | null>(null)
   const [saving, setSaving] = useState(false)
+  const [previewCode, setPreviewCode] = useState<string | null>()
   const [qrUrl, setQrUrl] = useState<string | null>(null)
   const [form] = Form.useForm<ChatFormValues>()
   const qrUpload = useRetriableUpload({
@@ -365,11 +365,9 @@ export default function GroupChatList() {
             </div>
           )}
           {c.qrCodeUrl && (
-            <Tooltip title="点击查看群二维码">
-              <a href={c.qrCodeUrl} target="_blank" rel="noreferrer">
-                <QrcodeOutlined /> 群二维码
-              </a>
-            </Tooltip>
+            <Button type="link" icon={<QrcodeOutlined />} onClick={() => setPreviewCode(c.qrCodeUrl)}>
+              群二维码
+            </Button>
           )}
         </div>
       </Card>
@@ -612,9 +610,11 @@ export default function GroupChatList() {
       )}
 
       {/* 新增/编辑弹窗 */}
+      <FormSurface title="群二维码" width={360} open={!!previewCode} footer={null} onCancel={() => setPreviewCode(undefined)}>
+        {previewCode && <img alt="群二维码" src={previewCode} referrerPolicy="no-referrer" style={{ width: '100%', display: 'block' }} />}
+      </FormSurface>
       <FormSurface
         mode="drawer"
-        description="维护群聊用途、负责人和加入方式。"
         title={editing ? '编辑群聊' : '新增群聊'}
         open={modalOpen}
         onCancel={closeChat}
@@ -768,7 +768,6 @@ export default function GroupChatList() {
       {/* 分类管理弹窗 */}
       <FormSurface
         mode="drawer"
-        description="维护群聊分类，保存后可在列表中使用。"
         title="分类管理"
         open={categoryOpen}
         onCancel={() => setCategoryOpen(false)}

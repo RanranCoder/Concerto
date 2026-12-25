@@ -262,7 +262,6 @@ export default function NewsList() {
     return (
       <FormSurface
         mode="workspace"
-        description="关联活动后撰写正文，保存后可在列表中预览与发布。"
         title={editing ? '编辑新闻稿' : '撰写新闻稿'}
         open={modalOpen}
         onCancel={closeEditor}
@@ -352,13 +351,6 @@ export default function NewsList() {
       />
       <RecordsNav section="content" />
       {draft.notice && <p role="status">{draft.notice}</p>}
-      <div className="records-flow">
-        <div>
-          <strong>新闻稿独立维护</strong>
-          <p>草稿 → 已发布；可关联活动，不套用推文审稿流程。</p>
-        </div>
-      </div>
-
       <GlassCard
         className="records-toolbar"
         style={{ padding: 16, marginBottom: 16 }}

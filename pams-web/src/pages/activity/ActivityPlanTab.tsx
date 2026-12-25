@@ -71,11 +71,15 @@ export default function ActivityPlanTab({
   activityId,
   activity,
   plan,
+  incomingId,
+  onTemplateHandled,
   onChanged,
 }: {
   activityId: number
   activity: ActivityDetail['activity']
   plan: ActivityDetail['plan']
+  incomingId?: number
+  onTemplateHandled?: () => void
   onChanged: () => void
 }) {
   const { message, modal } = App.useApp(),
@@ -331,11 +335,13 @@ export default function ActivityPlanTab({
     } finally { setSaving(false) }
   }
   const importContent = async (selected: File) => {
+    const session = getAuthSessionVersion()
     setImporting(true)
     try {
       if (!selected.name.toLowerCase().endsWith('.docx')) throw new Error('invalid docx')
       const { validateDocx } = await import('@/components/word/nativeDocx')
       await validateDocx(selected)
+      if (session !== getAuthSessionVersion() || dirtyDraft.current) return
       editedVersion.current = draftVersion
       editedBody.current = false
       pendingUpload.current = undefined
@@ -428,6 +434,7 @@ export default function ActivityPlanTab({
         editedVersion.current = draft.version
         editedBody.current = false
         pendingUpload.current = undefined
+        setTemplateOpen(false)
         setEditBlob(draft.document)
         setDocumentReady(false)
         markDirty(true)
@@ -437,6 +444,30 @@ export default function ActivityPlanTab({
     })
     return () => { active = false }
   }, [activityId, canEdit, draftPath, draftVersion, editor, owner, versionBusy])
+  // 仅传递模板编号，重新检查模板可见性。恢复中的本地草稿优先。
+  useEffect(() => {
+    if (!Number.isSafeInteger(incomingId) || !owner || versionBusy) return
+    let active = true
+    const session = getAuthSessionVersion()
+    const consume = () => onTemplateHandled?.()
+    if (!canEdit || editor) {
+      consume()
+      message.warning(editor ? '请先处理当前草稿，再导入模板' : '当前策划书不可编辑')
+      return
+    }
+    void listTemplates({ category: 'PLAN' }).then(rows => {
+      if (!active || session !== getAuthSessionVersion() || dirtyDraft.current) return
+      const template = rows.find(t => t.id === incomingId && t.category === 'PLAN')
+      consume()
+      if (!template?.fileId) {
+        message.error('模板文件不可用')
+        return
+      }
+      setTemplates([template])
+      setTemplateOpen(true)
+    }).catch(() => { if (active) consume() })
+    return () => { active = false }
+  }, [incomingId, owner, versionBusy, canEdit, editor, onTemplateHandled, message])
   const canRevise = writable &&
     !!workspace?.canEdit && isCurrent && latest?.status !== 'DRAFT'
   const canReview = writable &&
@@ -449,7 +480,6 @@ export default function ActivityPlanTab({
       <header className="activity-panel-head">
         <div>
           <h2>活动策划书</h2>
-          <p>一份文档，持续完善 · 提交时指定审核人</p>
         </div>
         <Space wrap>
           {latest && (
@@ -600,7 +630,7 @@ export default function ActivityPlanTab({
               <div className="activity-plan-edit-actions">
                 <div>
                   <strong>正在编辑策划书</strong>
-                  <span>{dirty ? '有未保存的修改' : '编辑后点击保存'}</span>
+                  <span>{dirty ? '有未保存的修改' : '未修改'}</span>
                 </div>
                 <Space>
                   <Button onClick={closeEditor} disabled={saving}>
@@ -742,10 +772,10 @@ export default function ActivityPlanTab({
       />
       <FormSurface
         mode="drawer"
-        title="选择策划书模板"
-        open={templateOpen}
-        onCancel={() => setTemplateOpen(false)}
-        footer={<Button onClick={() => setTemplateOpen(false)}>关闭</Button>}
+        title={latest ? '选择模板替换草稿内容' : '选择策划书模板'}
+        open={templateOpen && !editor && canEdit}
+        onCancel={() => { if (!importing) setTemplateOpen(false) }}
+        footer={<Button disabled={importing} onClick={() => setTemplateOpen(false)}>关闭</Button>}
       >
         <Spin spinning={importing}>
           {templates.length ? (
@@ -753,16 +783,21 @@ export default function ActivityPlanTab({
               <div className="activity-template-row" key={t.id}>
                 <span>{t.name}</span>
                 <Button
-                  disabled={!t.fileId}
+                  disabled={!t.fileId || importing || versionBusy}
                   onClick={async () => {
                     if (t.fileId) {
                       try {
+                        setImporting(true)
+                        const session = getAuthSessionVersion()
                         const data = await fetchFileBlob(t.fileId)
+                        if (session !== getAuthSessionVersion()) return
                         await importContent(
                           new File([data], t.originFilename || 'template.docx'),
                         )
                       } catch {
                         /* shared error */
+                      } finally {
+                        setImporting(false)
                       }
                     }
                   }}

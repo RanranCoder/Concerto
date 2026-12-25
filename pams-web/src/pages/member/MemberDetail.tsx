@@ -53,8 +53,8 @@ export default function MemberDetail() {
   return (
     <div className="records-page">
       <PageHeader
-        title={`${m.name} · 成员详情`}
-        description={`${detail.member.sessionName ?? ''} / ${m.deptName ?? '主任室'} / ${POSITION_LABELS[m.position] ?? m.position}`}
+        title={m.name}
+        description={[m.sessionName, m.deptName ?? '主任室', POSITION_LABELS[m.position] ?? m.position].filter(Boolean).join(' / ')}
         extra={<Space wrap><Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/members')}>返回列表</Button>{hasPerm('member:manage') && <Button onClick={() => navigate(`/members?edit=${m.id}`)}>编辑资料</Button>}</Space>}
       />
 
@@ -87,7 +87,7 @@ export default function MemberDetail() {
         { key: 'dept', label: '部门', children: m.deptName ?? '主任室' },
         { key: 'position', label: '职务', children: POSITION_LABELS[m.position] ?? m.position },
         { key: 'status', label: '成员状态', children: STATUS_LABELS[m.status] ?? m.status },
-      ]} /><p className="records-note">展示本届任职资料，工作摘要来自现有排班、考勤与素拓记录。</p></GlassCard>
+      ]} /></GlassCard>
       </div>
 
       <GlassCard className="records-panel" style={{ marginTop: 20 }}>

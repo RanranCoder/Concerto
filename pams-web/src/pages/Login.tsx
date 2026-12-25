@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Form, Input, Button } from 'antd'
 import { isAxiosError } from 'axios'
-import { LockOutlined, UserOutlined, ApartmentOutlined, CheckOutlined } from '@ant-design/icons'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { LockOutlined, UserOutlined } from '@ant-design/icons'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/stores/auth'
 import { draftReturnPath, hasDraftRecovery } from '@/stores/draftRecovery'
 import { loginApi } from '@/api/auth'
@@ -58,7 +58,6 @@ export default function Login() {
   const selected = useMemo(() => orgs.find((o) => o.id === orgId) ?? orgs[0] ?? null, [orgs, orgId])
   const demoOrg = orgs.find((o) => o.name === demoCatalog.orgName)
   const brand = selected ? orgPrimaryColor(selected.themeJson) : DEFAULT_PRIMARY_COLOR
-  const orgLabel = selected ? selected.shortName || selected.name : '你的组织工作台'
 
   const selectOrg = (id: number) => {
     setOrgId(id)
@@ -106,36 +105,26 @@ export default function Login() {
       brand={brand}
       brandVariant="blue"
       floating={demoOrg && <DemoAccountPicker brand={brand} catalog={demoCatalog} disabled={loading} onPick={fillDemoAccount} />}
-      aside={<>
-        <div className="welcome-copy"><h1>把每一份热爱，<br />汇成共同的成果。</h1><p>从一次活动到一届传承，<br />让组织里的协作，在这里有序发生。</p></div>
-        <div className="collaboration-map" aria-hidden="true">
-          <div className="map-root"><ApartmentOutlined /><span>{orgLabel}</span></div>
-          <div className="map-branches"><span>组织与成员</span><span>活动与协作</span><span>资料与传承</span></div>
-          <div className="map-task"><span className="map-check"><CheckOutlined /></span><div><strong>每一件事，都有着落</strong><p>连接成员，让进展清晰可见</p></div><span className="map-avatars"><i>协</i><i>作</i><i>力</i></span></div>
-        </div>
-        <p className="welcome-note">众智协奏，事事闭环。</p>
-      </>}
     >
       <div className="login-form-wrap">
-        <div className="onboarding-title"><h2>欢迎回来</h2><p>登录协奏，继续你的组织工作。</p></div>
+        <div className="onboarding-title"><h2>欢迎回来</h2></div>
         {recoveringDraft && <p className="onboarding-hint" role="status">会话已过期。请在 15 分钟内使用原账号登录以恢复草稿，并保持当前标签页打开。</p>}
         {created?.orgName && <div className="onboarding-notice" role="status">「{created.orgName}」已创建，使用管理员账号登录即可开始。</div>}
         {orgStatus === 'loading' && <p className="onboarding-hint" role="status">正在获取组织信息…</p>}
         {orgStatus === 'error' && <div className="onboarding-hint">组织信息暂时未加载，仍可使用账号登录。<button type="button" onClick={loadOrgs}>重新加载</button></div>}
         {selected && <LoginOrganization selected={selected} orgs={orgs} onSelect={selectOrg} />}
-        <p className="onboarding-hint login-account-hint">账号由组织管理员分配，登录后自动进入所属组织。</p>
+        {orgs.length > 1 && <p className="onboarding-hint login-account-hint">登录后进入账号所属组织。</p>}
         <Form form={form} name="login" layout="vertical" requiredMark={false} onFinish={onFinish} initialValues={{ username: created?.adminUsername }} disabled={loading}>
           <Form.Item label="用户名" name="username" rules={[{ required: true, whitespace: true, message: '请输入用户名' }]}>
-            <Input prefix={<UserOutlined />} placeholder="请输入用户名 / 学号" autoComplete="username" autoCorrect="off" autoCapitalize="none" spellCheck={false} autoFocus={!created?.adminUsername} />
+            <Input prefix={<UserOutlined />} placeholder="用户名 / 学号" autoComplete="username" autoCorrect="off" autoCapitalize="none" spellCheck={false} autoFocus={!created?.adminUsername} />
           </Form.Item>
           <Form.Item label="密码" name="password" rules={[{ required: true, message: '请输入密码' }]}>
-            <Input.Password prefix={<LockOutlined />} placeholder="请输入密码" autoComplete="current-password" autoFocus={!!created?.adminUsername} />
+            <Input.Password prefix={<LockOutlined />} autoComplete="current-password" autoFocus={!!created?.adminUsername} />
           </Form.Item>
           {error && <div className="onboarding-error" role="alert">{error}</div>}
           <Button type="primary" htmlType="submit" block loading={loading} className="onboarding-primary">{loading ? '正在登录…' : '登录工作台'}</Button>
         </Form>
         <p className="login-help">忘记账号或密码？请联系组织管理员。</p>
-        <div className="login-create"><div><strong>让团队在这里相聚</strong><p>为你的学生组织创建专属工作台</p></div><Link to="/register">创建组织</Link></div>
       </div>
     </AuthLayout>
   )

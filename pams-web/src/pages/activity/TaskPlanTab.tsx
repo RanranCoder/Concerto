@@ -782,13 +782,12 @@ export default function TaskPlanTab({
               type="error"
               showIcon
               message="任务计划加载失败"
-              description="重试会保留当前筛选条件。"
               action={<Button onClick={() => void refresh()}>重新加载</Button>}
             />
           </div>
         ) : !tasks.length ? (
           <div className="task-plan-empty">
-            <Empty description="从第一项准备任务开始">
+            <Empty description="暂无任务">
               {canManage ? (
                 <Button type="primary" onClick={() => edit(null)}>
                   新建第一项任务

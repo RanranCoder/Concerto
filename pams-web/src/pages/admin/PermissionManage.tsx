@@ -1291,7 +1291,7 @@ export default function PermissionManage() {
               。
             </p>
             <p>
-              授权范围为本组织，仍受作者、指定审核人和业务状态限制。高影响操作请重点核对。
+              仅限本组织，仍受作者、审核人和业务状态限制。
             </p>
             <PermissionDelta
               before={preview.details.before ?? []}
@@ -1364,7 +1364,6 @@ export default function PermissionManage() {
       </FormSurface>
       <FormSurface
         mode="drawer"
-        description="选择人员，明确可授权范围与有效期。"
         title="组织管理员委派"
         open={adminOpen}
         confirmLoading={busy}
@@ -1451,7 +1450,7 @@ export default function PermissionManage() {
             <Select
               aria-label="可授予的业务操作"
               mode="multiple"
-              placeholder="明确选择可授予的业务操作"
+              placeholder="选择操作"
               value={adminGrants}
               onChange={setAdminGrants}
               style={{ width: '100%' }}

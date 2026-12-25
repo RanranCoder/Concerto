@@ -490,7 +490,6 @@ export default function ArticleList() {
     return (
       <FormSurface
         mode="workspace"
-        description="先确定活动与负责人，再补充底稿、摘要和排版长图。"
         title={editing ? '编辑推文' : '撰写推文'}
         open={editorOpen}
         onCancel={closeEditor}
@@ -630,7 +629,6 @@ export default function ArticleList() {
     return (
       <FormSurface
         mode="workspace"
-        description="对照稿件内容填写审核意见，完成后通过或驳回。"
         title="稿件审阅"
         width={1120}
         className="records-review-modal"
@@ -709,14 +707,6 @@ export default function ArticleList() {
           note: '篇',
         }))}
       />
-      <div className="records-flow">
-        <AuditOutlined />
-        <div>
-          <strong>先审核，再登记发布</strong>
-          <p>草稿 → 待审 → 待发布 → 已发布；驳回后修改重提。</p>
-        </div>
-      </div>
-
       <GlassCard
         className="records-toolbar"
         style={{ padding: 16, marginBottom: 16 }}

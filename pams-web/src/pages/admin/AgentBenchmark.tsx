@@ -27,19 +27,14 @@ export default function AgentBenchmark() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <Card title={<Space><ExperimentOutlined />单 Agent 与多 Agent 评估</Space>}>
-        <Typography.Paragraph>
-          使用相同持久化执行内核、任务和权限，比较通才与专家分工。P1 顺序执行，P2 按依赖并行；不同模式分别统计。
-          评估只采集预览，待确认操作在采样后取消。正式业务完成率须另以实际回执和预设质量标准验收。
-        </Typography.Paragraph>
-        <Typography.Paragraph type="secondary">
-          仅对显式启用的隔离组织开放。降级、重试和实际模型记入明细；用量缺失及未知价格保持未知，历史记录不补造指标。
-          评估可能持续数分钟；离开页面不会取消采样，完成后可刷新查看最近记录。
-        </Typography.Paragraph>
         <Space wrap>
           <Select aria-label="评估模式" mode="multiple" value={modes} options={MODE_OPTIONS}
             style={{ minWidth: 220 }} onChange={setModes} />
           <Button type="primary" loading={loading} disabled={!modes.length} onClick={onRun}>运行预览评估</Button>
         </Space>
+        <Typography.Paragraph type="secondary">
+          仅采集预览，待确认操作会取消。离开页面后采样继续。
+        </Typography.Paragraph>
       </Card>
       {result && <Card title="本次运行统计" extra={<Tag>{result.batchId}</Tag>}>
         <Typography.Paragraph type="secondary">运行成功不代表业务完成；小样本分位数仅描述本次样本。</Typography.Paragraph>

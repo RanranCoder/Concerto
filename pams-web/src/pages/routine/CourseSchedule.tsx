@@ -317,7 +317,6 @@ export default function CourseSchedulePage() {
         </div>
       </div>
       <div className="routine-caption">
-        <span>点击空时段添加课程；点击有课时段编辑或清除</span>
         <span>蓝色 = 有课 / 灰色 = 无课</span>
       </div>
       <Spin spinning={loading}>
@@ -366,7 +365,7 @@ export default function CourseSchedulePage() {
                             <strong>
                               {busy ? matrix[key] || '有课' : '无课'}
                             </strong>
-                            {busy ? '点击编辑课程' : '＋ 标记有课'}
+                            {busy ? '编辑课程' : '＋ 标记有课'}
                           </button>
                         </td>
                       )
@@ -542,7 +541,7 @@ export default function CourseSchedulePage() {
               </RoutineNote>
             </>
           ) : (
-            <p>分析后点击热力图中的时段，查看共同空闲人数。</p>
+            <p>暂无时段数据</p>
           )}
         </GlassCard>
         {analysis && (
@@ -577,21 +576,8 @@ export default function CourseSchedulePage() {
   )
   const importPanel = (
     <>
-      <div className="routine-workspace">
+      <div className="routine-import-panel">
         <GlassCard>
-          <div className="routine-process">
-            <span className={!result ? 'current' : ''}>
-              <i>1</i>选择部门与文件
-            </span>
-            <hr />
-            <span className={result ? 'current' : ''}>
-              <i>2</i>核对生成结果
-            </span>
-            <hr />
-            <span>
-              <i>3</i>用于排班
-            </span>
-          </div>
           <div className="routine-toolbar">
             <label className="routine-filter">
               目标部门
@@ -645,7 +631,7 @@ export default function CourseSchedulePage() {
                 <InboxOutlined />
               </div>
               <h3>批量导入成员课程表</h3>
-              <p>点击选择或拖入文件，支持 .xls、.xlsx，可一次选择多个文件</p>
+              <p>支持 .xls、.xlsx，可多选</p>
               <Button icon={<PlusIcon />}>选择课表文件</Button>
             </Upload.Dragger>
           </div>
@@ -695,26 +681,6 @@ export default function CourseSchedulePage() {
             </Button>
           </div>
         </GlassCard>
-        <aside className="routine-side">
-          <GlassCard className="routine-pad">
-            <h3>导入前检查</h3>
-            <div className="routine-side-link">
-              <strong>文件名包含姓名</strong>
-              <small>无法识别姓名时，修改文件名后重传</small>
-            </div>
-            <div className="routine-side-link">
-              <strong>周次、单双周与分段课程</strong>
-              <small>结果显示每位成员的无课周次</small>
-            </div>
-            <div className="routine-side-link">
-              <strong>相同部门和学期重新生成</strong>
-              <small>覆盖最新无课表，请先核对目标部门</small>
-            </div>
-            <RoutineNote>
-              有文件失败时可核对预览，修正后重试或确认发布已解析文件。
-            </RoutineNote>
-          </GlassCard>
-        </aside>
       </div>
       <div role="status">
         {result && (
@@ -849,7 +815,7 @@ export default function CourseSchedulePage() {
           />
         </label>
         <RoutineNote>
-          时段修改后，点击“保存课程表”使共同空闲分析生效。
+          保存后更新共同空闲分析。
         </RoutineNote>
       </FormSurface>
       <FormSurface

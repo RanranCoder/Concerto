@@ -709,7 +709,6 @@ export default function MemberList() {
       {/* 新增 / 编辑成员 */}
       <FormSurface
         mode="drawer"
-        description="填写身份资料、组织信息与联系方式。"
         title={editing ? '编辑成员' : '新增成员'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -804,7 +803,6 @@ export default function MemberList() {
       {/* 届别管理 */}
       <FormSurface
         mode="drawer"
-        description="维护届别名称，并从下方列表选择当前届别。"
         title="届别管理"
         open={sessionModalOpen}
         onCancel={() => setSessionModalOpen(false)}

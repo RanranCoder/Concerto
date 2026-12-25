@@ -271,7 +271,6 @@ export default function CreditList() {
 
       <FormSurface
         mode="drawer"
-        description="选择加分对象，填写项目、分值与依据。"
         title="新增加分"
         open={addOpen}
         onCancel={() => setAddOpen(false)}
@@ -291,7 +290,7 @@ export default function CreditList() {
               label="姓名"
               rules={[{ required: true, message: '请输入姓名' }]}
             >
-              <Input maxLength={50} placeholder="素拓加分对象姓名" />
+              <Input maxLength={50} autoComplete="off" />
             </Form.Item>
             <Form.Item name="studentNo" label="学号" rules={[{ required: true, whitespace: true }]}>
               <Input maxLength={20} placeholder="用于核对账号" />

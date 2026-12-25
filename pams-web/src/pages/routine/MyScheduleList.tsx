@@ -228,14 +228,12 @@ export default function MyScheduleList() {
               options={activities.map((a) => ({ value: a.id, label: a.name }))}
             />
           </label>
-          <span className="routine-muted">只显示当前账号的安排</span>
         </div>
         <div className="routine-caption">
           <div className="routine-legend">
             <span>例行事务</span>
             <span className="activity">活动排班</span>
           </div>
-          <span>左右滑动查看整周</span>
         </div>
         <Spin spinning={loading}>
           {mode === 'week' ? (

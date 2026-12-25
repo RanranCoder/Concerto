@@ -145,7 +145,6 @@ export function InvestigationPanel({ memberId }: { memberId: number }) {
     return (
       <FormSurface
         mode="workspace"
-        description="按家庭成员分别登记姓名、所在党支部与联系地址。"
         title={editing ? '编辑函调' : '新增函调'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -419,7 +418,6 @@ export function RegisterPanel({ memberId }: { memberId: number }) {
     return (
       <FormSurface
         mode="workspace"
-        description="依次核对基本资料、申请信息和谈话情况。"
         title={editing ? '编辑登记' : '新增登记'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -707,7 +705,6 @@ export function TransferPanel({ memberId }: { memberId: number }) {
     return (
       <FormSurface
         mode="workspace"
-        description="核对转移身份、接收组织与联系方式。"
         title={editing ? '编辑转移' : '新增转移'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}

@@ -354,7 +354,6 @@ export default function MaterialList() {
       </div>
       <FormSurface
         mode="drawer"
-        description="填写材料信息，便于按活动、类型和部门查找。"
         title={editing ? '编辑归档信息' : '上传材料'}
         open={open}
         onCancel={() => setOpen(false)}

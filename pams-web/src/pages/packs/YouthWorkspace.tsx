@@ -84,7 +84,7 @@ function YouthOverview({ go }: { go: (key: string) => void }) {
     </div>
     <Panel title="支部工作情况" extra={<Button type="link" onClick={() => go('members')}>团员与支部</Button>}>
       {branches.length ? <ul className="pack-rows">{branches.map(branch => <li key={branch.id}><strong>{branch.name}</strong><span>{branch.memberCount} 名团员</span></li>)}</ul>
-        : <p>关联团员和所属支部后，即可查看支部人数。</p>}
+        : <p>暂未关联支部</p>}
     </Panel>
   </div>
 }
@@ -212,7 +212,7 @@ function YouthForm({ editor, close, saved, canCreateActivity }: {
       fields = <>{!row && <Form.Item name="memberId" label="现有成员" rules={needed('请选择成员')}>
         <ChoiceSelect url="/youth/choices/members" placeholder="按姓名或学号查询" />
       </Form.Item>}
-        <Form.Item name="branchId" label="所属支部" extra="选择组织架构中对应的节点。" rules={needed('请选择支部')}>
+        <Form.Item name="branchId" label="所属支部" rules={needed('请选择支部')}>
           <ChoiceSelect url="/youth/choices/branches" initial={row && { id: row.branchId, name: row.branchName ?? `节点 ${row.branchId}` }} placeholder="查询组织节点" />
         </Form.Item>
         <Form.Item name="duty" label="团内职务"><Input maxLength={60} /></Form.Item>

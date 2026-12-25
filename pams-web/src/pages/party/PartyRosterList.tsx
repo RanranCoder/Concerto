@@ -303,7 +303,6 @@ export default function PartyRosterList() {
 
       <FormSurface
         mode="drawer"
-        description="核对人员资料与所属党支部后保存。"
         title={editing ? '编辑名单' : '新增名单'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -389,7 +388,6 @@ export default function PartyRosterList() {
       {/* F3：xlsx 批量导入名单 */}
       <FormSurface
         mode="drawer"
-        description="选择名单类型与文件，导入后核对结果。"
         title="导入名单"
         open={importOpen}
         onCancel={() => setImportOpen(false)}

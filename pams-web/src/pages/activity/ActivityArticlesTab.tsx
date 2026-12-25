@@ -355,7 +355,6 @@ export default function ActivityArticlesTab({
   const editorSurface = modalOpen ? (
     <FormSurface
       mode="drawer"
-      description="先确定活动与负责人，再补充底稿、摘要和排版长图。"
       title={editing ? '编辑推文' : '新建推文'}
       open={modalOpen}
       onCancel={discardEditor}
@@ -461,7 +460,6 @@ export default function ActivityArticlesTab({
   const reviewSurface = reviewTarget ? (
     <FormSurface
       mode="drawer"
-      description="查看完整稿件与长图，在下方填写审核意见。"
       title="审核推文"
       open={!!reviewTarget}
       onCancel={() => {
@@ -529,7 +527,6 @@ export default function ActivityArticlesTab({
       <header className="activity-panel-head">
         <div>
           <h2>活动推文</h2>
-          <p>跟进预热、撰写、审核与发布</p>
         </div>
       </header>
       {!modalOpen && draft.notice && <p role="status">{draft.notice}</p>}

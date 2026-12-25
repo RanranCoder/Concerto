@@ -389,7 +389,6 @@ export default function AttendanceList() {
             .map((s) => `${ATTENDANCE_STATUS_MAP[s]} ${count(s)}`)
             .join('　')}
         </span>
-        <span>摘要随筛选更新</span>
       </div>
       {loadFailed && (
         <Alert type="error" showIcon message="考勤加载失败"

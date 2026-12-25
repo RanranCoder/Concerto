@@ -3,7 +3,7 @@ import type { ActivityDetail } from '@/api/activity'
 import type { MaterialVO } from '@/api/material'
 import { ACTIVITY_TYPE_MAP } from '@/api/activityStatus'
 import GlassCard from '@/components/glass/GlassCard'
-import StatusTag from '@/components/glass/StatusTag'
+import { useHasPerm } from '@/components/glass/RequireRole'
 import { hasDependencyConflict, isOverdue, isScheduled, taskDateLabel, type GanttTask } from '@/components/gantt/gantt.utils'
 
 export default function ActivityOverview({
@@ -11,8 +11,6 @@ export default function ActivityOverview({
   materials,
   tasks,
   onTab,
-  onEdit,
-  canEdit,
   canViewTasks,
   onTaskPlan,
 }: {
@@ -20,16 +18,19 @@ export default function ActivityOverview({
   materials: MaterialVO[]
   tasks: GanttTask[]
   onTab: (tab: string) => void
-  onEdit: () => void
-  canEdit: boolean
   canViewTasks: boolean
   onTaskPlan: (taskId?: number) => void
 }) {
+  const hasPerm = useHasPerm()
+  const permissions: Record<string, string> = {
+    plan: 'plan:view', agenda: 'agenda:view', seat: 'seat:view', materials: 'material:view',
+    signin: 'checkin:view', articles: 'content:view',
+  }
   const a = detail.activity,
     done = tasks.filter((t) => (t.progress ?? 0) >= 100).length
   const taskSummary = canViewTasks && <GlassCard>
     <header className="activity-panel-head">
-      <div><h2>任务计划</h2><p>按部门分工，跟进活动前后各项准备</p></div>
+      <h2>任务计划</h2>
       <Button type="link" onClick={() => onTaskPlan()}>管理任务计划</Button>
     </header>
     <div className="activity-task-summary">
@@ -47,15 +48,7 @@ export default function ActivityOverview({
       <div className="activity-stack">
         <GlassCard>
           <header className="activity-panel-head">
-            <div>
-              <h2>活动信息</h2>
-              <p>组织安排与基本资料</p>
-            </div>
-            {canEdit && (
-              <Button type="link" onClick={onEdit}>
-                编辑信息
-              </Button>
-            )}
+            <h2>活动信息</h2>
           </header>
           <dl className="activity-overview-info">
             {[
@@ -80,11 +73,10 @@ export default function ActivityOverview({
             </div>
           </dl>
         </GlassCard>
-        <GlassCard>
+        {['plan', 'agenda', 'seat', 'materials'].some(tab => hasPerm(permissions[tab])) && <GlassCard>
           <header className="activity-panel-head">
             <div>
               <h2>执行准备</h2>
-              <p>按活动流程核对准备事项</p>
             </div>
           </header>
           <ul className="activity-preparation">
@@ -109,22 +101,22 @@ export default function ActivityOverview({
               [
                 '活动议程',
                 detail.agendas.length > 0,
-                `${detail.agendas.length} 个环节，核对执行顺序与会务安排`,
+                `${detail.agendas.length} 个环节`,
                 'agenda',
               ],
               [
                 '座位安排',
                 Object.values(detail.seatZones).flat().length > 0,
-                '检查就座人员与场地区域',
+                `${Object.values(detail.seatZones).flat().length} 个座位`,
                 'seat',
               ],
               [
                 '活动材料',
                 materials.length > 0,
-                `${materials.length} 份已载入材料，按实际要求核对完整性`,
+                `${materials.length} 份材料`,
                 'materials',
               ],
-            ].map(([label, complete, note, tab]) => (
+            ].filter(([, , , tab]) => hasPerm(permissions[String(tab)])).map(([label, complete, note, tab]) => (
               <li key={String(tab)}>
                 <span className={complete ? 'complete' : ''} aria-hidden>
                   {complete ? '✓' : '!'}
@@ -139,7 +131,7 @@ export default function ActivityOverview({
               </li>
             ))}
           </ul>
-        </GlassCard>
+        </GlassCard>}
         {taskSummary}
       </div>
       <aside className="activity-stack">
@@ -148,26 +140,12 @@ export default function ActivityOverview({
             <h2>准备进度</h2>
           </header>
           <dl className="activity-info-list">
-            <dt>任务完成</dt>
-            <dd>
-              {done} / {tasks.length} 项
-            </dd>
+            {canViewTasks && <><dt>任务完成</dt><dd>{done} / {tasks.length} 项</dd></>}
             <dt>已签到</dt>
             <dd>{detail.signinCount} 人</dd>
-            <dt>当前阶段</dt>
-            <dd>
-              <StatusTag status={a.status} />
-            </dd>
-            <dt>负责人</dt>
-            <dd>{a.leader || '未设置'}</dd>
           </dl>
         </GlassCard>
-        {a.status === 'PLAN_REVIEW' && (
-          <p className="activity-inline-note">
-            策划仍待审核，请先核对活动安排、预算和应急预案。
-          </p>
-        )}
-        <GlassCard>
+        {['signin', 'articles'].some(tab => hasPerm(permissions[tab])) && <GlassCard>
           <header className="activity-panel-head">
             <h2>工作入口</h2>
           </header>
@@ -175,14 +153,13 @@ export default function ActivityOverview({
             {[
               ['signin', '查看签到与应签名单'],
               ['articles', '跟进预热与活动报道'],
-              ['materials', '核对活动关联材料'],
-            ].map(([tab, text]) => (
+            ].filter(([tab]) => hasPerm(permissions[tab])).map(([tab, text]) => (
               <Button block key={tab} onClick={() => onTab(tab)}>
                 {text}
               </Button>
             ))}
           </div>
-        </GlassCard>
+        </GlassCard>}
       </aside>
     </div>
   )

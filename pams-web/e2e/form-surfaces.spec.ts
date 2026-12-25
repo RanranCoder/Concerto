@@ -1,3 +1,4 @@
+import JSZip from 'jszip'
 import { test, expect, type Page, type Locator } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -19,14 +20,17 @@ const user = {
   orgId: 1,
   permissions: [
     'activity:view',
+    'plan:view',
+    'plan:edit',
+    'kb:document:manage',
     'activity:create',
     'activity:manage',
     'activity:edit',
     'member:view',
     'member:manage',
     'party:view',
-    'party:manage',
-    'content:manage',
+    'party:manage', 'party:entry', 'party:letter',
+    'content:manage', 'article:create', 'article:manage',
     'content:view',
     'kb:read',
     'kb:manage',
@@ -38,7 +42,9 @@ const user = {
     'quality:add',
     'notice:view',
     'notice:publish',
+    'chat:view',
     'chat:manage',
+    'news:manage',
     'chat:category',
     'user:view',
     'user:manage',
@@ -98,9 +104,17 @@ async function setup(page: Page) {
       if (path === '/api/chat/categories/1')
         categories = [{ ...categories[0], name: body.name }]
       data = 2
+      if (path === '/api/files/upload') {
+        const form = await new Response(request.postDataBuffer() as Uint8Array, {
+          headers: { 'content-type': request.headers()['content-type'] },
+        }).formData()
+        const doc = await JSZip.loadAsync(await (form.get('file') as File).arrayBuffer())
+        writes.push({ path: 'word/document.xml', body: { xml: await doc.file('word/document.xml')!.async('string') } })
+        data = { id: 2, filename: '策划书.docx' }
+      }
     } else if (path === '/api/auth/me') data = user
     else if (path === '/api/orgs/current')
-      data = { id: 1, name: '党建办公室', enabledPacks: null }
+      data = { id: 1, name: '党建办公室', enabledPacks: '["party"]' }
     else if (path === '/api/notifications/unread-count') data = 0
     else if (path === '/api/depts') data = [{ id: 1, name: '文秘部' }]
     else if (path === '/api/dashboard')
@@ -117,6 +131,9 @@ async function setup(page: Page) {
         score: { rules: [], records: [] },
         signinCount: 0,
         plan: {
+          canEdit: true,
+          currentId: 1,
+          versions: [{ id: 1, version: 1, status: 'DRAFT' }],
           latest: {
             id: 1,
             activityId: 1,
@@ -141,6 +158,8 @@ async function setup(page: Page) {
       data = [
         { id: 1, stage: 'ACTIVE', status: 'CURRENT', startDate: '2026-09-01' },
       ]
+    else if (path === '/api/credits/sources') data = []
+    else if (path === '/api/credits/summary') data = { entries: 0, points: 0 }
     else if (path === '/api/chat/categories') data = categories
     else if (path === '/api/kb/stats')
       data = {
@@ -340,37 +359,39 @@ test('分类重命名在列表行内完成，不打开第二层窗口', async ({
   expect(errors).toEqual([])
 })
 
-test('策划书字段与制度文档在业务标签页内编辑，保留回填与保存内容', async ({
+test('策划书原生编辑与文档抽屉保留回填和保存内容', async ({
   page,
 }) => {
   const { writes, errors } = await setup(page)
   await page.goto('/activities/1')
   await page.getByRole('tab', { name: '策划书', exact: true }).click()
-  await page.getByRole('button', { name: /字段编辑$/ }).click()
-  const workspace = page.locator('.form-workspace')
+  await page.getByRole('button', { name: '编辑策划' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(workspace.getByLabel('活动背景', { exact: true })).toHaveValue(
-    '活动原有背景',
-  )
-  await workspace.getByLabel('活动背景', { exact: true }).fill('更新活动背景')
-  await workspace.getByRole('button', { name: /保\s*存$/, exact: true }).click()
-  await expect(workspace).toHaveCount(0)
-  expect(writes.find((r) => r.path === '/api/plans/1')?.body).toMatchObject({
-    activityId: 1,
-    background: '更新活动背景',
-    purpose: '开展专题学习',
+  const editor = page.locator('.activity-plan-inline-editor')
+  const surface = editor.getByRole('textbox', { name: 'SuperDoc body (v2)', exact: true })
+  await surface.getByText('活动原有背景', { exact: true }).first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('更新活动背景')
+  await editor.getByRole('button', { name: '保存策划书' }).click()
+  await expect(editor).toHaveCount(0)
+  const xml = writes.find(r => r.path === 'word/document.xml')?.body.xml
+  expect(xml).toContain('更新活动背景')
+  expect(xml).toContain('开展专题学习')
+  expect(writes.find(r => r.path === '/api/plans/1')?.body).toMatchObject({
+    activityId: 1, documentFileId: 2,
   })
+  const workspace = page.getByRole('dialog')
   await page.getByRole('tab', { name: '推文', exact: true }).click()
   await page.getByRole('button', { name: /新建推文$/ }).click()
   await expect(workspace.getByLabel('标题', { exact: true })).toBeVisible()
-  await workspace.getByRole('button', { name: /返\s*回$/, exact: true }).click()
+  await workspace.getByRole('button', { name: /取\s*消$/ }).click()
   await expect(workspace).toHaveCount(0)
   await page.goto('/knowledge')
-  await page.getByRole('button', { name: '录入制度文档', exact: true }).click()
+  await page.getByRole('button', { name: '录入文档', exact: true }).click()
   await expect(
     workspace.getByRole('heading', { name: '文档正文', exact: true }),
   ).toBeVisible()
-  await workspace.getByLabel('标题', { exact: true }).fill('组织工作指引')
+  await workspace.getByLabel('文档标题', { exact: true }).fill('组织工作指引')
   await workspace
     .getByLabel('正文', { exact: true })
     .fill('第一条 保留条款编号与正文内容。')

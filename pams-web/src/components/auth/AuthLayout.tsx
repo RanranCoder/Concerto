@@ -10,7 +10,7 @@ import '@/styles/auth.css'
 
 export default function AuthLayout({ children, aside, brand = DEFAULT_PRIMARY_COLOR, register = false, brandVariant = 'auto', floating }: {
   children: ReactNode
-  aside: ReactNode
+  aside?: ReactNode
   brand?: string
   register?: boolean
   brandVariant?: 'auto' | 'blue'
@@ -26,16 +26,15 @@ export default function AuthLayout({ children, aside, brand = DEFAULT_PRIMARY_CO
         <header className="onboarding-header">
           <Link to="/login" aria-label="协奏登录"><BrandIdentity variant={brandVariant} /></Link>
           <div className="onboarding-header-link">
-            <span>{register ? '已有账号？' : '为你的团队开启协作'}</span>
+            {register && <span>已有账号？</span>}
             <Link to={register ? '/login' : '/register'}>{register ? '返回登录' : '创建组织'}</Link>
           </div>
         </header>
         <main className="onboarding-body">
-          <aside className="onboarding-aside">{aside}</aside>
+          {aside && <aside className="onboarding-aside">{aside}</aside>}
           <section className="onboarding-content">{children}</section>
         </main>
         {floating}
-        <footer className="onboarding-footer">协奏 Concerto <span>让学生组织的每一份努力，都有回响。</span></footer>
       </div>
     </ConfigProvider>
   )

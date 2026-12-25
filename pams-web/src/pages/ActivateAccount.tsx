@@ -31,7 +31,7 @@ function AccountSetupForm({ token }: { token: string }) {
     } finally { running.current = false; setBusy(false) }
   }
 
-  return <AuthLayout aside={<div className="welcome-copy"><h1>设置你的密码，<br />加入共同的协作。</h1><p>组织已为你创建账号。<br />完成设置后，使用学号和新密码登录。</p></div>}>
+  return <AuthLayout>
     <div className="login-form-wrap">
       <div className="onboarding-title"><h2>{done ? '账号已激活' : '设置登录密码'}</h2><p>{done ? '使用管理员提供的用户名和刚设置的密码登录。' : '设密链接仅能使用一次，有效期为 48 小时。'}</p></div>
       {done ? <Link to="/login"><Button type="primary" block>前往登录</Button></Link> : !valid ? <>
@@ -50,7 +50,7 @@ function AccountSetupForm({ token }: { token: string }) {
         ]}><Input.Password autoComplete="new-password" placeholder="再次输入密码" /></Form.Item>
         {error && <div role="alert" className="onboarding-error">{error}</div>}
         <Button type="primary" htmlType="submit" block loading={busy}>设置密码并激活</Button>
-        <p className="onboarding-hint">链接过期或已被替换时，请联系开户管理员重新发放。</p>
+        {error && <p className="onboarding-hint">链接失效请联系管理员补发。</p>}
       </Form>}
     </div>
   </AuthLayout>

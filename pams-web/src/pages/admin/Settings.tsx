@@ -62,7 +62,7 @@ export default function Settings() {
   const basicInfo = <InfoList items={[{label: '产品名称', value: '协奏 Concerto · 学生组织智能工作台'}, {label: '所属组织', value: org?.name || orgName || user?.orgName}, {label: '应用版本', value: info?.version || '—'}, {label: '当前登录', value: <Space wrap>{user?.realName}<StatusTag>{user?.isOwner ? '组织所有者' : user?.managementCapabilities.length ? '组织管理员' : '普通用户'}</StatusTag></Space>}, {label: '界面主题', value: mode === 'dark' ? '深色' : '浅色'}]} />
   const links = <div className="admin-link-list">{canOrg && <RelatedLink title="组织架构" description="维护部门、下级小组和负责人" icon={<ApartmentOutlined aria-hidden="true" />} onClick={() => navigate('/org/structure')} />}{canUsers && <RelatedLink title="用户管理" description="账号状态、部门归属与业务主角色" icon={<UserOutlined aria-hidden="true" />} onClick={() => navigate('/admin/users')} />}{canKnowledge && <RelatedLink title="知识库" description="资料内容、事实快照与检索记录" icon={<BookOutlined aria-hidden="true" />} onClick={() => navigate('/knowledge')} />}</div>
   return <div className="admin-v6 settings-v6"><PageHeader title="系统设置" extra={<Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} onClick={reload}>刷新状态</Button>} />
-    <div className="admin-settings-layout"><nav className="admin-rail" aria-label="系统设置分类"><h3>设置分类</h3>{categories.map(item => <button key={item.key} aria-pressed={tab === item.key} onClick={() => switchTab(item.key)}>{item.icon}{item.label}</button>)}</nav><div className="admin-settings-content">
+    <div className="admin-settings-layout"><nav className="admin-rail" aria-label="系统设置分类">{categories.map(item => <button key={item.key} aria-pressed={tab === item.key} onClick={() => switchTab(item.key)}>{item.icon}{item.label}</button>)}</nav><div className="admin-settings-content">
       {info === null && tab !== 'extensions' && <LoadError message="系统信息加载失败，运行状态暂不可用。" retry={reload} />}
       {tab === 'extensions' && <ExtensionSettings />}
       {tab === 'ai' && <AiServices onDirty={setAiDirty} />}
@@ -76,8 +76,8 @@ export default function Settings() {
         <Panel title="组织信息" extra={canOrg && <Button onClick={() => navigate('/org/structure')}>前往组织架构</Button>}>
           {org === null ? <LoadError message="组织信息读取失败" retry={reload} /> : <InfoList items={[{label: '组织名称', value: org?.name || orgName}, {label: '组织简称', value: org?.shortName}, {label: '组织类型', value: org?.type}, {label: '品牌颜色', value: <span className="admin-color-sample"><i style={{background: primary}} />{primary}</span>}]} />}
         </Panel>
-        <Panel title="组织功能" description="活动、排班考勤、成员、档案与智能协作为基础能力。" extra={<Button onClick={() => switchTab('extensions')}>管理扩展功能</Button>}>
-          <p className="admin-note">按组织需要启用专项工作区。</p>
+        <Panel title="组织功能">
+          <Button onClick={() => switchTab('extensions')}>管理扩展功能</Button>
         </Panel>
         {canRoles && <Panel title="授权管理"><RelatedLink title="角色与权限" description="业务授权、管理员身份与治理记录" icon={<SettingOutlined aria-hidden="true" />} onClick={() => navigate('/admin/permissions')} /></Panel>}
       </>}
@@ -87,10 +87,10 @@ export default function Settings() {
           <div className="admin-preference-row"><div><strong>用户列表密度</strong><p>标准模式便于阅读，紧凑模式在同屏显示更多账号。</p></div><Segmented aria-label="用户列表密度" value={density} options={[{value: 'standard', label: '标准'}, {value: 'compact', label: '紧凑'}]} onChange={value => setDensity(value as ListDensity)} /></div>
           <div className="admin-preference-row"><div><strong>预览效果</strong><p>保存后应用于用户管理列表。</p></div><div className={`admin-density-preview ${density}`}><Avatar>{user?.realName?.slice(0, 1)}</Avatar><div><strong>{user?.realName}</strong><small>{user?.username}</small></div><StatusTag tone="success">启用</StatusTag></div></div>
         </div><footer className="admin-savebar"><span>{dirty ? '有未保存的密度修改' : '偏好已保存到当前浏览器'}</span><Space><Button disabled={!dirty} onClick={() => setDensity(savedDensity)}>取消修改</Button><Button type="primary" disabled={!dirty} onClick={save}>保存偏好</Button></Space></footer></section>
-        <Panel title="语言与时间" description="全站日期与时段采用一致口径。"><InfoList items={[{label: '界面语言', value: '简体中文'}, {label: '显示时区', value: 'Asia/Shanghai（UTC+08:00）'}, {label: '日期格式', value: 'YYYY-MM-DD · 24 小时制'}]} /></Panel><p className="admin-note">通知消息在通知中心查看，密码在个人账号入口维护。</p>
+        <Panel title="语言与时间"><InfoList items={[{label: '界面语言', value: '简体中文'}, {label: '显示时区', value: 'Asia/Shanghai（UTC+08:00）'}, {label: '日期格式', value: 'YYYY-MM-DD · 24 小时制'}]} /></Panel><p className="admin-note">通知消息在通知中心查看，密码在个人账号入口维护。</p>
       </>}
       {tab === 'diagnostics' && <>
-        <Panel title="文件存储" description="只读展示服务端配置。"><InfoList items={[{label: '上传目录', value: info?.uploadDir ? <Typography.Text copyable={{text: info.uploadDir}}>{info.uploadDir}</Typography.Text> : '未提供'}, {label: '目录来源', value: '部署环境配置'}, {label: '可用空间', value: '未提供监测数据'}, {label: '读写验证', value: '未执行文件读写测试'}]} /><p className="admin-note">目录路径不等于读写正常。如需调整目录，请由部署维护人员修改服务配置。</p></Panel>
+        <Panel title="文件存储"><InfoList items={[{label: '上传目录', value: info?.uploadDir ? <Typography.Text copyable={{text: info.uploadDir}}>{info.uploadDir}</Typography.Text> : '未提供'}, {label: '目录来源', value: '部署环境配置'}, {label: '可用空间', value: '未提供监测数据'}, {label: '读写验证', value: '未执行文件读写测试'}]} /><p className="admin-note">目录路径不等于读写正常。如需调整目录，请由部署维护人员修改服务配置。</p></Panel>
         <Panel title="连接诊断" description={'最近检查 ' + (checkedAt || '—')} extra={<Button onClick={reload} loading={loading}>运行诊断</Button>}><div className="admin-diagnostic-row"><div><strong>系统信息</strong><small>应用版本与上传目录配置</small></div><StatusTag tone={info ? 'success' : 'warning'}>{info ? '可读取' : loading ? '检查中' : '读取失败'}</StatusTag></div><div className="admin-diagnostic-row"><div><strong>基础健康检查</strong><small>应用能够返回健康响应</small></div>{health}</div><div className="admin-diagnostic-row"><div><strong>数据库、磁盘与备份</strong><small>当前接口未提供专项监测</small></div><StatusTag>未检测</StatusTag></div><p className="admin-note">基础健康正常仅表明应用可响应，不能代替数据库、磁盘和备份检查。</p></Panel>
         {user?.permissions.includes('org:manage') && <ClosureAudit />}
         <Panel title="维护入口">{links}</Panel>

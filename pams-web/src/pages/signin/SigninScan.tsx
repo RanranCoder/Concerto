@@ -127,6 +127,8 @@ function SigninForm({ token }: { token?: string }) {
               {account ? '切换账号' : '登录后签到'}
             </Button>
           </>
+        ) : noNameField ? (
+          <Alert type="warning" showIcon message="核验字段未配置「姓名」" description="请联系管理员补全签到配置。" />
         ) : (
           <Form form={form} layout="vertical" onFinish={handleSubmit}>
             {accountRequired && <Typography.Paragraph>以 {account?.realName} 的账号签到</Typography.Paragraph>}
@@ -136,16 +138,6 @@ function SigninForm({ token }: { token?: string }) {
                 {config.shifts.map(s=><option key={s.id} value={s.id}>履职 #{s.id} · {s.date} {s.start}–{s.end}</option>)}
               </select>
             </label>}
-            <p>错过签到请联系负责人在考勤明细补签。</p>
-            {noNameField && (
-              <Alert
-                type="warning"
-                showIcon
-                style={{ marginBottom: 12 }}
-                message="核验字段未配置「姓名」"
-                description="该活动的核验字段缺少「姓名」，当前表单无法完成签到，请联系管理员在签到页的核验字段配置中补上「姓名」。"
-              />
-            )}
             {fieldConfigs.map(({ fieldName, fieldKey, required, fieldType }, index) => (
               <Form.Item key={fieldKey} name={['fields', index, 'value']} label={fieldName}
                 rules={required ? [{ required: true, message: `请输入${fieldName}` }] : []}>

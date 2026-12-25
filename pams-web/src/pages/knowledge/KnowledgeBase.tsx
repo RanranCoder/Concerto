@@ -122,15 +122,15 @@ export default function KnowledgeBase() {
       {sources.map(item => <button key={item.sourceType} aria-pressed={source === item.sourceType} onClick={() => {setSource(item.sourceType); setTab('entries')}}><FolderOutlined aria-hidden="true" />{item.label}<span>{item.documentCount}</span></button>)}
       <p>来源权限同步生效。资料数量不包含当前账号无权访问的内容。</p><Button type="link" onClick={() => setSourceInfo(true)}>了解可见范围</Button>
     </aside><section className="admin-workspace"><Tabs activeKey={tab} onChange={setTab} items={[{key: 'entries', label: '内容台账'}, {key: 'snapshots', label: '事实快照'}, {key: 'retrievals', label: <>检索记录 <small>我的</small></>}]} />
-      {tab === 'entries' && <KnowledgeEntries source={source} refresh={refresh} onOpen={setTarget} onResetSource={() => setSource(undefined)} canManage={canManage} onCreate={() => setEditor({})} />}
+      {tab === 'entries' && <KnowledgeEntries source={source} refresh={refresh} onOpen={setTarget} onResetSource={() => setSource(undefined)} />}
       {tab === 'snapshots' && <SnapshotRecords refresh={refresh} canManage={canIndex} onRefresh={() => maintain('snapshots')} />}
       {tab === 'retrievals' && <RetrievalRecords refresh={refresh} onOpen={setTarget} sourceName={sourceName} />}
     </section></div>
-    <FormSurface mode="drawer" title="知识来源与可见范围" description="来源决定收录内容、检索方式与访问边界。" open={sourceInfo} onCancel={() => setSourceInfo(false)} footer={<Button onClick={() => setSourceInfo(false)}>关闭</Button>}>
+    <FormSurface mode="drawer" title="知识来源与可见范围" open={sourceInfo} onCancel={() => setSourceInfo(false)} footer={<Button onClick={() => setSourceInfo(false)}>关闭</Button>}>
       {sources.length ? sources.map(item => <section className="admin-source-note" key={item.sourceType}><h3>{item.label} <StatusTag tone={item.tier === 'T1' ? 'brand' : 'neutral'}>{item.tier === 'T1' ? '全文检索' : '标题匹配'}</StatusTag></h3><p>{item.description}</p><small>{item.documentCount} 条可见资料 · {item.chunkCount} 个分块 · 按来源权限访问</small></section>) : <Empty description={loading ? '正在读取来源' : '暂无来源信息'} />}
       <p className="admin-note">全员可见指本组织内符合授权的用户。业务资料在来源页面维护，知识库沿用其访问约束。</p>
     </FormSurface>
-    <FormSurface mode="drawer" title={target?.title || '资料详情'} description="核对来源、正文与引用定位。" open={!!target} onCancel={() => setTarget(undefined)} footer={<Space><Button onClick={() => setTarget(undefined)}>关闭</Button>{canManage && detailDoc && <Button type="primary" onClick={() => {setEditor({document: detailDoc}); setTarget(undefined)}}>编辑文档</Button>}</Space>}>
+    <FormSurface mode="drawer" title={target?.title || '资料详情'} open={!!target} onCancel={() => setTarget(undefined)} footer={<Space><Button onClick={() => setTarget(undefined)}>关闭</Button>{canManage && detailDoc && <Button type="primary" onClick={() => {setEditor({document: detailDoc}); setTarget(undefined)}}>编辑文档</Button>}</Space>}>
       {detailError ? <LoadError message={detailError} retry={() => setDetailRefresh(v => v + 1)} /> : <Spin spinning={detailLoading}>
         <InfoList items={[{label: '资料来源', value: target && sourceName(target.sourceType)}, {label: '可见范围', value: target?.sourceType === 'manual' ? scopeLabel(detailDoc?.visibility) : '按来源权限'}, {label: '检索方式', value: (target?.tier || chunks[0]?.tier) === 'T2' ? '标题匹配' : '全文检索'}, {label: '版本', value: detailDoc?.version}, {label: '最近索引', value: fmt(chunks[0]?.indexedAt)}]} />
         {(target?.asOf || chunks[0]?.asOf) && <div className="admin-cutoff">数据截至 {fmt(target?.asOf || chunks[0]?.asOf)}，不代表此刻实时数据。</div>}

@@ -37,7 +37,7 @@ import {
   TEMPLATE_CATEGORY_OPTIONS,
   type TemplateVO,
 } from '@/api/template'
-import { downloadFile } from '@/api/file'
+import { getActivityDetail, listActivities, type ActivityVO } from '@/api/activity'
 import FileDownloadButton from '@/components/file/FileDownloadButton'
 import { listUsers, type UserVO } from '@/api/user'
 
@@ -135,31 +135,41 @@ export default function TemplateList() {
     }
   }
 
-  /** F2「使用此模板」：策划书模板引导到活动策划书的「从模板库导入」；其余类型下载后给出使用指引 */
-  const handleUse = async (r: TemplateVO) => {
-    if (r.category === 'PLAN') {
-      message.info(
-        '请打开目标活动 → 策划书 Tab → 编辑 →「从模板库导入」，选中该模板即可自动填充章节',
-      )
-      navigate('/activities')
-      return
-    }
-    if (!r.fileId) {
-      message.warning('该模板未关联文件')
-      return
-    }
+  const [source, setSource] = useState<TemplateVO>()
+  const [targets, setTargets] = useState<ActivityVO[]>([])
+  const [searching, setSearching] = useState(false)
+  const [keyword, setKeyword] = useState('')
+  const [targetId, setTargetId] = useState<number>()
+  useEffect(() => {
+    if (!source) return
+    let active = true
+    setSearching(true)
+    setTargets([])
+    const timer = window.setTimeout(() => {
+      listActivities({ keyword: keyword.trim(), size: 50, page: 1 })
+        .then(result => { if (active) setTargets(result.records) })
+        .catch(() => { if (active) message.error('活动加载失败，请重试') })
+        .finally(() => { if (active) setSearching(false) })
+    }, 200)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [keyword, source, message])
+
+  const usePlan = async () => {
+    if (!source || !targetId || saving) return
+    setSaving(true)
     try {
-      await downloadFile(r.fileId, r.name)
+      const { activity, plan } = await getActivityDetail(targetId)
+      if (!plan?.canEdit || activity.cancelledAt || activity.status === 'ARCHIVED' ||
+          plan.currentHidden || (plan.latest && plan.latest.status !== 'DRAFT')) {
+        message.warning('该活动的策划书暂不可编辑，请选择其他活动')
+        return
+      }
+      navigate(`/activities/${targetId}?tab=plan`, { state: { templateId: source.id } })
     } catch {
-      return
+      // 请求错误由全局拦截器提示
+    } finally {
+      setSaving(false)
     }
-    const guide: Record<string, string> = {
-      SEAT: '模板已下载：可在活动详情座位表 Tab 参考搭建，或直接打印使用',
-      AGENDA: '模板已下载：填写后可在活动详情议程 Tab 对照录入',
-      SIGNIN: '模板已下载：名单列结构与「应签名单」上传一致，填好即可直接上传',
-      NEWS: '模板已下载：按模板结构在「内容宣传 → 新闻稿」撰写',
-    }
-    message.success(guide[r.category] ?? '模板已下载')
   }
 
   const tabItems = TEMPLATE_CATEGORIES.map((c) => ({
@@ -202,7 +212,7 @@ export default function TemplateList() {
                   {TEMPLATE_CATEGORY_MAP[r.category] ?? r.category} /{' '}
                   {uploaderNameOf(r.createdBy)}
                 </p>
-                <p>{r.description || '组织公共模板'}</p>
+                {r.description && <p>{r.description}</p>}
                 <p>
                   {r.createdAt ? dayjs(r.createdAt).format('YYYY-MM-DD') : '—'}
                 </p>
@@ -217,14 +227,16 @@ export default function TemplateList() {
                       >
                         预览
                       </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<ThunderboltOutlined />}
-                        onClick={() => handleUse(r)}
-                      >
-                        使用
-                      </Button>
+                      {r.category === 'PLAN' && hasPerm('activity:view') && hasPerm('plan:view') && (
+                        <Button
+                          type="primary"
+                          size="small"
+                          icon={<ThunderboltOutlined />}
+                          onClick={() => { setSource(r); setKeyword(''); setTargetId(undefined) }}
+                        >
+                          使用模板
+                        </Button>
+                      )}
                       <FileDownloadButton
                         type="link"
                         size="small"
@@ -261,8 +273,35 @@ export default function TemplateList() {
       </Spin>
 
       <FormSurface
+        title="选择目标活动"
+        open={!!source}
+        okText="导入草稿"
+        okButtonProps={{ disabled: !targetId }}
+        confirmLoading={saving}
+        onOk={usePlan}
+        onCancel={() => { if (!saving) setSource(undefined) }}
+      >
+        <p>{source?.name}</p>
+        <Select
+          style={{ width: '100%' }}
+          aria-label="目标活动"
+          placeholder="搜索活动名称"
+          disabled={saving}
+          showSearch
+          filterOption={false}
+          loading={searching}
+          value={targetId}
+          onSearch={setKeyword}
+          onChange={setTargetId}
+          options={targets.map(a => ({
+            value: a.id,
+            label: [a.name, a.startDate].filter(Boolean).join(' · '),
+            disabled: !!a.cancelledAt || a.status === 'ARCHIVED',
+          }))}
+        />
+      </FormSurface>
+      <FormSurface
         mode="drawer"
-        description="上传可复用的文件，并说明模板的用途。"
         title="上传模板"
         open={uploadOpen}
         onCancel={() => setUploadOpen(false)}

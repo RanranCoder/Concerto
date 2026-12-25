@@ -84,7 +84,7 @@ export function SnapshotRecords({refresh, canManage, onRefresh}: {refresh: numbe
     <FormSurface mode="drawer" title={detail?.title || '事实快照'} open={!!detail} onCancel={() => setDetail(undefined)} footer={<Button onClick={() => setDetail(undefined)}>关闭</Button>}>
       {detail && <><div className="admin-cutoff">数据截至 {fmt(detail.asOf)}，不代表此刻实时数据。</div><InfoList items={[{label: '生成时间', value: fmt(detail.generatedAt)}, {label: '可见范围', value: scopeLabel(detail.visibility)}, {label: '更新频率', value: detail.refreshHint}]} /><h3 className="admin-section-title">汇总内容</h3><article className="admin-article">{detail.content}</article><p className="admin-note">{detail.description}</p></>}
     </FormSurface>
-    <FormSurface mode="drawer" title="事实快照模板" description="了解系统收录哪些汇总数据、给谁看、何时更新。" open={showSpecs} onCancel={() => setShowSpecs(false)} footer={<Button onClick={() => setShowSpecs(false)}>关闭</Button>}>
+    <FormSurface mode="drawer" title="事实快照模板" open={showSpecs} onCancel={() => setShowSpecs(false)} footer={<Button onClick={() => setShowSpecs(false)}>关闭</Button>}>
       {specs.map(spec => <section className="admin-source-note" key={spec.code}><h3>{specName(spec.code)}</h3><p>{spec.description}</p><small>{spec.visibilityLabel} · {spec.refreshHint} · 覆盖 {spec.scopeCount} 个作用域</small></section>)}
     </FormSurface>
   </>

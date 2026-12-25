@@ -22,6 +22,7 @@ async function setup(page: Page, theme = 'light', readOnly = false, canHandoff =
         'activity:review',
         'activity:transition',
         'plan:view',
+        'template:view',
         'plan:edit',
         'plan:submit',
         'plan:review',
@@ -196,6 +197,9 @@ async function setup(page: Page, theme = 'light', readOnly = false, canHandoff =
         themeJson: '{"primaryColor":"#1668DC"}',
       })
     if (pathname === '/api/depts') return ok([{ id: 1, name: '组织部' }])
+    if (pathname === '/api/templates') return ok([
+      { id: 31, category: 'PLAN', name: '十月策划模板', fileId: 4, originFilename: 'plan.docx' },
+    ])
     if (pathname === '/api/activities/organizers')
       return ok(['组织部', '文秘部'])
     if (pathname === '/api/dashboard')
@@ -600,6 +604,24 @@ test('materials upload associates the actual file and activity', async ({
   expect(errors).toEqual([])
 })
 
+test('模板库选择活动，确认替换后只导入未保存的策划书', async ({ page }) => {
+  const { calls, errors } = await setup(page)
+  await page.goto('/archive/templates')
+  await page.getByRole('button', { name: '使用模板' }).click()
+  await page.getByRole('combobox', { name: '目标活动' }).click()
+  await page.locator('.ant-select-item-option').filter({ hasText: '十月主题党日活动' }).click()
+  await page.getByRole('button', { name: '导入草稿' }).click()
+  await expect(page).toHaveURL(/activities\/7\?tab=plan/)
+  const picker = page.getByRole('dialog', { name: '选择模板替换草稿内容' })
+  await expect(picker).toContainText('十月策划模板')
+  await picker.getByRole('button', { name: '使用模板' }).click()
+  await expect(planEditor(page)).toBeVisible()
+  await paper(page)
+  await expect(planEditor(page).getByRole('button', { name: '保存策划书' })).toBeEnabled()
+  expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('Word import stays an unsaved draft until explicitly saved', async ({
   page,
 }) => {
@@ -739,6 +761,7 @@ for (const width of [1440, 390]) {
       }}})
     })
     await page.goto('/activities/7')
+    if (width === 390) await page.getByRole('button', { name: '更多操作' }).click()
     await page.getByRole('button',{name:/改\s*期/}).first().click()
     const dialog = page.getByRole('dialog')
     await dialog.getByPlaceholder('变更原因（必填）').fill('调整活动日期')
@@ -775,6 +798,7 @@ test('S2 移动端从收尾清单打开已归档的延期稿件', async ({page})
     id:1,activityId:7,title:'主题党日预热',status:'DRAFT',authorId:1,content:'归档后补交正文',articleType:'REPORT',
   }}}))
   await page.goto('/activities/7')
+  await page.getByRole('button', { name: '更多操作' }).click()
   await page.getByRole('button',{name:'归档复核'}).click()
   await expect(page.getByText(/责任账号 #1/)).toBeVisible()
   await page.getByRole('link',{name:'主题党日预热'}).click()
