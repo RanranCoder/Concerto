@@ -107,6 +107,8 @@ public class SnapshotSource implements KnowledgeSource {
         if (ctx == null) return false;
         KbSnapshot s = repository.findById(sourceId).orElse(null);
         if (s == null || s.getAsOf() == null) return false;
+        // Also guard snapshots indexed before activity:view became explicit.
+        if ("activity_overview".equals(s.getSpecCode()) && !ctx.hasPermission("activity:view")) return false;
         if (SnapshotSpecRegistry.PARTY_COMPOSITION.equals(s.getSpecCode()) && !ctx.hasPermission("party:view")) return false;
 
         if (VISIBILITY_LEADER.equals(s.getVisibility()) && !ctx.isLeader()) return false;

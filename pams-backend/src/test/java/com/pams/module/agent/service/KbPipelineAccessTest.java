@@ -27,6 +27,36 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class KbPipelineAccessTest {
+    @org.junit.jupiter.api.Test
+    void currentQuestionRefreshesOnlyPermittedSnapshot() {
+        var ctx=new ToolContext(null,List.of(),1L,"test-stream",ToolContext.MODE_KB);
+        var source=mock(KnowledgeSource.class);
+        when(source.sourceType()).thenReturn("snapshot");
+        when(source.canAccess(ctx,42L)).thenReturn(true);
+        var retriever=mock(KnowledgeRetriever.class);
+        var fragment=new ScoredChunk(5,"snapshot",42L,"snapshot:42",0,"活动","汇总","旧计数",
+                "T1","normal",java.time.LocalDateTime.of(2026,1,1,0,0),1);
+        when(retriever.search(anyString(),eq(ctx),anyInt())).thenReturn(List.of(fragment));
+        var pipeline=new KbPipeline(new KnowledgeQuery(retriever,new PermissionResolver(List.of(source))),
+                new CitationMapper(List.of(source)),new PolicyGuard(),mock(AgentEventPublisher.class),
+                mock(KbRetrievalLogRepository.class),mock(AgentLlmCaller.class),mock(ThinkingTrace.class));
+        var snapshots=mock(com.pams.module.knowledge.repository.KbSnapshotRepository.class);
+        var row=new com.pams.module.knowledge.entity.KbSnapshot();
+        row.setSpecCode("activity_overview");
+        row.setTitle("活动");
+        when(snapshots.findById(42L)).thenReturn(java.util.Optional.of(row));
+        var registry=mock(com.pams.module.knowledge.snapshot.SnapshotSpecRegistry.class);
+        var spec=mock(com.pams.module.knowledge.snapshot.SnapshotSpec.class);
+        when(registry.byCode("activity_overview")).thenReturn(spec);
+        when(spec.narrator()).thenReturn(id->"已核对 8 场");
+        ReflectionTestUtils.setField(pipeline,"snapshots",snapshots);
+        ReflectionTestUtils.setField(pipeline,"specs",registry);
+        assertThat(pipeline.prepare("目前有多少活动",ctx).fragments().getFirst().content()).isEqualTo("已核对 8 场");
+        assertThat(pipeline.prepare("历史活动概览",ctx).fragments().getFirst().content()).isEqualTo("旧计数");
+        when(source.canAccess(ctx,42L)).thenReturn(false);
+        assertThat(pipeline.prepare("目前有多少活动",ctx).fragments()).isEmpty();
+        verify(snapshots,times(1)).findById(42L);
+    }
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void appliesCurrentSourcePermissionBeforeReleasingAnAnswer(boolean revoked) {

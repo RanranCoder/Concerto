@@ -1,3 +1,5 @@
+import { post } from '@/api/http'
+import { agentBusinessLink } from '@/utils/agentLinks'
 import { useRef, useState } from 'react'
 import type { AgentActionPlan, AgentRunView, TaskInputResult } from '@/api/agent'
 import { retryAgentNode, reviseAgentNode, resumeAgentRun, cancelAgentRun } from '@/api/agent'
@@ -35,7 +37,7 @@ export default function LingsiWorkItems({ run, readonly, busy, onConfirm, onCanc
     finally { setPending(false) }
   }
   const waiting=run.actions.filter(a=>['PENDING_CONFIRM','WAITING_INPUT','REVIEW_REQUIRED'].includes(a.status))
-  const failures=run.nodes.filter(n=>['FAILED','PARTIAL'].includes(n.status) && !run.actions.some(a=>a.workItemId===n.workItemId))
+  const failures=run.nodes.filter(n=>['FAILED','PARTIAL'].includes(n.status) && !run.actions.some(a=>a.workItemId===n.workItemId && a.revision===n.revision && !a.retryable))
   return <section className="lingsi-work-items" aria-label="协作任务">
     <header className="lingsi-task-summary"><strong>{labels[run.status] ?? run.status}</strong><span>{run.nodes.filter(n=>n.status==='SUCCESS').length}/{run.nodes.length} 步完成</span>{waiting.length>0 && <span>待我处理 {waiting.length} 项</span>}</header>
     {!!run.artifacts?.length && <nav className="lingsi-run-artifacts" aria-label="本次工作成果">{run.artifacts.map(a=><button type="button" key={a.id} onClick={()=>useAgentPanel.getState().openVersion(a)}>{a.title} <small>第 {a.currentVersion} 版</small></button>)}</nav>}
@@ -50,6 +52,15 @@ export default function LingsiWorkItems({ run, readonly, busy, onConfirm, onCanc
             <div><strong>{n.task.split('\n')[0].slice(0,80)}</strong><span>{labels[n.status] ?? n.status}</span></div>
             <small>{names[n.agent] ?? n.agent}，{n.dependsOn.length ? `依赖步骤 ${n.dependsOn.join('、')}（${n.dependsOn.every(id=>run.nodes.find(node=>node.id===id)?.status==='SUCCESS')?'已完成':'等待完成'}）` : '可独立执行'}，第 {n.revision} 版，已尝试 {n.attempt} 次</small>
 
+            {action && <div>
+              <small>操作 #{action.operationId ?? action.id} · {action.summary}</small>
+              {action.artifacts?.map((item,i) => item.path && <a key={i} href={agentBusinessLink(item.path)!}>{item.name || '查看业务对象'}</a>)}
+              {n.status === 'NEEDS_RECONCILE' && <button type="button" disabled={readonly || busy || pending}
+                onClick={() => void perform(async () => {
+                  const result = await post<{ reconciled: boolean; reconciliationMessage: string }>('/agent/tasks/' + action.id + '/reconcile', {})
+                  if (!result.reconciled) setError(result.reconciliationMessage)
+                })}>查询业务回执</button>}
+            </div>}
             {revisable && <details ref={element=>{revisionsRef.current[n.workItemId]=element}}><summary>修订此步骤</summary><form onSubmit={e => {
               e.preventDefault()
               const instruction = String(new FormData(e.currentTarget).get('instruction') ?? '').trim()

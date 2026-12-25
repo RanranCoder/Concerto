@@ -10,7 +10,7 @@ import java.util.Set;
 
 @Component
 public class FileSensitivity {
-    private static final Set<String> TYPES = Set.of("SIGNIN", "SCHEDULE", "ROSTER", "ATTENDANCE", "INVOICE");
+    private static final Set<String> TYPES = Set.of("SIGNIN", "SCHEDULE", "ROSTER", "ATTENDANCE", "INVOICE", "PARTY_LETTER_RECEIPT", "PARTY_ENTRY_RECEIPT");
     private final FileRecordRepository files;
     private final MaterialRepository materials;
 

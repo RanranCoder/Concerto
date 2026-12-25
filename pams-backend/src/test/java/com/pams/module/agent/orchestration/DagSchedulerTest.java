@@ -31,6 +31,38 @@ import static org.mockito.ArgumentMatchers.*;
 /** Real H2, real tool previews/commits, scripted model. No paid model or business writes outside test data. */
 @SpringBootTest @ActiveProfiles("test")
 class DagSchedulerTest {
+    @Test void revokedConfirmationDoesNotStartDescendants() {
+        var run=initialize(node(1,"creation"),node(2,"downstream",1));
+        when(caller.callIsolated(anyList(),anyList(),any())).thenReturn(create("-denied"));
+        scheduler.drive(run.getId(),1L);
+        var action=tasks.findByRunIdOrderByIdAsc(run.getId()).getFirst();
+        var limited=ctx.restrictTo(java.util.Set.of("activity:view"));
+        long before=activities.count();
+        assertThatThrownBy(()->gate.confirm(action.getId(),action.getConfirmToken(),limited)).isInstanceOf(BizException.class);
+        assertThat(activities.count()).isEqualTo(before);
+        assertThat(state.nodes(run.getId()).getLast().getAttempt()).isZero();
+    }
+    @Test void lostResponseReconcilesCreatedActivityAndRetryOnlyRunsSecondNode() throws Exception {
+        var run=initialize(node(1,"create"),node(2,"unstable",1));
+        when(caller.callIsolated(anyList(),anyList(),any())).thenReturn(create("-lost"));
+        scheduler.drive(run.getId(),1L);
+        var action=tasks.findByRunIdOrderByIdAsc(run.getId()).getFirst();
+        long before=activities.count();
+        gate.confirm(action.getId(),action.getConfirmToken(),ctx);
+        assertThat(activities.count()).isEqualTo(before+1);
+        tasks.finish(action.getId(),"RESULT_UNKNOWN","{}",java.time.LocalDateTime.now());
+        state.settle(action);
+        when(caller.callIsolated(anyList(),anyList(),any())).thenThrow(new IllegalStateException("offline"))
+                .thenReturn(LlmProvider.ChatResponse.text("核对完成","test"));
+        assertThat(reconciliation.reconcile(action.getId(),ctx)).containsEntry("reconciled",true);
+        drain();
+        var second=state.nodes(run.getId()).getLast();
+        assertThat(second.getStatus()).isEqualTo("FAILED");
+        state.retry(run.getId(),second.getId(),1L);
+        scheduler.drive(run.getId(),1L);
+        assertThat(activities.count()).isEqualTo(before+1);
+        assertThat(state.nodes(run.getId())).extracting(AgentWorkItem::getAttempt).containsExactly(1,2);
+    }
     @Autowired DagScheduler scheduler;
     @Autowired WorkItemState state;
     @Autowired AgentRunService runService;

@@ -299,7 +299,7 @@ public class CreditService {
 
     public List<Map<String,Object>> details(String batch) {
         var rows = db.queryForList("""
-            SELECT c.id,c.person_name,c.project,c.credit,c.record_by,c.entry_status,r.reason,r.actor_id,c.evidence_id
+            SELECT c.id,c.user_id AS "userId",c.person_name,c.project,c.credit,c.record_by,c.entry_status,r.reason,r.actor_id,c.evidence_id
             FROM credit_record c LEFT JOIN credit_reversal r ON r.org_id=c.org_id AND r.record_id=c.id
             WHERE c.org_id=? AND (c.batch_id=? OR (c.batch_id IS NULL AND concat('single-',c.id)=?)) ORDER BY c.id
             """,org(),batch,batch);

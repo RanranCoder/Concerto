@@ -35,6 +35,90 @@ class ExtensionWorkspacesTest {
     private final ObjectMapper json = new ObjectMapper();
 
     record Org(long id, long branch, long member, String student, String token) {}
+    @Test
+    void followupNeedsEvidenceAndKeepsSensitiveFieldsOutOfPending() throws Exception {
+        var org=register(List.of("party"));
+        long party=call(org,"POST","/api/party/members",Map.of("name","陈禾","studentNo",org.student,"politicalStatus","入党申请人"),200).asLong();
+        long letter=call(org,"POST","/api/party/investigations",Map.of("memberId",party,"fatherName","敏感样例"),200).asLong();
+        var url="/api/party/followups/investigation/"+letter;
+        var open=Map.of("status","OPEN","dueAt","2099-01-01T00:00:00");
+        call(org,"POST",url,open,200);
+        call(org,"POST",url,open,409);
+        db.update("UPDATE party_followup SET due_at='2020-01-01' WHERE org_id=?",org.id);
+        assertThat(call(org,"GET","/api/notifications/pending",null,200).toString())
+                .contains("PARTY_FOLLOWUP","\"overdue\":true").doesNotContain("敏感样例");
+        call(org,"POST",url,Map.of("status","RECEIVED"),400);
+        call(org,"POST",url,Map.of("status","STOPPED"),400);
+        call(org,"POST",url,Map.of("status","STOPPED","reason","撤销申请"),200);
+        assertThat(call(org,"GET","/api/notifications/pending",null,200).toString()).doesNotContain("PARTY_FOLLOWUP");
+        var transfer=call(org,"POST","/api/party/transfers",Map.of("memberId",party),200).asLong();
+        var path="/api/party/followups/transfer/"+transfer;
+        call(org,"POST",path,open,200);
+        db.update("INSERT INTO file_record(org_id,filename,stored_name,path,uploader_id,biz_type) SELECT org_id,'回执','proof','proof',id,'PARTY_ENTRY_RECEIPT' FROM sys_user WHERE org_id=?",org.id);
+        long file=db.queryForObject("SELECT id FROM file_record WHERE org_id=?",Long.class,org.id);
+        call(org,"POST",path,Map.of("status","RECEIVED","receiptFileId",file),200);
+        assertThat(call(org,"GET",path,null,200).get(0).path("receipt_file_id").asLong()).isEqualTo(file);
+        call(org,"POST",path,Map.of("status","STOPPED","reason","重复操作"),409);
+    }
+
+    @Test
+    void contributionTotalsAndExternalReplayAreIsolated() throws Exception {
+        var org=register(List.of("volunteer"));
+        var other=register(List.of("volunteer"));
+        call(org,"POST","/api/volunteer/activities",Map.of("name","核对","date","2026-11-12","maxMinutes",180),200);
+        long activity=first(org,"/api/volunteer/activities").path("activityId").asLong();
+        long uid=db.queryForObject("SELECT owner_user_id FROM organization WHERE id=?",Long.class,org.id);
+        String batch=UUID.randomUUID().toString();
+        db.update("""
+            INSERT INTO credit_batch(id,org_id,activity_id,actor_id,operation_id,baseline,status,added,skipped,review_count)
+            VALUES(?,?,?,?,?,'test','SUCCESS',3,0,0)
+            """,batch,org.id,activity,uid,batch);
+        for(int i=0;i<2;i++) db.update("""
+            INSERT INTO signin(org_id,activity_id,person_id,name,sign_time) VALUES(?,?,?,'同名',CURRENT_TIMESTAMP)
+            """,org.id,activity,uid);
+        for(int i=0;i<3;i++) db.update("""
+            INSERT INTO credit_record(org_id,activity_id,user_id,person_name,project,credit,batch_id)
+            VALUES(?,?,?,'同名','核对',2,?)
+            """,org.id,activity,uid,batch);
+        String path="/api/activities/"+activity+"/contribution-summary";
+        var person=call(org,"GET",path,null,200).path("people").get(0);
+        assertThat(person.path("signins").asInt()).isEqualTo(2);
+        assertThat(person.path("credits").asInt()).isEqualTo(6);
+        call(other,"GET",path,null,404);
+        db.update("""
+            INSERT INTO sys_user(org_id,username,real_name,password,role_id,dept_id,status,deleted)
+            SELECT u.org_id,?,'普通成员',u.password,r.id,?,1,0 FROM sys_user u
+            JOIN sys_role r ON r.org_id=u.org_id AND r.code='STAFF' WHERE u.id=?
+            ""","staff"+org.student,org.branch,uid);
+        // STAFF includes quality:view by default. Exercise a restricted role in this isolated organization.
+        db.update("""
+            DELETE FROM role_grant WHERE org_id=? AND role_id=(SELECT id FROM sys_role WHERE org_id=? AND code='STAFF')
+            AND permission_id IN (SELECT id FROM permission WHERE code IN ('quality:view','score:manage'))
+            """,org.id,org.id);
+        var token=call(null,"POST","/api/auth/login",Map.of("username","staff"+org.student,"password","test-password"),200).path("token").asText();
+        var staff=new Org(org.id,org.branch,org.member,org.student,token);
+        assertThat(call(staff,"GET",path,null,200).toString()).doesNotContain("credits","teams");
+        var ids=db.queryForList("SELECT id FROM credit_record WHERE batch_id=? ORDER BY id",Long.class,batch);
+        var input=Map.of("batch",batch,"source","试点","rows",List.of(
+                Map.of("id",ids.getFirst(),"userId",uid,"externalRef","A","result","SUCCESS"),
+                Map.of("id",ids.get(1),"userId",uid,"externalRef","A","result","SUCCESS"),
+                Map.of("id",ids.getLast(),"userId",-1,"externalRef","B","result","SUCCESS")));
+        var url="/api/external-receipts/";
+        call(other,"POST",url+"preview",input,404);
+        call(staff,"POST",url+"confirm",input,403);
+        assertThat(call(org,"POST",url+"preview",input,200).path("failed").asInt()).isEqualTo(2);
+        JsonNode receipt;
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first=pool.submit(()->call(org,"POST",url+"confirm",input,200));
+            var second=pool.submit(()->call(org,"POST",url+"confirm",input,200));
+            receipt=first.get(15,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(second.get(15,java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(receipt);
+        }
+        assertThat(receipt.path("succeeded").asInt()).isEqualTo(1);
+        assertThat(receipt.path("failed").asInt()).isEqualTo(2);
+        assertThat(call(org,"POST",url+"confirm",input,200)).isEqualTo(receipt);
+        assertThat(db.queryForObject("SELECT count(*) FROM external_receipt_item WHERE org_id=?",Integer.class,org.id)).isEqualTo(3);
+    }
 
     @Test
     void youthRecordsFollowThePackAndHandoffDoesNotChangePartyStatus() throws Exception {

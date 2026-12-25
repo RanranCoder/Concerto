@@ -169,9 +169,7 @@ public class SnapshotSpecRegistry {
      * 活动开展情况（全局）。
      *
      * <pre>
-     * 可见性  不要求权限码的依据：/activities 路由**没有守卫**（代码注释写明"干事可看"），
-     *         GET /api/activities 也只补了 activity:view，而 7 个角色的权限种子**全都含**该码
-     *         —— 即实际门槛为"登录即可"。所以这里 visibility=ALL、不设 requiredPermission。
+     * 活动概览与活动接口共同要求 activity:view，支持组织自定义角色撤权。
      * 数据源  ActivityRepository.countGroupByStatus()（已有方法，按状态分组计数）
      * </pre>
      */
@@ -180,11 +178,11 @@ public class SnapshotSpecRegistry {
                 "activity_overview",
                 "汇总全部活动的状态分布（已下达/排期中/策划审核/执行中/已完成/已归档各多少场）。"
                         + "只有计数，不涉及任何个人信息；"
-                        + "可见性与 /activities 页面一致（该页无路由守卫，登录即可看）。",
+                        + "需 activity:view。",
                 "GLOBAL",
                 "%s活动开展情况",
                 "ALL",
-                null,
+                "activity:view",
                 "/activities",
                 "每日一次",
                 () -> List.of(SnapshotSpec.ScopeRef.global()),

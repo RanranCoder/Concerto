@@ -35,6 +35,20 @@ public class AgentPreparedOperations {
     private final JdbcTemplate db;
     private final AgentTaskRepository tasks;
     public AgentPreparedOperations(JdbcTemplate db,AgentTaskRepository tasks){this.db=db;this.tasks=tasks;}
+    // Tools without their own receipt use the immutable confirmation task as the operation key.
+    static final Set<String> TASK_RECEIPTS=Set.of("createActivity","createMember","createSeatLayout",
+            "draftArticleFromActivity","draftPlanSections","generateActivitySchedule","previewCreditBatch","publishAnnouncement");
+
+    Optional<WriteAgentTool.CommitResult> taskReceipt(String kind,ToolContext ctx,Long id) {
+        return db.query("""
+            SELECT result_json FROM agent_business_operation
+            WHERE id=? AND org_id=? AND user_id=? AND kind=? AND result_json IS NOT NULL
+            """,(r,n)->{
+                try { return json.readValue(r.getString(1),WriteAgentTool.CommitResult.class); }
+                catch(Exception e) { throw new BizException(409,"业务回执损坏"); }
+            },"task-"+id,ctx.getLoginUser().getOrgId(),ctx.getUserId(),kind).stream().findFirst();
+    }
+
     public void guard(ToolContext ctx,String permission,boolean write) {
         if(ctx==null || ctx.getLoginUser()==null || !Objects.equals(OrgContext.get(),ctx.getLoginUser().getOrgId())
                 || !ctx.hasPermission(permission) || write && (ctx.isReadonly() || ctx.isKb())) throw new BizException(403,"当前权限、组织或模式不允许该操作");

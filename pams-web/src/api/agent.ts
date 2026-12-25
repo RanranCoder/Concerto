@@ -390,6 +390,10 @@ export interface AgentContinuation {
 }
 
 export interface AgentTaskVO {
+  retryable?: boolean
+  operationId?: number
+  stepId?: number
+  businessRef?: AgentArtifact[]
   artifactId?: number | null
   artifactVersion?: number | null
   runId?: number | null

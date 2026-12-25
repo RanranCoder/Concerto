@@ -1,3 +1,4 @@
+import Workload from './Workload'
 import FormSurface from '@/components/form/FormSurface'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -90,7 +91,7 @@ export default function ScheduleList() {
     const version = ++requestVersion.current
     setLoading(true)
     try {
-      const result = await listSchedules({ type, weekNo })
+      const result = await listSchedules({ type })
       if (version === requestVersion.current)
         setRows((result ?? []).filter((s) => s.scheduleType !== 'ACTIVITY'))
     } catch {
@@ -98,7 +99,7 @@ export default function ScheduleList() {
     } finally {
       if (version === requestVersion.current) setLoading(false)
     }
-  }, [type, weekNo])
+  }, [type])
   useEffect(() => {
     void load()
   }, [load])
@@ -117,12 +118,12 @@ export default function ScheduleList() {
   }, [])
   const filtered = useMemo(
     () =>
-      rows.filter((s) =>
+      rows.filter((s) => (weekNo == null || s.weekNo === weekNo) &&
         `${s.location ?? ''} ${s.persons?.map((p) => p.personName).join(' ') ?? ''}`.includes(
           query.trim(),
         ),
       ),
-    [rows, query],
+    [rows, query, weekNo],
   )
   const weekRows = filtered.filter((s) => inCalendarWeek(s, start, weekNo)),
     unplaced = weekRows.filter(
@@ -361,6 +362,7 @@ export default function ScheduleList() {
                 : '当前筛选下的全部班次'}
             </span>
           </div>
+          <Workload week={weekRows} all={rows} />
           <Spin spinning={loading}>
             {mode === 'week' ? (
               <>

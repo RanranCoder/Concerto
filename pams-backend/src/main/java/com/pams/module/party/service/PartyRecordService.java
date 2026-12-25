@@ -1,6 +1,10 @@
 package com.pams.module.party.service;
 
-import com.pams.common.BizException;
+import com.pams.common.*;
+import com.pams.module.permission.service.TenantAuthorizationService;
+import com.pams.security.LoginUser;
+import java.util.Objects;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.pams.module.notification.service.BusinessNoticeService;
 import com.pams.module.notification.service.BusinessNoticeService.Domain;
 import com.pams.module.notification.service.BusinessNoticeService.Action;
@@ -31,6 +35,8 @@ public class PartyRecordService {
     @org.springframework.beans.factory.annotation.Autowired
     private BusinessNoticeService notices;
     private void notice(Domain domain,Action action,int count,Long actor) { if(notices!=null)notices.add(domain,action,count,actor); }
+    @org.springframework.beans.factory.annotation.Autowired private JdbcTemplate db;
+    @org.springframework.beans.factory.annotation.Autowired private TenantAuthorizationService auth;
     private final PartyMemberRepository memberRepo;
     private final PartyRosterRepository rosterRepo;
     private final PartyInvestigationRepository investigationRepo;
@@ -132,6 +138,7 @@ public class PartyRecordService {
     public void updateInvestigation(Long id, PartyInvestigationRequest req) {
         PartyInvestigation e = investigationRepo.findById(id)
                 .orElseThrow(() -> new BizException(3005, "函调记录不存在"));
+        if(!Objects.equals(e.getMemberId(),req.getMemberId())) ensureUntracked("investigation",id);
         requireMember(req.getMemberId());
         applyInvestigation(e, req);
         investigationRepo.save(e);
@@ -140,6 +147,7 @@ public class PartyRecordService {
 
     @Transactional
     public void deleteInvestigation(Long id) {
+        ensureUntracked("investigation",id);
         if (!investigationRepo.existsById(id)) {
             throw new BizException(3005, "函调记录不存在");
         }
@@ -241,6 +249,7 @@ public class PartyRecordService {
     @Transactional
     public void updateTransfer(Long id, PartyTransferRequest req) {
         PartyTransfer e = transferRepo.findById(id).orElseThrow(() -> new BizException(3007, "转移记录不存在"));
+        if(!Objects.equals(e.getMemberId(),req.getMemberId())) ensureUntracked("transfer",id);
         requireMember(req.getMemberId());
         applyTransfer(e, req);
         transferRepo.save(e);
@@ -249,6 +258,7 @@ public class PartyRecordService {
 
     @Transactional
     public void deleteTransfer(Long id) {
+        ensureUntracked("transfer",id);
         if (!transferRepo.existsById(id)) {
             throw new BizException(3007, "转移记录不存在");
         }
@@ -270,5 +280,62 @@ public class PartyRecordService {
         e.setIsOnline(req.getIsOnline());
         e.setSignDate(req.getSignDate());
         e.setRemark(req.getRemark());
+    }
+    public List<java.util.Map<String,Object>> progress(String type,long id,LoginUser user) {
+        check(type,id,user,false);
+        return db.queryForList("SELECT owner_id,due_at,status,receipt_file_id,reason,closed_at FROM party_followup WHERE org_id=? AND record_type=? AND record_id=?",
+                user.getOrgId(),type,id);
+    }
+
+    private void ensureUntracked(String type,long id) {
+        Long org=OrgContext.get();
+        if(org==null) throw new BizException(403,"组织不可见");
+        db.queryForList("SELECT id FROM party_"+type+" WHERE org_id=? AND id=? FOR UPDATE",org,id);
+        if(!db.queryForList("SELECT 1 FROM party_followup WHERE org_id=? AND record_type=? AND record_id=?",org,type,id).isEmpty())
+            throw new BizException(409,"已有办理记录，不能删除或转移原台账");
+    }
+
+    private void check(String type,long id,LoginUser user,boolean lock) {
+        String permission=switch(type) {
+            case "investigation" -> "party:letter";
+            case "transfer" -> "party:entry";
+            default -> throw new BizException(400,"不支持的事项");
+        };
+        if(!Objects.equals(OrgContext.get(),user.getOrgId()) || !auth.isPackEnabled(user.getOrgId(),"party")
+                || !auth.business(user.getId()).contains(permission))
+            throw new BizException(403,"没有办理权限");
+        if(db.queryForList("SELECT id FROM party_"+type+" WHERE org_id=? AND id=?"+(lock?" FOR UPDATE":""),
+                user.getOrgId(),id).isEmpty()) throw new BizException(404,"台账不存在");
+    }
+
+    public record FollowupAction(String status,LocalDateTime dueAt,Long receiptFileId,String reason) {}
+    @Transactional
+    public void act(String type,long id,FollowupAction action,
+                    LoginUser user) {
+        check(type,id,user,true);
+        long org=user.getOrgId(), uid=user.getId();
+        var now=LocalDateTime.now(BusinessTime.ZONE);
+        if("OPEN".equals(action.status())) {
+            if(action.dueAt()==null || !action.dueAt().isAfter(now)) throw new BizException(400,"请选择未来期限");
+            if(!db.queryForList("SELECT 1 FROM party_followup WHERE org_id=? AND record_type=? AND record_id=?",
+                    org,type,id).isEmpty()) throw new BizException(409,"已登记办理");
+            db.update("""
+                INSERT INTO party_followup(org_id,record_type,record_id,owner_id,due_at,created_by)
+                VALUES(?,?,?,?,?,?)
+                """,org,type,id,uid,action.dueAt(),uid);
+        } else {
+            boolean received="RECEIVED".equals(action.status());
+            if(received) {
+                if(db.queryForList("SELECT id FROM file_record WHERE org_id=? AND uploader_id=? AND id=? AND biz_type=? FOR UPDATE",
+                        org,uid,action.receiptFileId(),"investigation".equals(type)?"PARTY_LETTER_RECEIPT":"PARTY_ENTRY_RECEIPT").isEmpty()) throw new BizException(400,"请提供本人上传的回执");
+            } else if(!"STOPPED".equals(action.status()) || action.reason()==null || action.reason().isBlank()
+                    || action.reason().length()>500) throw new BizException(400,"请填写终止原因");
+            if(db.update("""
+                UPDATE party_followup SET status=?,receipt_file_id=?,reason=?,closed_at=?,closed_by=?
+                WHERE org_id=? AND record_type=? AND record_id=? AND owner_id=? AND status='OPEN'
+                """,action.status(),received?action.receiptFileId():null,received?null:action.reason(),now,uid,
+                    org,type,id,uid)!=1) throw new BizException(409,"仅承办人可办理未结事项");
+        }
+
     }
 }

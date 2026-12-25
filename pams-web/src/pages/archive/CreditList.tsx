@@ -1,3 +1,4 @@
+import ExternalReceipts from './ExternalReceipts'
 import { get, post } from '@/api/http'
 import FormSurface, { FormSection } from '@/components/form/FormSurface'
 import { RecordsNav } from '@/components/records/RecordsLayout'
@@ -402,5 +403,6 @@ function Receipt({ batch, close, refresh }: { batch: string; close: () => void; 
       <Input.TextArea placeholder="冲正原因" maxLength={500} value={reason} onChange={e => setReason(e.target.value)} />
     </>}
     <Button type="link" onClick={download} disabled={!rows.length}>下载明细</Button>
+    {can('quality:activity_add') && !batch.startsWith('single-') && <ExternalReceipts key={batch} batch={batch} />}
   </Modal>
 }

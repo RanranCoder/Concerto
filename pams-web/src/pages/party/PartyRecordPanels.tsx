@@ -1,3 +1,4 @@
+import Followup from './Followup'
 import FormSurface, { FormSection } from '@/components/form/FormSurface'
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -248,6 +249,7 @@ export function InvestigationPanel({ memberId }: { memberId: number }) {
             width: 140,
             render: (_: unknown, r: PartyInvestigationVO) => (
               <Space size="small">
+                <Followup kind="investigation" id={r.id} />
                 <Button
                   type="link"
                   size="small"
@@ -836,6 +838,7 @@ export function TransferPanel({ memberId }: { memberId: number }) {
             width: 140,
             render: (_: unknown, r: PartyTransferVO) => (
               <Space size="small">
+                <Followup kind="transfer" id={r.id} />
                 <Button
                   type="link"
                   size="small"

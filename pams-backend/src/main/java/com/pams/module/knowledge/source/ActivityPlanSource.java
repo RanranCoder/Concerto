@@ -111,8 +111,13 @@ public class ActivityPlanSource implements KnowledgeSource {
                 ? activity.getName() : ("活动 " + p.getActivityId());
         if(p.getNameOverride()!=null) activityName=p.getNameOverride();
 
+        String state=statusLabel(p.getStatus());
+        if(activity!=null && p.getStatus()==ActivityPlan.PlanStatus.APPROVED) {
+            state=p.getId().equals(activity.getEffectivePlanId())?"当前执行定稿":
+                    activity.getEffectivePlanId()==null?"已审，未绑定执行定稿":"历史版本，非当前执行定稿";
+        }
         String versionLabel = "策划书 v" + (p.getVersion() == null ? 1 : p.getVersion())
-                + "（" + statusLabel(p.getStatus()) + "）";
+                + "（" + state + "）";
 
         // 标题：活动名 + 版本状态 —— 这样引用列表里一眼能看出是"哪次活动、哪一版"
         String title = activityName + " · " + versionLabel;
@@ -131,7 +136,7 @@ public class ActivityPlanSource implements KnowledgeSource {
         if (sections.isEmpty()) return null;
 
         return KnowledgeDoc.of(SOURCE_TYPE, p.getId(), title, Tier.T1, sections,
-                p.getUpdatedAt() == null ? null : p.getUpdatedAt().toString());
+                p.getUpdatedAt() == null ? null : p.getUpdatedAt().toString()).withAsOf(p.getUpdatedAt());
     }
 
     private String field(ActivityPlan p, String name) {

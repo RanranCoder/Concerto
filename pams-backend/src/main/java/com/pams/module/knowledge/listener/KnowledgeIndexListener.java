@@ -99,6 +99,12 @@ public class KnowledgeIndexListener {
     /* ---------------------------------------------------------------- 策划书 */
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onBindingChanged(com.pams.module.activity.service.ActivityChangeService.BindingChanged change) {
+        enqueueOne(ActivityPlanSource.SOURCE_TYPE,change.previous());
+        enqueueOne(ActivityPlanSource.SOURCE_TYPE,change.current());
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onPlanEdited(PlanEditedEvent e) {
         enqueueOne(ActivityPlanSource.SOURCE_TYPE, e.getPlanId());
     }

@@ -298,14 +298,23 @@ public class WorkItemState {
         }
         return run.getStatus();
     }
-    /** Retry a preview/read failure only; any submitted action (including FAILED/PARTIAL) is never replayed. */
+    /** Re-plan a rejected transaction with a fresh confirmation. Preserve the old task as evidence. */
     @Transactional
     public void retry(Long runId,Long nodeId,Long userId) {
         owned(runId,userId); AgentRun run=lock(runId);
         requireActive(run);
         if(run.getDispatchToken()!=null) throw new BizException(4400,"任务仍在执行中");
         var n=nodes(runId).stream().filter(x->x.getId().equals(nodeId)).findFirst().orElseThrow(()->new BizException(4004,"节点不存在"));
-        if(!Set.of("FAILED","PARTIAL").contains(n.getStatus()) || n.getActionTaskId()!=null) throw new BizException(4400,"仅可重试未提交业务动作的失败节点");
+        if(!Set.of("FAILED","PARTIAL").contains(n.getStatus())) throw new BizException(4400,"仅可重试失败节点");
+        if(n.getActionTaskId()!=null) {
+            var action=tasks.findByIdAndUserId(n.getActionTaskId(),userId).orElseThrow();
+            if(!AgentTask.FAILED.equals(action.getStatus()) || !Objects.equals(action.getWorkItemRevision(),n.getRevision())
+                    || !Objects.equals(action.getWorkItemId(),nodeId) || action.getResultJson()==null
+                    || !ControlledBindings.tree(action.getResultJson()).path("rolledBack").asBoolean(false))
+                throw new BizException(409,"未能证明写入已回滚，请先核对业务回执");
+            n.setActionTaskId(null);
+            n.setRevision(n.getRevision()+1);
+        }
         n.setStatus("QUEUED"); n.setReviewStatus("NOT_REVIEWED"); n.setOutputText(null); items.saveAndFlush(n); update(run,true);
     }
     /** Revision invalidates only this node and its transitive dependants, keeping attempt history. */

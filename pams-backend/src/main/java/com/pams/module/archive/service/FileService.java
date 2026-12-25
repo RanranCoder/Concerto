@@ -75,6 +75,9 @@ public class FileService {
         if (!ctx.hasPermission("file:view")) return false;
         // A plan reference never relaxes existing sensitive-file restrictions.
         boolean sensitive = sensitivity.isSensitive(rec);
+        String type=FileSensitivity.normalizeType(rec.getBizType());
+        if ("PARTY_LETTER_RECEIPT".equals(type) && !ctx.hasPermission("party:letter")) return false;
+        if ("PARTY_ENTRY_RECEIPT".equals(type) && !ctx.hasPermission("party:entry")) return false;
         if (sensitive && (!allowSensitive || !ctx.hasPermission("file:sensitive:read"))) return false;
         Boolean planVisible=planAccess.canReadAttachment(rec.getId(),rec.getPath(),ctx);
         if (planVisible!=null) return planVisible;

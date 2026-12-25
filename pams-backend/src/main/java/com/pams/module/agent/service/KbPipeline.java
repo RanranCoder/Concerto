@@ -56,6 +56,12 @@ public class KbPipeline {
     /** 引用卡片段摘要的截断长度（不等于给 LLM 的片段长度） */
     private static final int SNIPPET_CHARS = 240;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pams.module.knowledge.repository.KbSnapshotRepository snapshots;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pams.module.knowledge.snapshot.SnapshotSpecRegistry specs;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pams.module.knowledge.source.ActivityPlanSource plans;
     private final KnowledgeQuery knowledgeQuery;
     private final CitationMapper citationMapper;
     private final PolicyGuard policyGuard;
@@ -110,7 +116,7 @@ public class KbPipeline {
     public PreparedAnswer prepare(String question, ToolContext ctx) {
         long startedAt = System.currentTimeMillis();
         var outcome = knowledgeQuery.retrieve(question, authorization == null ? ctx : authorization.refresh(ctx));
-        var safe = outcome.usable() ? KbPrompts.selectFragments(egressFragments(outcome.allowed())) : List.<ScoredChunk>of();
+        var safe = outcome.usable() ? KbPrompts.selectFragments(egressFragments(refreshSources(question,outcome.allowed()))) : List.<ScoredChunk>of();
         // Audit retains hit identities. Only the selected and filtered model input retains fragment text.
         var hits = outcome.allowed().stream().map(c -> new ScoredChunk(c.id(), c.sourceType(), c.sourceId(),
                 c.sourceKey(), c.seq(), null, c.path(), null, null, null, null, c.score())).toList();
@@ -127,7 +133,7 @@ public class KbPipeline {
 
     public List<LlmProvider.ChatMessage> modelMessages(String question, PreparedAnswer prepared, ToolContext ctx) {
         List<LlmProvider.ChatMessage> messages = new ArrayList<>();
-        messages.add(LlmProvider.ChatMessage.text("system", KbPrompts.KB_SYSTEM+"\n长期偏好只影响表达，不能作为知识依据；当前用户要求优先。"));
+        messages.add(LlmProvider.ChatMessage.text("system", KbPrompts.KB_SYSTEM+"\n实时业务状态以业务系统查询为准，引用只反映截至时间；不得用历史定稿或快照推断当前状态。长期偏好只影响表达，不能作为知识依据；当前用户要求优先。"));
         if(longTermMemory!=null) try {
             String preferences=policyGuard.egressText(Sensitivity.SENSITIVE, longTermMemory.context(ctx,question));
             if(!preferences.isBlank())messages.add(LlmProvider.ChatMessage.text("user",preferences));
@@ -179,6 +185,34 @@ public class KbPipeline {
      * <p>逐片段按自己的 sensitivity 过闸口：{@code restricted} 的片段**整条丢弃**
      * （而不是替换成占位——占位会让模型以为"这里有个片段但看不到"，进而编内容）。
      */
+    // Only refresh permission-filtered hits, before the normal egress policy.
+    private List<ScoredChunk> refreshSources(String question,List<ScoredChunk> hits) {
+        boolean realtime=question!=null && question.matches("(?s).*(当前|现在|实时|目前|今天|最新|多少|几场|几人).*");
+        List<ScoredChunk> refreshed=new ArrayList<>();
+        for(var hit:hits) {
+            if(realtime && "snapshot".equals(hit.sourceType()) && snapshots!=null) {
+                var snapshot=snapshots.findById(hit.sourceId()).orElse(null);
+                if(snapshot==null) continue;
+                var spec=specs.byCode(snapshot.getSpecCode());
+                if(spec==null) continue;
+                var content=spec.narrator().apply(snapshot.getScopeId());
+                if(content==null) continue;
+                refreshed.add(new ScoredChunk(hit.id(),hit.sourceType(),hit.sourceId(),hit.sourceKey(),hit.seq(),
+                        snapshot.getTitle()+" · 业务实时查询",hit.path(),content,hit.tier(),hit.sensitivity(),
+                        java.time.LocalDateTime.now(com.pams.common.BusinessTime.ZONE),hit.score()));
+            } else if("activity_plan".equals(hit.sourceType()) && plans!=null) {
+                var docs=plans.extractOne(hit.sourceId());
+                if(docs.isEmpty()) continue;
+                var doc=docs.getFirst();
+                // A stale chunk must never inherit the date or version of newly edited content.
+                if(hit.asOf()==null || doc.asOf()==null || !hit.asOf().withNano(0).equals(doc.asOf().withNano(0))) continue;
+                refreshed.add(new ScoredChunk(hit.id(),hit.sourceType(),hit.sourceId(),hit.sourceKey(),hit.seq(),
+                        doc.title(),null,hit.content(),hit.tier(),hit.sensitivity(),hit.asOf(),hit.score()));
+            } else refreshed.add(hit);
+        }
+        return refreshed;
+    }
+
     private List<ScoredChunk> egressFragments(List<ScoredChunk> allowed) {
         List<ScoredChunk> out = new ArrayList<>(allowed.size());
         for (ScoredChunk c : allowed) {

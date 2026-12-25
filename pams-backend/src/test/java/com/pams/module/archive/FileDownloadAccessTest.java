@@ -48,6 +48,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class FileDownloadAccessTest {
+    @Test
+    void sameDepartmentCannotReadPartyReceiptAsOrdinaryAttachment() throws Exception {
+        long fileId=uploadAs("secleader","办理回执.txt","PARTY_LETTER_RECEIPT");
+        mvc.perform(get("/api/files/"+fileId+"/download").header("Authorization",bearer("staff")))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(4001));
+    }
 
     @Autowired
     MockMvc mvc;

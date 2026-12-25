@@ -26,8 +26,11 @@ public class ActionReconciliationService {
     @org.springframework.beans.factory.annotation.Autowired private AgentNotificationActionService notifications;
     @org.springframework.beans.factory.annotation.Autowired private AgentEditorialService editorial;
     @org.springframework.beans.factory.annotation.Autowired private AgentSchedulePublicationService publications;
-    private boolean supported(String tool){return AgentSchedulePublicationService.KIND.equals(tool) || AgentEditorialService.WRITES.contains(tool) || Set.of("preparePlanRevision","prepareTaskProgressUpdate","prepareTaskPlanChange","sendNotification","generateActivityTasks").contains(tool);}
+    @org.springframework.beans.factory.annotation.Autowired private AgentPreparedOperations operations;
+    private boolean supported(String tool){return AgentPreparedOperations.TASK_RECEIPTS.contains(tool) || AgentSchedulePublicationService.KIND.equals(tool) || AgentEditorialService.WRITES.contains(tool) || Set.of("preparePlanRevision","prepareTaskProgressUpdate","prepareTaskPlanChange","sendNotification","generateActivityTasks").contains(tool);}
     private Optional<WriteAgentTool.CommitResult> receipt(String tool,ToolContext ctx,AgentActionPlan action) throws Exception {
+        if(AgentPreparedOperations.TASK_RECEIPTS.contains(tool)) return operations.taskReceipt(tool,ctx,action.planId())
+                .filter(result->AgentTask.SUCCESS.equals(result.status()));
         if(AgentEditorialService.WRITES.contains(tool))return editorial.receipt(tool,ctx,action);
         if(AgentSchedulePublicationService.KIND.equals(tool))return publications.receipt(ctx,action);
         if(Set.of("sendNotification","generateActivityTasks").contains(tool)) {

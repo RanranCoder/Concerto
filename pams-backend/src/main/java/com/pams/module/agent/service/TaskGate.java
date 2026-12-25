@@ -43,6 +43,8 @@ public class TaskGate {
     private final ToolRegistry registry;
     private final AuditService auditService;
     private final AgentEventPublisher publisher;
+    @org.springframework.beans.factory.annotation.Autowired
+    private AgentTaskCommit operations;
     private final ObjectMapper mapper = new ObjectMapper();
     @org.springframework.beans.factory.annotation.Autowired private PlanReviewService review;
     @org.springframework.beans.factory.annotation.Autowired private AgentRequestService requests;
@@ -496,19 +498,29 @@ public class TaskGate {
 
         WriteAgentTool.CommitResult result;
         String status;
+        boolean rolledBack=false;
         try {
-            result = confirmation == Confirmation.SCOPED ? writeTool.commitDelegated(ctx, plan) : writeTool.commit(ctx, plan);
+            if(AgentPreparedOperations.TASK_RECEIPTS.contains(tool.name())) {
+                result=operations.commitTask(writeTool,ctx,plan,confirmation==Confirmation.SCOPED);
+                rolledBack=AgentTask.FAILED.equals(result.status());
+            } else {
+                result = confirmation == Confirmation.SCOPED ? writeTool.commitDelegated(ctx, plan) : writeTool.commit(ctx, plan);
+            }
             status = result.resultStatus();
+            if(!rolledBack && AgentTask.FAILED.equals(status) && result.affectedCount()==0 && result.references().isEmpty())
+                rolledBack=operations.rejectedPreparation(tool.name(),ctx,plan);
         } catch (Exception e) {
             log.error("灵思写操作执行失败：task={} tool={}", taskId, task.getToolName(), e);
-            result = WriteAgentTool.CommitResult.failed(e.getMessage() == null ? "执行异常" : e.getMessage());
-            status = AgentTask.FAILED;
+            status=e instanceof BizException ? AgentTask.FAILED : "RESULT_UNKNOWN";
+            result=new WriteAgentTool.CommitResult(status,0,0,e instanceof BizException?e.getMessage():
+                    "提交结果待核实，请先查询业务回执",Map.of(),java.util.List.of());
         }
 
         String resultJson;
         Map<String, Object> resultMap = null;
         try {
             Map<String, Object> rj = new LinkedHashMap<>();
+            if(rolledBack) rj.put("rolledBack",true);
             rj.put("status", result.status());
             rj.put("affectedCount", result.affectedCount());
             rj.put("failedCount", result.failedCount());
@@ -540,6 +552,10 @@ public class TaskGate {
         done.put("taskId", taskId);
         done.put("runId",task.getRunId());
         done.put("workItemId",task.getWorkItemId());
+        done.put("stepId",task.getWorkItemId()==null?taskId:task.getWorkItemId());
+        done.put("operationId",taskId);
+        done.put("businessRef",toArtifacts(resultMap));
+        done.put("retryable",task.getWorkItemId()!=null && rolledBack);
         done.put("status", status);
         done.put("summary", task.getSummary());
         done.put("affectedCount", result.affectedCount());
@@ -697,6 +713,11 @@ public class TaskGate {
             }
         }
         // 产物清单（UI v2 §4）：结构化到顶层，前端不必钻进 result.references 再换键名
+        vo.put("stepId",t.getWorkItemId()==null?t.getId():t.getWorkItemId());
+        vo.put("operationId",t.getId());
+        vo.put("businessRef",toArtifacts(resultMap));
+        vo.put("retryable",t.getWorkItemId()!=null && AgentTask.FAILED.equals(t.getStatus())
+                && resultMap!=null && Boolean.TRUE.equals(resultMap.get("rolledBack")));
         vo.put("artifacts", toArtifacts(resultMap));
         // reversible 从 plan_json 结构化读取，不做字符串 contains——
         // JSON 列经 Hibernate 回读时序列化格式可能带空格，字符串匹配会误判（回归实测踩到）

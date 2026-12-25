@@ -49,6 +49,33 @@
 
 > 注解列统计 Controller 层的 `@PreAuthorize`。实际访问还取决于全局认证、组织归属和业务授权。
 
+### V91 智能协作与复盘（S5）
+
+| 方法 | 路径 | 输入与语义 | 权限 |
+| --- | --- | --- | --- |
+| GET | /api/activities/{id}/contribution-summary | people 按账号汇总，attendance:状态 代表分状态记录数。teams 单列团队原分 | activity:view，按 checkin:view、attendance:view、quality:view、volunteer:view（需启用志愿包）、score:manage 分项裁剪 |
+| GET / POST | /api/party/followups/{type}/{id} | 原台账 ID。GET 返回空数组或一条进度。POST 用 OPEN + dueAt 认领、RECEIVED + receiptFileId 收回、STOPPED + reason 终止 | 本组织已启用党建包。investigation 需 party:letter，transfer 需 party:entry，仅承办人可结案 |
+| POST | /api/external-receipts/preview | 只读，逐行核对来源、原批次、账号、有效记录和外部编号 | quality:view 和 quality:activity_add |
+| POST | /api/external-receipts/confirm | 同一输入重新校验后登记，精确重放返回原登记结果。失败行修正后单独重提，不回写加分账 | 同预览 |
+| POST | /api/agent/tasks/{id}/reconcile | 复用已有入口，按本人当前权限查业务回执，无法证明成功时保持待核对 | 本组织本人且工具仍可用 |
+
+专项收回的文件须由本人在本组织上传。函调用 PARTY_LETTER_RECEIPT，转移用 PARTY_ENTRY_RECEIPT。下载沿用文件读取和敏感文件权限，并复查对应专项权限。
+
+Agent 详情和完成事件增加 stepId（协作节点或单步任务 ID）、operationId（确认任务 ID）、businessRef（对象引用数组）和 retryable（允许重新准备）。业务服务自己的操作标识保留在 detail。已提交动作不会自动重放，修正后的步骤需重新确认。知识库管理员升级后按组织调用 POST /api/kb/reindex 补齐旧策划索引的截至时间。
+
+外部回填使用加分批次下载的 JSON，保留 batch、id 和 userId，补充 source、externalRef、result，失败时提供 reason。单次 1–1000 行，成功回执按组织内同来源的外部编号和原行分别防重。批次不存在或无权访问时整批拒绝。结构校验失败返回 400，业务差异进入逐行结果。确认返回登记 ID、succeeded、failed 和 lines，行号从 1 开始。
+
+```json
+{
+  "batch": "原加分批次号",
+  "source": "校级系统",
+  "rows": [
+    { "id": 201, "userId": 101, "externalRef": "E-001", "result": "SUCCESS" },
+    { "id": 202, "userId": 102, "externalRef": "E-002", "result": "FAILED", "reason": "外部资料待补" }
+  ]
+}
+```
+
 ### V90 换届与统一待办（S4）
 
 | 方法 | 路径 | 输入与语义 | 权限 |

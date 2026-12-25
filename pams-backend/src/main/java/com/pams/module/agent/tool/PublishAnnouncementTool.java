@@ -121,7 +121,7 @@ public class PublishAnnouncementTool implements WriteAgentTool {
                     "label", saved.getTitle(), "link", "/archive/announcement?id=" + saved.getId()));
 
             return new CommitResult("SUCCESS", 1, 0,
-                    "公告《" + saved.getTitle() + "》已发布，并已推送到通知中心。",
+                    "公告《" + saved.getTitle() + "》已发布，通知投递与阅读状态请在通知中心核实。",
                     ToolArgs.map("announcementId", saved.getId()), refs);
         } catch (Exception e) {
             return CommitResult.failed("公告发布失败：" + e.getMessage());

@@ -56,6 +56,7 @@ export interface SchedulePersonVO {
 }
 
 export interface ScheduleVO {
+  semester?: string | null
   revision?: number
   id: number
   scheduleType: string

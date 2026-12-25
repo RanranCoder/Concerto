@@ -1,3 +1,4 @@
+import ContributionPanel from './ContributionPanel'
 import ClosurePanel from './ClosurePanel'
 import FormSurface from '@/components/form/FormSurface'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -684,6 +685,7 @@ export default function ActivityDetail({
       'plan',
       'agenda',
       'seat',
+      'contributions',
       'score',
       'signin',
       'articles',
@@ -886,6 +888,9 @@ export default function ActivityDetail({
       key: 'seat',
       label: '座位表',
       children: <SeatTab activityId={activityId} />,
+    },
+    {
+      key: 'contributions', label: '贡献核对', children: <ContributionPanel key={activityId} id={activityId} active={activeTab === 'contributions'} />,
     },
     {
       key: 'score',

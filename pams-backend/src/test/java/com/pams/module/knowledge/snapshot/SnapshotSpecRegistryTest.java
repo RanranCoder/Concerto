@@ -109,13 +109,13 @@ class SnapshotSpecRegistryTest {
                 .isEqualTo("member:view");
     }
 
-    /** 活动概览不设权限码：/activities 无路由守卫（干事可看），实际门槛是登录 */
+    /** 自定义角色可收回活动查看权限，快照也必须遵守 */
     @Test
-    void activityOverviewMatchesUnguardedPage() {
+    void activityOverviewRequiresActivityView() {
         SnapshotSpec spec = registry.byCode("activity_overview");
 
         assertThat(spec.visibility()).isEqualTo("ALL");
-        assertThat(spec.requiredPermission()).isNull();
+        assertThat(spec.requiredPermission()).isEqualTo("activity:view");
     }
 
     /** 状态标签必须覆盖枚举全部取值 —— 漏一个就少统计一种状态，且不报错 */

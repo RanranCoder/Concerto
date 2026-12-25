@@ -90,7 +90,7 @@ export default function LingsiSources({ citations }: Props) {
 
                 <div className="lingsi-source-meta">
                   {c.path && <span className="lingsi-source-path">{c.path}</span>}
-                  {isSnapshot && (
+                  {(isSnapshot || c.sourceType === "activity_plan") && (
                     <span className="lingsi-source-asof">
                       数据截至 {c.asOf || '未知时间'}
                     </span>

@@ -207,6 +207,11 @@ export default function PartyMemberDetail() {
     ...(canReadYouthReceipts ? [{ key: 'youth-receipts', label: '推优材料', children: <YouthPartyReceipts memberId={memberId} /> }] : []),
   ]
 
+  const visibleTabs = recordTabs.filter(tab =>
+    tab.key === 'investigation' ? user?.permissions.includes('party:letter') :
+    tab.key === 'transfer' ? user?.permissions.includes('party:entry') :
+    tab.key === 'history' || isMinisterOrAbove)
+  const initialTab = new URLSearchParams(window.location.search).get('tab')
   const currentStage =
     PARTY_STAGES.find((s) => s.label === member?.politicalStatus)?.value ??
     stages.find((s) => s.status === 'CURRENT')?.stage
@@ -306,7 +311,8 @@ export default function PartyMemberDetail() {
         <div className="records-two">
           <GlassCard className="records-panel records-records-panel">
             <Tabs
-              items={isMinisterOrAbove ? recordTabs : recordTabs.slice(0, 1)}
+              items={visibleTabs}
+              defaultActiveKey={visibleTabs.find(tab => tab.key === initialTab)?.key}
             />
           </GlassCard>
           <GlassCard className="records-panel">

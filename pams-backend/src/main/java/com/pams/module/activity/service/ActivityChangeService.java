@@ -21,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ActivityChangeService {
+    public record BindingChanged(Long previous,Long current) {}
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final ActivityRepository activities;
     private final ActivityScheduleService schedules;
     private final JdbcTemplate db;
@@ -63,6 +65,7 @@ public class ActivityChangeService {
             throw new BizException(409,"请选择本活动已审核通过的最新定稿快照");
         if (Objects.equals(req.planId(),a.getEffectivePlanId())) return;
         String diff=a.getEffectivePlanId()+" -> "+req.planId();
+        events.publishEvent(new BindingChanged(a.getEffectivePlanId(),req.planId()));
         a.setEffectivePlanId(req.planId());
         activities.saveAndFlush(a);
         record(a,"EXECUTION_PLAN",UUID.randomUUID().toString(),"执行定稿变更",diff);

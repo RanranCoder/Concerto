@@ -128,6 +128,20 @@ public class PendingWorkService {
         SELECT c.id,c.activity_id FROM activity_closure_item c JOIN activity a ON a.org_id=c.org_id AND a.id=c.activity_id
         WHERE c.org_id=? AND c.status='OPEN' AND a.deleted=0 AND a.status='FINISHED' AND a.cancelled_at IS NULL
         """,(r,n)->available("CLOSURE",r.getLong(1),"处理活动收尾","/activities/"+r.getLong(2)+"?tab=closure"),org));
+    if(auth.isPackEnabled(org,"party")) {
+      for(String kind:List.of("investigation","transfer")) {
+        if(!can.test(kind.equals("investigation")?"party:letter":"party:entry")) continue;
+        items.addAll(db.query("""
+          SELECT f.record_id,f.due_at,r.member_id FROM party_followup f
+          JOIN party_%s r ON r.org_id=f.org_id AND r.id=f.record_id
+          WHERE f.org_id=? AND f.owner_id=? AND f.record_type=? AND f.status='OPEN'
+          """.formatted(kind),(r,n)->{
+            var due=r.getObject(2,LocalDateTime.class);
+            return new Item("FOLLOWUP:"+kind+":"+r.getLong(1),"PARTY_FOLLOWUP","FOLLOWUP",r.getLong(1),
+                null,"专项事项","办理台账",due,due.isBefore(now),null,null,"MINE",uid,"/party/members/"+r.getLong(3)+"?tab="+kind);
+          },org,uid,kind));
+      }
+    }
     boolean volunteer=auth.isPackEnabled(org,"volunteer"),youth=auth.isPackEnabled(org,"youth");
     String volunteerSql="SELECT id,volunteer_activity_id FROM volunteer_record WHERE org_id=? AND (status='PENDING' OR review_required=true)";
     if(volunteer && can.test("volunteer:view") && can.test("volunteer:review"))
