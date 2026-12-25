@@ -11,7 +11,7 @@ export default function LoginOrganization({ selected, orgs = [], onSelect }: {
   const label = selected.shortName || selected.name
   return <div className="login-org">
     <span className="login-org-mark" aria-hidden="true">{selected.logoUrl ? <img src={selected.logoUrl} alt="" /> : label.charAt(0)}</span>
-    <div>{orgs.length > 1 && onSelect
+    <div><span className="login-org-label">组织展示</span>{orgs.length > 1 && onSelect
       ? <GlassSelect className="login-org-select" ariaLabel="组织展示" value={selected.id}
         options={orgs.map(org => ({ value: org.id, label: org.shortName || org.name }))} onChange={onSelect} />
       : <strong>{label}</strong>}</div>

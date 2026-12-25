@@ -17,6 +17,7 @@ export default function AuthLayout({ children, aside, brand = DEFAULT_PRIMARY_CO
   /** 固定悬浮内容（如演示账号列表）：不参与主网格布局。 */
   floating?: ReactNode
 }) {
+  const login = !register && !!aside
   const mode = useThemeStore((state) => state.mode)
   const colors = resolveTokens(mode, brand)
   const onBrand = readableOn(colors.onBrand, brand)
@@ -27,6 +28,7 @@ export default function AuthLayout({ children, aside, brand = DEFAULT_PRIMARY_CO
           <Link to="/login" aria-label="协奏登录"><BrandIdentity variant={brandVariant} /></Link>
           <div className="onboarding-header-link">
             {register && <span>已有账号？</span>}
+            {login && <span>为你的团队开启协作</span>}
             <Link to={register ? '/login' : '/register'}>{register ? '返回登录' : '创建组织'}</Link>
           </div>
         </header>
@@ -35,6 +37,7 @@ export default function AuthLayout({ children, aside, brand = DEFAULT_PRIMARY_CO
           <section className="onboarding-content">{children}</section>
         </main>
         {floating}
+        {login && <footer className="onboarding-footer">协奏 Concerto <span>让学生组织的每一份努力，都有回响。</span></footer>}
       </div>
     </ConfigProvider>
   )

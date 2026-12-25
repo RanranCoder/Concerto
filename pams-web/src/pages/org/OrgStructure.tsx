@@ -163,7 +163,7 @@ export default function OrgStructure() {
       <div className="org-entry"><h3>账号归属与权限</h3><p>已开户成员在用户管理调整所属节点与主角色，管理员身份在权限管理中维护。</p>{has('user:view') && <Link to={userUrl}>打开用户管理</Link>}{has('role:view') && <Link to="/admin/permissions">打开权限管理</Link>}</div>
     </FormSurface>
     <FormSurface open={previewOpen} title="登录页预览" description="此处仅预览组织展示，实际归属由账号决定。" width={600} onCancel={() => setPreviewOpen(false)} footer={<Button onClick={() => setPreviewOpen(false)}>完成预览</Button>}>
-      {org && <div className="org-login-preview" style={{'--auth-brand': primary} as CSSProperties}><BrandIdentity /><h2>欢迎回来</h2><LoginOrganization selected={org} /><Link to="/login" target="_blank" rel="noreferrer">打开登录页</Link></div>}
+      {org && <div className="org-login-preview" style={{'--auth-brand': primary} as CSSProperties}><BrandIdentity /><h2>欢迎回来</h2><p>登录协奏，继续你的组织工作。</p><LoginOrganization selected={org} /><p className="org-form-hint">账号由组织管理员分配，登录后自动进入所属组织。</p><Link to="/login" target="_blank" rel="noreferrer">打开登录页</Link></div>}
     </FormSurface>
   </div>
 }
