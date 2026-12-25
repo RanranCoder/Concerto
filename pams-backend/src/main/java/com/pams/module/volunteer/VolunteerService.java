@@ -42,14 +42,27 @@ public class VolunteerService {
             AND NOT EXISTS (SELECT 1 FROM sys_user x WHERE x.org_id=u.org_id AND x.student_no=u.student_no
                 AND x.deleted=0 AND x.id<>u.id)
             """;
-    private static final String EVIDENCE = """
+    private String evidence(boolean submitted) {
+        String fields=submitted ? "matched.id" : "matched.id,matched.sign_time";
+        String filter=submitted ? " AND matched.id=r.signin_id AND matched.sign_time=r.signin_at AND r.service_minutes BETWEEN 0 AND v.max_minutes"
+                : " ORDER BY matched.sign_time,matched.id LIMIT 1";
+        if (!com.pams.config.SqlDialect.postgresql(db)) {
+            // H2 has no LATERAL. Apply the same identity predicates with ordinary joins.
+            return "SELECT "+fields.replace("matched.","s.")+"""
+                 FROM volunteer_record r JOIN volunteer_activity v ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id
+                 JOIN member m ON m.org_id=r.org_id AND m.id=r.member_id
+                """+SIGN_MATCH.replace("FROM signin","CROSS JOIN signin")
+                +" AND r.org_id=? AND r.id=?"+filter.replace("matched.","s.")+" FOR UPDATE";
+        }
+        return "SELECT "+fields+" "+"""
             FROM volunteer_record r JOIN volunteer_activity v ON v.org_id=r.org_id AND v.id=r.volunteer_activity_id
             JOIN member m ON m.org_id=r.org_id AND m.id=r.member_id
             JOIN LATERAL (SELECT s.id,s.sign_time
             """ + SIGN_MATCH + """
             ORDER BY s.sign_time,s.id FOR UPDATE OF s,u) matched ON true
             WHERE r.org_id=? AND r.id=?
-            """;
+            """+filter+" FOR UPDATE OF m";
+    }
 
     private final JdbcTemplate db;
     private final PackWorkspace workspace;
@@ -107,6 +120,11 @@ public class VolunteerService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> details(long id, int page, String status) {
+        return details(id,page,status,null);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> details(long id, int page, String status, Long recordId) {
         var activity = activity(id);
         if (status != null && !List.of("REGISTERED","PENDING","RETURNED","APPROVED","WITHDRAWN","ABSENT","CANCELLED","OPEN","REVIEW").contains(status))
             throw new BizException(400,"服务记录状态无效");
@@ -115,6 +133,11 @@ public class VolunteerService {
         boolean exact = status!=null && !"OPEN".equals(status) && !"REVIEW".equals(status);
         if ("OPEN".equals(status)) from+=" AND (r.status IN ('REGISTERED','PENDING','RETURNED') OR r.review_required)";
         if ("REVIEW".equals(status)) from+=" AND r.review_required";
+        if(recordId!=null) {
+            var focused=exact ? workspace.page(select,from+" AND r.status=? AND r.id=?",page,workspace.org(),id,status,recordId)
+                    : workspace.page(select,from+" AND r.id=?",page,workspace.org(),id,recordId);
+            return Map.of("activity",activity,"records",focused);
+        }
         var records = exact ? workspace.page(select,from+" AND r.status=?",page,workspace.org(),id,status)
                 : workspace.page(select,from,page,workspace.org(),id);
         return Map.of("activity", activity, "records", records);
@@ -148,8 +171,7 @@ public class VolunteerService {
                 "服务记录不存在", org, id);
         requireActiveActivity(row);
         if (input.minutes() > ((Number) row.get("maxMinutes")).intValue()) throw new BizException(400, "服务时长超过该活动的核定上限");
-        var signs = workspace.rows("SELECT matched.id,matched.sign_time " + EVIDENCE
-                + " ORDER BY matched.sign_time,matched.id LIMIT 1 FOR UPDATE OF m", org,id);
+        var signs = workspace.rows(evidence(false),org,id);
         if (signs.isEmpty()) throw new BizException(400, "未找到与报名学号匹配的签到记录");
         var sign = signs.getFirst();
         changed(db.update("UPDATE volunteer_record SET signin_id=?,signin_at=?,service_minutes=?,submitted_by=?,"
@@ -199,10 +221,7 @@ public class VolunteerService {
     }
 
     private void verify(long id) {
-        if (workspace.rows("SELECT matched.id " + EVIDENCE + """
-                AND matched.id=r.signin_id AND matched.sign_time=r.signin_at AND r.service_minutes BETWEEN 0 AND v.max_minutes
-                FOR UPDATE OF m
-                """,workspace.org(),id).isEmpty()) throw new BizException(409,"核定凭证或报名人员已变化，请重新核对");
+        if (workspace.rows(evidence(true),workspace.org(),id).isEmpty()) throw new BizException(409,"核定凭证或报名人员已变化，请重新核对");
     }
 
     @Transactional

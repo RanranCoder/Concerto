@@ -89,8 +89,9 @@ public class YouthController {
 
     @GetMapping("/cases")
     @PreAuthorize("hasAuthority('youth:view')")
-    public Result<PageResult<Map<String, Object>>> cases(@RequestParam String kind, @RequestParam(defaultValue = "1") int page) {
-        return Result.ok(service.cases(kind, page));
+    public Result<PageResult<Map<String, Object>>> cases(@RequestParam String kind, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(required=false) Long caseId) {
+        return Result.ok(service.cases(kind, page, caseId));
     }
 
     @PostMapping("/cases")
@@ -111,6 +112,14 @@ public class YouthController {
     @PreAuthorize("hasAuthority('youth:review')")
     public Result<Void> archiveCase(@PathVariable long id, @Valid @RequestBody Version input, @AuthenticationPrincipal LoginUser user) {
         service.archiveCase(id, input.version(), user.getId());
+        return Result.ok();
+    }
+
+    @PutMapping("/cases/{id}/processing")
+    @PreAuthorize("hasAuthority('youth:review')")
+    public Result<Void> process(@PathVariable long id, @Valid @RequestBody YouthService.Processing input,
+                                @AuthenticationPrincipal LoginUser user) {
+        service.process(id,input,user.getId());
         return Result.ok();
     }
 

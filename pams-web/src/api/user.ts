@@ -52,7 +52,7 @@ export interface UserSummary {
 }
 export const userSummary = () => get<UserSummary>('/users/summary')
 export interface UserStatusResult {id: number; status: 'UPDATED' | 'UNCHANGED' | 'FAILED'; message: string}
-export const changeUserStatuses = (userIds: number[], status: number) => post<UserStatusResult[]>('/users/status-changes', {userIds, status})
+export const changeUserStatuses = (userIds: number[], status: number, emergency?: boolean) => post<UserStatusResult[]>('/users/status-changes', {userIds, status, emergency})
 
 /** 选人组件数据源（PRD-v5 F5）：登录即可用，仅 id/姓名/部门/角色最小字段 */
 export interface UserOptionVO {

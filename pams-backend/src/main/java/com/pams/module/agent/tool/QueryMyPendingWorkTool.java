@@ -24,7 +24,7 @@ public class QueryMyPendingWorkTool implements AgentTool {
       var row=new LinkedHashMap<String,Object>();row.put("id",item.entityId());row.put("name",item.title());row.put("type",item.type());
       row.put("action",item.action());row.put("endDate",item.dueAt()==null?null:item.dueAt().toString());row.put("overdue",item.overdue());row.put("progress",item.progress());
       rows.add(row);
-      String link=item.entityType().equals("ANNOUNCEMENT")?"/archive/announcements?id="+item.entityId():item.entityType().equals("SCHEDULE")?(ctx.hasPermission("schedule:view")?"/routine/activity-schedules":"/routine/my-schedules"):
+      String link=item.link()!=null?item.link():item.entityType().equals("ANNOUNCEMENT")?"/archive/announcements?id="+item.entityId():item.entityType().equals("SCHEDULE")?(ctx.hasPermission("schedule:view")?"/routine/activity-schedules":"/routine/my-schedules"):
         item.activityId()!=null?"/activities/"+item.activityId()+"?tab="+switch(item.entityType()){case "PLAN"->"plan";case "ARTICLE"->"articles";default->"gantt";}:"/content/articles";
       refs.add(ToolArgs.map("type",item.entityType().toLowerCase(Locale.ROOT),"id",item.entityId(),"label",item.title(),"link",link));
     }

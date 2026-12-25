@@ -38,8 +38,72 @@ public class AnnouncementDeliveryService {
   public List<Map<String,Object>> receipts(long id,long uid) {
     long org=NotificationPipeline.org();requireReader(uid,org);
     // Only one's own confirmation state is exposed by this endpoint.
-    return db.queryForList("SELECT r.version,r.confirmed_at FROM announcement_receipt r JOIN announcement a ON a.id=r.announcement_id AND a.org_id=r.org_id WHERE r.org_id=? AND r.announcement_id=? AND r.user_id=? AND a.deleted=0 AND a.require_confirmation=TRUE AND r.version=a.confirmation_version",org,id,uid);
+    return db.queryForList("SELECT r.version,r.confirmed_at FROM announcement_receipt r JOIN announcement a ON a.id=r.announcement_id AND a.org_id=r.org_id WHERE r.org_id=? AND r.announcement_id=? AND r.user_id=? AND r.invalid_reason IS NULL AND a.deleted=0 AND a.require_confirmation=TRUE AND r.version=a.confirmation_version",org,id,uid);
   }
+  public record Reminder(int version,int round,List<Long> userIds) {}
+
+  @Transactional
+  public Map<String,Object> followUp(long id,long actor,Reminder request) {
+    long org=NotificationPipeline.org();
+    requireReader(actor,org);
+    if(!auth.business(actor).contains("notice:manage")) throw new BizException(403,"无公告管理权");
+    var versions=db.queryForList("""
+        SELECT confirmation_version FROM announcement WHERE org_id=? AND id=?
+          AND deleted=0 AND require_confirmation=TRUE FOR UPDATE
+        """,Integer.class,org,id);
+    if(versions.isEmpty()) throw new BizException(404,"本轮公告不存在");
+    int version=versions.getFirst();
+    int round=db.queryForObject("""
+        SELECT COALESCE(MAX(round_no),0) FROM announcement_reminder
+        WHERE org_id=? AND announcement_id=? AND version=?
+        """,Integer.class,org,id,version);
+    if(request!=null) {
+      if(request.version()!=version || request.round()>round+1) throw new BizException(409,"请刷新公告轮次");
+      if(request.round()<1 || request.userIds()==null || request.userIds().isEmpty())
+        throw new BizException(400,"请选择催办对象");
+    }
+    var selected=request==null ? Set.<Long>of() : new HashSet<>(request.userIds());
+    if(request!=null && request.round()<=round) {
+      selected.removeAll(db.queryForList("""
+          SELECT user_id FROM announcement_reminder WHERE org_id=? AND announcement_id=? AND version=? AND round_no=?
+          """,Long.class,org,id,version,request.round()));
+    }
+    var rows=db.queryForList("""
+        SELECT r.user_id,u.real_name,r.confirmed_at,r.invalid_reason FROM announcement_receipt r
+        LEFT JOIN sys_user u ON u.org_id=r.org_id AND u.id=r.user_id
+        WHERE r.org_id=? AND r.announcement_id=? AND r.version=? ORDER BY r.user_id
+        """,org,id,version);
+    int confirmed=0,invalid=0;
+    for(var row:rows) {
+      long uid=((Number)row.get("user_id")).longValue();
+      if(row.get("confirmed_at")!=null){confirmed++;continue;}
+      if(row.get("invalid_reason")!=null){invalid++;continue;}
+      if(!auth.valid(uid) || !auth.business(uid).contains("notice:view")) {
+        String reason=auth.valid(uid)?"公告访问权已撤销":"账号已失效";
+        db.update("""
+            UPDATE announcement_receipt SET invalid_reason=?,invalid_at=CURRENT_TIMESTAMP
+            WHERE org_id=? AND announcement_id=? AND version=? AND user_id=?
+            """,reason,org,id,version,uid);
+        row.put("invalid_reason",reason);
+        invalid++;
+      } else if(request!=null && request.round()>=round && selected.contains(uid)) {
+        db.update("""
+            INSERT INTO announcement_reminder(org_id,announcement_id,version,user_id,round_no,actor_id)
+            VALUES(?,?,?,?,?,?)
+            """,org,id,version,uid,request.round(),actor);
+        pipeline.record(NotificationType.ANNOUNCEMENT,"公告确认提醒",
+            "请确认公告 #"+id+" 第 "+version+" 版（第 "+request.round()+" 轮提醒）",
+            "ANNOUNCEMENT",id,actor,uid,null,null);
+        pipeline.invalidate(uid);
+      }
+    }
+    return Map.of("version",version,"total",rows.size(),"confirmed",confirmed,"invalid",invalid,
+        "pending",rows.size()-confirmed-invalid,"items",rows,"history",db.queryForList("""
+          SELECT user_id,actor_id,round_no,created_at FROM announcement_reminder
+          WHERE org_id=? AND announcement_id=? AND version=? ORDER BY round_no DESC,user_id
+          """,org,id,version));
+  }
+
   private void requireReader(long uid,long org) {
     if(!auth.valid(uid) || ((Number)auth.identity(uid).get("org_id")).longValue()!=org || !auth.business(uid).contains("notice:view"))throw new BizException(403,"没有公告访问权限");
   }
@@ -48,7 +112,7 @@ public class AnnouncementDeliveryService {
     long org=NotificationPipeline.org();requireReader(uid,org);
     var current=db.queryForList("SELECT confirmation_version FROM announcement WHERE org_id=? AND id=? AND deleted=0 AND require_confirmation=TRUE FOR UPDATE",org,id);
     if(current.isEmpty() || ((Number)current.getFirst().get("confirmation_version")).intValue()!=version)throw new BizException(409,"公告已变更，请重新查看后确认");
-    if(db.queryForObject("SELECT COUNT(*) FROM announcement_receipt WHERE org_id=? AND announcement_id=? AND user_id=? AND version=?",Long.class,org,id,uid,version)==0)throw new BizException(403,"不在本轮确认受众中");
+    if(db.queryForObject("SELECT COUNT(*) FROM announcement_receipt WHERE org_id=? AND announcement_id=? AND user_id=? AND version=? AND invalid_reason IS NULL",Long.class,org,id,uid,version)==0)throw new BizException(403,"不在本轮确认受众中");
     db.update("UPDATE announcement_receipt SET confirmed_at=COALESCE(confirmed_at,CURRENT_TIMESTAMP) WHERE org_id=? AND announcement_id=? AND user_id=? AND version=?",org,id,uid,version);
     pipeline.invalidate(uid);
   }

@@ -33,6 +33,7 @@ import {
 } from '@ant-design/icons'
 import GlassCard from '@/components/glass/GlassCard'
 import GlassTable from '@/components/glass/GlassTable'
+import Reconciliation from './Reconciliation'
 import PageHeader from '@/components/glass/PageHeader'
 import { listDepts, type DeptVO } from '@/api/dept'
 import {
@@ -567,7 +568,7 @@ export default function MemberList() {
         ]}
       />
       {tab === 'accounts' && hasPerm('member:import_account') ? (
-        <MemberAccounts sessionId={activeSessionId} />
+        <><Reconciliation sessionId={activeSessionId} /><MemberAccounts sessionId={activeSessionId} /></>
       ) : (
         <div className="records-layout">
           <RecordsDirectory

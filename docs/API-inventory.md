@@ -49,6 +49,23 @@
 
 > 注解列统计 Controller 层的 `@PreAuthorize`。实际访问还取决于全局认证、组织归属和业务授权。
 
+### V90 换届与统一待办（S4）
+
+| 方法 | 路径 | 输入与语义 | 权限 |
+| --- | --- | --- | --- |
+| GET | /api/members/account-reconciliation | sessionId 必填。按有效绑定、学号和登录名核对，不返回凭证 | member:import_account、user:manage、role:assign |
+| POST | /api/handovers/preview | fromUserId、toUserId、可选 sessionId。届别标记批次，责任按组织内账号跨届汇总。返回可移交对象、版本、资格提示及 baseline | org:manage |
+| POST | /api/handovers | 同预览并提交 baseline、operationId。替换所选对象的未决申请，重试返回同批次 | org:manage |
+| GET | /api/handovers | 管理员查本组织历史，接收人仅查自己的交接项 | 有效登录身份 |
+| POST | /api/handovers/{id}/items/{itemId}/decisions | accept、reason。每项独立事务，接收时核对原责任人、版本、发起人管理权和接收资格。拒绝不改变原责任 | 当前接收人 |
+| POST | /api/users/status-changes | userIds、status。停用时 emergency=false 检查未结责任。true 或旧客户端省略时立即停用，下一次待办查询重新扫描 | user:manage，沿用受保护账号规则 |
+| PUT | /api/youth/cases/{id}/processing | version、reason、result。VERIFY 待核验，RETURN 退回，EXTERNAL 外部办结须带本人上传的组织内 fileId | 团务包、youth:review |
+| GET | /api/notifications/pending | 新增 queue、ownerId、link。MINE 本人负责，AVAILABLE 可接办，UNASSIGNED 无人承接。团务 caseId 和志愿 recordId 可定位单条 | 实时业务及治理权限与当前上下文取交集 |
+| GET | /api/announcements/{id}/confirmation-summary | 本版受众、已确认、未确认、失效原因及催办记录。查询时固化已失效的未确认受众 | notice:view、notice:manage |
+| POST | /api/announcements/{id}/reminders | version、round、userIds。首轮为 1，仅提醒仍有效且未确认的本版受众，同轮同人去重 | notice:view、notice:manage |
+
+交接不复制职务、角色或治理授权。任务接收人需属于负责部门且可处理任务。策划沿用原转交规则，审批中的审核人不能接管同一策划。稿件只移交草稿或已退回稿件。排班和审核人仍由原业务入口处理。公告发布权限本身不能查看确认名单。
+
 ### V89 排班与履职认定（S3）
 
 下列写入除扫码外均传 `operationId`（最多 64 字符）、`reason`（1 至 255 字）。同号重试须保留原请求。状态或版本冲突返回 409，刷新后再决定。申请和复核返回记录 ID。

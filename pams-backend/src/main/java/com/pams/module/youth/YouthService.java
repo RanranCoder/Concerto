@@ -27,11 +27,11 @@ public class YouthService {
             + "JOIN member m ON m.org_id=y.org_id AND m.id=y.member_id "
             + "LEFT JOIN sys_department d ON d.org_id=r.org_id AND d.id=r.branch_id WHERE r.org_id=?";
     private static final String CASE_FIELDS = "r.id,r.youth_member_id,r.year_no,r.kind,r.criteria,r.submission,r.status,r.decision,r.reviewed_at,"
-            + "r.received_at,r.version,m.name AS member_name,d.name AS branch_name";
+            + "r.processing_result,r.processing_reason,r.receipt_file_id,r.received_at,r.version,m.name AS member_name,d.name AS branch_name";
     private static final String PARTY_MATCHES = "FROM youth_case c JOIN youth_member y ON y.org_id=c.org_id AND y.id=c.youth_member_id "
             + "JOIN member m ON m.org_id=y.org_id AND m.id=y.member_id "
             + "JOIN party_member p ON p.org_id=c.org_id AND p.student_no=m.student_no AND p.deleted=0 "
-            + "WHERE c.org_id=? AND c.id=? AND c.kind='RECOMMENDATION' AND c.status='APPROVED' AND m.student_no<>''";
+            + "WHERE c.org_id=? AND c.id=? AND c.kind='RECOMMENDATION' AND c.status='APPROVED' AND m.deleted=0 AND trim(m.student_no)<>'' AND COALESCE(c.processing_result,'')<>'EXTERNAL'";
 
     private final JdbcTemplate db;
     private final PackWorkspace workspace;
@@ -174,8 +174,9 @@ public class YouthService {
     }
 
     @Transactional(readOnly = true)
-    public PageResult<Map<String, Object>> cases(String kind, int page) {
+    public PageResult<Map<String, Object>> cases(String kind, int page, Long caseId) {
         if (!CASE_KINDS.contains(kind)) throw new BizException(400, "记录类型无效");
+        if (caseId!=null) return workspace.page(CASE_FIELDS, CASE_FROM + " AND r.kind=? AND r.id=?", page, workspace.org(), kind, caseId);
         return workspace.page(CASE_FIELDS, CASE_FROM + " AND r.kind=?", page, workspace.org(), kind);
     }
 
@@ -203,7 +204,7 @@ public class YouthService {
             if (!"RETURNED".equals(existing.getFirst().get("status"))) throw new BizException(409, "该团员已有同年度记录");
             caseId = ((Number) existing.getFirst().get("id")).longValue();
             changed(db.update("UPDATE youth_case SET branch_id=?,criteria=?,submission=?,submitted_by=?,submitted_at=CURRENT_TIMESTAMP,"
-                    + "status='PENDING',version=version+1 WHERE org_id=? AND id=? AND status='RETURNED' AND version=?",
+                    + "status='PENDING',processing_result=NULL,processing_reason=NULL,handler_id=NULL,version=version+1 WHERE org_id=? AND id=? AND status='RETURNED' AND version=?",
                     member.get("branchId"), criteria, submission, actor, org, caseId, input.version()));
         }
         event(caseId, "SUBMITTED", criteria == null ? submission : "评议依据\n" + criteria + "\n\n提交材料\n" + submission, actor);
@@ -227,15 +228,37 @@ public class YouthService {
         event(id, "ARCHIVED", null, actor);
     }
 
+    public record Processing(@NotNull Integer version, @NotNull String result, String reason, Long fileId) {}
+
+    @Transactional
+    public void process(long id, Processing input, long actor) {
+        workspace.lockEnabled(DomainPacks.YOUTH);
+        if (!Set.of("VERIFY","RETURN","EXTERNAL").contains(input.result()))
+            throw new BizException(400,"办理结果无效");
+        String reason = text(input.reason(),500,"办理原因",true);
+        boolean external = "EXTERNAL".equals(input.result());
+        if (external && (input.fileId()==null || db.queryForList(
+                "SELECT id FROM file_record WHERE org_id=? AND id=? AND uploader_id=? FOR UPDATE",
+                workspace.org(),input.fileId(),actor).isEmpty()))
+            throw new BizException(400,"请提供本人上传的本组织回执");
+        changed(db.update("""
+            UPDATE youth_case SET processing_result=?,processing_reason=?,handler_id=?,receipt_file_id=?,
+              status=?,version=version+1 WHERE org_id=? AND id=? AND version=? AND status='APPROVED'
+              AND kind='RECOMMENDATION' AND COALESCE(processing_result,'')<>'EXTERNAL'
+            """,input.result(),reason,actor,external?input.fileId():null,
+            "RETURN".equals(input.result())?"RETURNED":"APPROVED",workspace.org(),id,input.version()));
+        event(id,input.result(),reason,actor);
+    }
+
     @Transactional
     public void receive(long id, Receipt input, long actor) {
         workspace.lockEnabled(DomainPacks.PARTY);
         workspace.lockEnabled(DomainPacks.YOUTH);
         long org = workspace.org();
-        workspace.one("SELECT p.id " + PARTY_MATCHES + " AND p.id=?", "未找到与推优团员学号匹配的党务档案", org, id, input.partyMemberId());
-        changed(db.update("UPDATE youth_case SET status='RECEIVED',party_member_id=?,received_by=?,received_at=CURRENT_TIMESTAMP,version=version+1 "
-                + "WHERE org_id=? AND id=? AND version=? AND status='APPROVED' AND kind='RECOMMENDATION'",
-                input.partyMemberId(), actor, org, id, input.version()));
+        workspace.one("SELECT p.id " + PARTY_MATCHES + " AND p.id=? FOR UPDATE", "未找到与推优团员学号匹配的党务档案", org, id, input.partyMemberId());
+        changed(db.update("UPDATE youth_case SET status='RECEIVED',processing_result='INTERNAL',handler_id=?,party_member_id=?,received_by=?,received_at=CURRENT_TIMESTAMP,version=version+1 "
+                + "WHERE org_id=? AND id=? AND version=? AND status='APPROVED' AND kind='RECOMMENDATION' AND COALESCE(processing_result,'')<>'EXTERNAL'",
+                actor, input.partyMemberId(), actor, org, id, input.version()));
         event(id, "RECEIVED", null, actor);
     }
 

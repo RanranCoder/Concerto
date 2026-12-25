@@ -8,6 +8,7 @@ import MainLayout from '@/layouts/MainLayout'
 import DocumentTitle from '@/components/DocumentTitle'
 import { RequirePerm } from '@/components/glass/RequireRole'
 
+const Handovers = lazy(() => import('@/pages/admin/Handovers'))
 const Login = lazy(() => import('@/pages/Login'))
 const ActivateAccount = lazy(() => import('@/pages/ActivateAccount'))
 const SigninScan = lazy(() => import('@/pages/signin/SigninScan'))
@@ -176,6 +177,7 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
           { path: '/archive/group-chats', element: <RequirePerm codes={['chat:view']}><GroupChats /></RequirePerm> },
 
           // 通知中心
+          { path: '/handovers', element: <Handovers /> },
           { path: '/notifications', element: <NotificationList /> },
 
           // 知识库（V27）：灵思「对话」档位能检索到的全部资料。

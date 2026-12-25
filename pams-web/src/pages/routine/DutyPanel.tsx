@@ -23,7 +23,8 @@ export default function DutyPanel({ appeals = false, targets, refresh }: {
   appeals?: boolean; targets?: Target[]; refresh: () => void
 }) {
   const user = useAuthStore(s=>s.user)
-  const [open,setOpen] = useState(false)
+  const focus = appeals ? Number(new URLSearchParams(location.search).get('appeal')) : 0
+  const [open,setOpen] = useState(!!focus)
   const [people,setPeople] = useState<Target[]>()
   const [items,setItems] = useState<Entry[]>()
   const [failed,setFailed] = useState(false)
@@ -38,9 +39,9 @@ export default function DutyPanel({ appeals = false, targets, refresh }: {
     let current = true
     setFailed(false)
     setItems(undefined)
-    get<Entry[]>(path).then(rows=>{ if (current) setItems(rows) }).catch(()=>{ if (current) setFailed(true) })
+    get<Entry[]>(path).then(rows=>{ if (current) setItems(focus ? [...rows].sort((a,b)=>Number(b.id===focus)-Number(a.id===focus)) : rows) }).catch(()=>{ if (current) setFailed(true) })
     return ()=>{ current=false }
-  },[open,version,path,user?.id])
+  },[open,version,path,user?.id,focus])
   useEffect(()=>{
     if (edit?.action!=='SWAP') return
     let current=true

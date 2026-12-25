@@ -2,7 +2,7 @@ import { Skeleton } from 'antd'
 import { LoadError } from '@/components/admin/AdminSurface'
 import { dateLabel, usePackQuery } from './PackSurface'
 
-const LABELS: Record<string, string> = { SUBMITTED: '提交审核', APPROVED: '审核通过', RETURNED: '退回补充', ARCHIVED: '归档', RECEIVED: '党务接收' }
+const LABELS: Record<string, string> = { VERIFY: '待核验', RETURN: '退回补充', EXTERNAL: '外部办结', SUBMITTED: '提交审核', APPROVED: '审核通过', RETURNED: '退回补充', ARCHIVED: '归档', RECEIVED: '党务接收' }
 
 export default function YouthCaseHistory({ id }: { id: number }) {
   const history = usePackQuery<{ id: number; action: string; note?: string; actor?: string; occurredAt: string }[]>(`/youth/cases/${id}/history`)

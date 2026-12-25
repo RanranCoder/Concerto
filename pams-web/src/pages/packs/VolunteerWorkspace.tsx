@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Form, Input, InputNumber, Select, Skeleton } from 'antd'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { get, post, put } from '@/api/http'
 import type { PageResult } from '@/api/types'
 import { ACTIVITY_STATUS_LABEL } from '@/api/activityStatus'
@@ -30,11 +30,13 @@ export default function VolunteerWorkspace() {
   const canReview = permissions.includes('volunteer:review')
   const canOpenActivity = permissions.includes('activity:view')
   const [page, setPage] = useState(1)
+  const [params] = useSearchParams()
+  const focus = Number(params.get('record'))
   const [status, setStatus] = useState<State>()
   const [editor, setEditor] = useState<Editor | null>(null)
   const [exportError, setExportError] = useState('')
   const [exporting, setExporting] = useState(false)
-  const query = usePackQuery<Details | PageResult<Event>>(id ? `/volunteer/activities/${id}` : '/volunteer/activities', page, status)
+  const query = usePackQuery<Details | PageResult<Event>>(id ? `/volunteer/activities/${id}` + (focus ? '?recordId='+focus : '') : '/volunteer/activities', page, status)
   const detail = query.data && 'activity' in query.data ? query.data : undefined
 
   async function exportApproved() {
@@ -63,6 +65,7 @@ export default function VolunteerWorkspace() {
       <Panel title="服务记录" description={`每人核定上限 ${minutes(detail.activity.maxMinutes)}${detail.activity.activityDeleted ? ' · 原活动已删除' : ''}`}
         extra={canManage && !detail.activity.activityDeleted && <Button type="primary" onClick={() => setEditor({ type: 'register', activity: Number(id) })}>登记报名</Button>}>
         <div className="pack-filter">
+          {!!focus && <Link to={'/volunteer/'+id}>查看全部记录</Link>}
           <Select aria-label="服务记录状态" value={status} allowClear placeholder="全部状态" style={{ minWidth: 128 }}
             onChange={value => { setStatus(value); setPage(1) }} options={Object.entries(STATES).map(([value, label]) => ({ value, label }))} />
           {canOpenActivity && !detail.activity.activityDeleted && <Link to={`/activities/${detail.activity.activityId}?tab=signin`}>打开活动签到</Link>}

@@ -132,6 +132,12 @@ public class MemberController {
     }
 
     @PreAuthorize("hasAuthority('member:import_account')")
+    @GetMapping("/account-reconciliation")
+    public Result<List<Map<String,Object>>> reconcile(@RequestParam Long sessionId) {
+        return Result.ok(accountImportService.reconcile(sessionId));
+    }
+
+    @PreAuthorize("hasAuthority('member:import_account')")
     @PostMapping("/import-accounts")
     public Result<AccountImportResultVO> importAccounts(@RequestBody AccountImportRequest req,
                                                         @AuthenticationPrincipal LoginUser current) {

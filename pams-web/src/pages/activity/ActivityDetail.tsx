@@ -785,7 +785,7 @@ export default function ActivityDetail({
       })
   }, [detail?.tasks, deptNameById])
 
-  const [closing, setClosing] = useState(false)
+  const [closing, setClosing] = useState(() => new URLSearchParams(route.search).get('tab') === 'closure' && hasPerm('activity:transition'))
   const handleStatusChange = async (target: string) => {
     if (target === 'ARCHIVED') return setClosing(true)
     setChanging(true)

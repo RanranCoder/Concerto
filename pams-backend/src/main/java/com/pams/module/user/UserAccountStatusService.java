@@ -15,11 +15,14 @@ import java.util.*;
 /** Each target has an independent transaction and live authorization check. Never rewrites its profile or role. */
 @Service
 public class UserAccountStatusService {
+    private final org.springframework.jdbc.core.JdbcTemplate db;
     private final UserRepository users;
     private final TenantAuthorizationService authorization;
     private final TransactionTemplate transaction;
 
-    public UserAccountStatusService(UserRepository users, TenantAuthorizationService authorization, PlatformTransactionManager manager) {
+    public UserAccountStatusService(UserRepository users, TenantAuthorizationService authorization, PlatformTransactionManager manager,
+                                    org.springframework.jdbc.core.JdbcTemplate db) {
+        this.db=db;
         this.users = users;
         this.authorization = authorization;
         this.transaction = new TransactionTemplate(manager);
@@ -37,7 +40,13 @@ public class UserAccountStatusService {
                     if (!Objects.equals(user.getOrgId(), OrgContext.get())) throw new BizException(404, "用户不存在");
                     if (authorization.pendingAccountSetup(id)) throw new BizException(409, "待设密账号需先完成密码设置");
                     if (Objects.equals(user.getStatus(), request.status())) return "UNCHANGED";
+                    // Existing clients use immediate disable. A normal departure opts into the blocking preflight.
+                    if (request.status()==0 && Boolean.FALSE.equals(request.emergency())
+                            && com.pams.module.activity.service.HandoverService.unfinished(db,user.getOrgId(),id))
+                        throw new BizException(409,"请先交接未结工作并调整排班或审核人");
                     user.setStatus(request.status());
+                    if(request.status()==0) user.setTokenInvalidBefore(com.pams.security.JwtUtil.revocationWatermark(
+                            LocalDateTime.now(),user.getTokenInvalidBefore()));
                     user.setUpdatedAt(LocalDateTime.now());
                     users.save(user);
                     authorization.userChanged(user.getOrgId());

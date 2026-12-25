@@ -23,6 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 @ActiveProfiles("test")
 @Transactional
 class MemberAccountImportServiceTest {
+    @org.springframework.test.context.DynamicPropertySource
+    static void database(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        com.pams.support.PostgresqlAcceptanceDatabase.registerIfRequested(registry);
+    }
+
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired EntityManager em;
@@ -39,6 +44,19 @@ class MemberAccountImportServiceTest {
         session = db.queryForObject("SELECT id FROM member_session WHERE name='开户测试'", Long.class);
         member = member("batch_student_1", 1, session);
         second = member("batch_student_2", 1, session);
+    }
+
+    @Test void retainedMemberIsReconciledWithoutAnotherAccount() throws Exception {
+        createBatch();
+        String path="/api/members/account-reconciliation?sessionId=";
+        assertThat(call("GET",path+session,null,200).toString()).contains("待激活").doesNotContain("hash","token");
+        db.update("INSERT INTO member_session(name,org_id,is_current,deleted) VALUES('下一届',1,0,0)");
+        long next=db.queryForObject("SELECT id FROM member_session WHERE org_id=1 AND name='下一届'",Long.class);
+        db.update("INSERT INTO member(session_id,org_id,position,name,student_no,status,deleted) VALUES(?,1,'STAFF','留任','batch_student_1','ACTIVE',0)",next);
+        assertThat(call("GET",path+next,null,200).toString()).contains("核对原账号");
+        assertThat(call("GET","/api/members/unregistered?sessionId="+next,null,200)).isEmpty();
+        token=login("staff","123456");
+        call("GET",path+next,null,403);
     }
 
     long member(String username, long org, long sid) {
@@ -206,6 +224,19 @@ class MemberAccountImportServiceTest {
         db.update("UPDATE org_role_delegation SET status='REVOKED' WHERE user_id=(SELECT id FROM sys_user WHERE username='zhuren')");
         call("POST", "/api/members/account-batches/" + directorBatch + "/apply", Map.of(), 403);
         call("POST", "/api/members/account-batches/" + id + "/credentials", Map.of(), 403);
+    }
+
+    @Test
+    void onlyReplacementCanActivateAfterExpiry() throws Exception {
+        String id=createBatch();
+        String path="/api/members/account-batches/"+id+"/credentials";
+        String first=call("POST",path,Map.of(),200).get(0).path("token").asText();
+        db.update("UPDATE member_account_credential SET expires_at=TIMESTAMP '2000-01-01 00:00:00' WHERE org_id=1 AND batch_id=?",id);
+        assertThat(call("GET","/api/members/account-reconciliation?sessionId="+session,null,200).toString()).contains("凭证过期");
+        String replacement=call("POST",path,Map.of(),200).get(0).path("token").asText();
+        setup(first,"NewPassword_2026",400);
+        setup(replacement,"NewPassword_2026",200);
+        setup(replacement,"NewPassword_2026",400);
     }
 
     @Test

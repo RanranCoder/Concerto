@@ -23,6 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 @ActiveProfiles("test")
 @Transactional
 class PendingWorkTest {
+    @org.springframework.test.context.DynamicPropertySource
+    static void database(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        com.pams.support.PostgresqlAcceptanceDatabase.registerIfRequested(registry);
+    }
+
   @Autowired JdbcTemplate db;
   @Autowired PendingWorkService pending;
   @Autowired TenantAuthorizationService auth;
@@ -43,6 +48,49 @@ class PendingWorkTest {
     db.update("INSERT INTO task(activity_id,name,assignee,assignee_user_id,end_date,progress,status,org_id,deleted,revision) VALUES(?,?,?, ?,?,0,'TODO',1,0,0)",activity,prefix+suffix,"同名负责人",uid,LocalDate.now(PendingWorkService.ZONE).minusDays(1));
     return db.queryForObject("SELECT id FROM task WHERE name=?",Long.class,prefix+suffix);
   }
+  @Autowired com.pams.module.activity.service.HandoverService handovers;
+  @Autowired com.pams.module.archive.service.AnnouncementDeliveryService announcements;
+
+  @Test void disabledOwnerIsQueuedAndAcceptanceChecksLiveRights() {
+    long task=task(other,"交接");
+    db.update("UPDATE sys_user SET dept_id=(SELECT MIN(id) FROM sys_department WHERE org_id=1) WHERE id=?",user);
+    db.update("UPDATE task SET dept_id=(SELECT dept_id FROM sys_user WHERE id=?) WHERE id=?",user,task);
+    assertThat(com.pams.module.activity.service.HandoverService.unfinished(db,1,other)).isTrue();
+    db.update("UPDATE sys_user SET status=0 WHERE id=?",other);
+    var manager=new ToolContext(ctx.getLoginUser(),auth.authorities(user).stream().map(SimpleGrantedAuthority::new).toList(),null,null);
+    assertThat(pending.summary(manager).items()).anyMatch(i->i.key().equals("ORPHAN:TASK:"+task));
+    var preview=handovers.preview(new com.pams.module.activity.service.HandoverService.Request(other,user,null,null,null),user);
+    var req=new com.pams.module.activity.service.HandoverService.Request(other,user,null,preview.baseline(),prefix);
+    long batch=handovers.create(req,user);
+    assertThat(handovers.create(req,user)).isEqualTo(batch);
+    long item=db.queryForObject("SELECT id FROM handover_item WHERE batch_id=? AND object_type='TASK' AND object_id=?",Long.class,batch,task);
+    var decision=new com.pams.module.activity.service.HandoverService.Decision(true,"确认接收");
+    db.update("UPDATE sys_user SET status=0 WHERE id=?",user);
+    assertThatThrownBy(()->handovers.decide(batch,item,decision,ctx)).isInstanceOf(com.pams.common.BizException.class);
+    db.update("UPDATE sys_user SET status=1 WHERE id=?",user);
+    handovers.decide(batch,item,decision,ctx);
+    handovers.decide(batch,item,decision,ctx);
+    assertThat(db.queryForObject("SELECT assignee_user_id FROM task WHERE id=?",Long.class,task)).isEqualTo(user);
+    assertThat(pending.summary(manager).items()).noneMatch(i->i.key().equals("ORPHAN:TASK:"+task));
+  }
+
+  @Test void announcementRoundsAreFrozenAndVersioned() {
+    db.update("INSERT INTO announcement(org_id,title,content,require_confirmation) VALUES(1,?,'正文',true)",prefix);
+    long id=db.queryForObject("SELECT id FROM announcement WHERE title=?",Long.class,prefix);
+    db.update("INSERT INTO announcement_receipt(org_id,announcement_id,user_id,version) VALUES(1,?,?,1)",id,other);
+    var request=new com.pams.module.archive.service.AnnouncementDeliveryService.Reminder(1,1,List.of(other));
+    announcements.followUp(id,user,request);
+    assertThat(announcements.followUp(id,user,request)).containsEntry("pending",1);
+    assertThat(db.queryForObject("SELECT COUNT(*) FROM announcement_reminder WHERE announcement_id=?",Long.class,id)).isOne();
+    announcements.confirm(id,1,other);
+    db.update("UPDATE announcement SET confirmation_version=2 WHERE id=?",id);
+    db.update("INSERT INTO announcement_receipt(org_id,announcement_id,user_id,version) VALUES(1,?,?,2)",id,other);
+    assertThat(announcements.followUp(id,user,null)).containsEntry("pending",1);
+    db.update("UPDATE sys_user SET status=0 WHERE id=?",other);
+    assertThat(announcements.followUp(id,user,null)).containsEntry("invalid",1);
+    assertThat(db.queryForObject("SELECT COUNT(*) FROM announcement_receipt WHERE announcement_id=? AND confirmed_at IS NOT NULL",Long.class,id)).isOne();
+  }
+
   @Test void ownershipUsesAccountIdentityNeverDuplicateNamesOrLegacyText(){
     long mine=task(user,"本人");task(other,"同名他人");task(null,"历史姓名");
     var own=pending.summary(ctx).items().stream().filter(i->i.title().startsWith(prefix)).toList();

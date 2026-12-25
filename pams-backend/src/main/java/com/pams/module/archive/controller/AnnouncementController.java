@@ -17,6 +17,19 @@ import java.util.List;
 public class AnnouncementController {
     @org.springframework.beans.factory.annotation.Autowired
     private com.pams.module.archive.service.AnnouncementDeliveryService delivery;
+    @GetMapping("/{id}/confirmation-summary")
+    @PreAuthorize("hasAuthority('notice:manage')")
+    public Result<?> summary(@PathVariable long id,@AuthenticationPrincipal LoginUser user) {
+        return Result.ok(delivery.followUp(id,user.getId(),null));
+    }
+
+    @PostMapping("/{id}/reminders")
+    @PreAuthorize("hasAuthority('notice:manage')")
+    public Result<?> remind(@PathVariable long id,@AuthenticationPrincipal LoginUser user,
+                            @RequestBody com.pams.module.archive.service.AnnouncementDeliveryService.Reminder request) {
+        return Result.ok(delivery.followUp(id,user.getId(),request));
+    }
+
     @GetMapping("/{id}/confirmation")
     public Result<java.util.List<java.util.Map<String,Object>>> confirmation(@PathVariable long id,@AuthenticationPrincipal LoginUser user) {
         return Result.ok(delivery.receipts(id,user.getId()));

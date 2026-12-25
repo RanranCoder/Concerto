@@ -37,6 +37,15 @@ async function setup(page: Page, options: {readOnly?: boolean; theme?: 'light' |
     const fail = (message: string) => route.fulfill({status: 500, json: {code: 500, message}})
     const paged = <T,>(list: T[]) => {const page = Number(q.get('page') || 1), size = Number(q.get('size') || 10); return ok({records: list.slice((page - 1) * size, page * size), total: list.length, current: page, size})}
     if (pathname === '/api/auth/me') return ok(user)
+    if (pathname === '/api/members/account-batches/sessions') return ok([{id:11,name:'上届'},{id:12,name:'本届'}])
+    if (pathname === '/api/members/account-reconciliation') return ok([{id:10,name:'周宁',username:'staff',state:q.get('sessionId')==='11'?'已激活':'核对原账号'}])
+    if (pathname === '/api/handovers/preview') return ok({allowed:true,baseline:'v1',warnings:[],blockers:[],items:[{type:'TASK',id:7,title:'整理活动资料',revision:3}]})
+    if (pathname === '/api/handovers' && method === 'POST') return ok(8)
+    if (pathname === '/api/handovers/8/items/12/decisions') return ok(null)
+    if (pathname === '/api/handovers') return ok(calls.some(c=>c.path===pathname && c.method==='POST') ? [{
+      id:12,batch_id:8,object_type:'TASK',object_id:7,from_user_id:3,to_user_id:1,
+      status:calls.some(c=>c.path.endsWith('/decisions'))?'ACCEPTED':'PENDING',
+    }] : [])
     if (pathname === '/api/orgs/current') return ok({id: 1, name: user.orgName, shortName: '党建办公室', type: '党建办公室', themeJson: '{"primaryColor":"#1668DC"}', enabledPacks: '["party"]', terminologyJson: null})
     if (pathname === '/api/system/info') return state.failSystem ? fail('系统信息读取失败') : ok({version: '1.0.0', uploadDir: '/app/uploads', ping: 'pong'})
     if (pathname === '/api/depts') return ok([{id: 1, name: '文秘部'}, {id: 2, name: '组织部'}])
@@ -222,4 +231,26 @@ test('desktop and mobile light/dark views have readable records and no page over
     await page.screenshot({path: path.join(output, `${name}-mobile-${theme}.png`), fullPage: true, animations: 'disabled'}); await mobileStyle.evaluate(el => el.remove())
   }
   expect(browserErrors).toEqual([])
+})
+
+test('S4 双届核对、预览交接和移动端逐项接收', async ({page}) => {
+  const {calls} = await setup(page)
+  await page.goto('/admin/users')
+  await page.getByRole('button',{name:'按届核对账号'}).click()
+  await expect(page.getByRole('dialog')).toContainText('已激活')
+  await page.locator('.ant-modal .ant-select-selector').click()
+  await page.locator('.ant-select-item-option').filter({hasText:'本届'}).click()
+  await expect(page.getByRole('dialog')).toContainText('核对原账号')
+  await page.keyboard.press('Escape')
+  await page.locator('.admin-table tbody tr').filter({hasText:'周宁'}).getByRole('button',{name:/交\s*接/}).click()
+  await page.getByRole('combobox',{name:'选择接收人'}).click()
+  await page.locator('.ant-select-item-option').filter({hasText:'林晓'}).click()
+  await page.getByRole('button',{name:'预览交接'}).click()
+  await expect(page.getByText(/整理活动资料/)).toBeVisible()
+  await page.getByRole('button',{name:/发起交接/}).click()
+  await page.setViewportSize({width:390,height:844})
+  await page.getByLabel('办理说明').fill('资料已核对')
+  await page.getByRole('button',{name:'确认接收'}).click()
+  await expect(page.getByText('已接收')).toBeVisible()
+  expect(calls.find(c=>c.path.endsWith('/decisions'))?.body).toEqual({accept:true,reason:'资料已核对'})
 })

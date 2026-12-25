@@ -46,8 +46,8 @@ public class VolunteerController {
     @GetMapping("/activities/{id}")
     @PreAuthorize("hasAuthority('volunteer:view')")
     public Result<Map<String, Object>> details(@PathVariable long id, @RequestParam(defaultValue = "1") int page,
-                                              @RequestParam(required = false) String status) {
-        return Result.ok(service.details(id, page, status));
+                                              @RequestParam(required = false) String status, @RequestParam(required=false) Long recordId) {
+        return Result.ok(service.details(id, page, status, recordId));
     }
 
     @PostMapping("/activities/{id}/registrations")

@@ -204,17 +204,14 @@ test('structure-only delegation has node controls but no profile or invitation c
   await expect(page.getByRole('dialog').getByRole('button',{name:'查看邀请码'})).toHaveCount(0)
 })
 
-test('invitation uses assignable roles and the selected node while explaining the missing redemption entry',async({page})=>{
+test('S4 roster entry hides invitation issuance until redemption is available',async({page})=>{
   const {calls}=await setup(page)
   await page.goto('/org/structure?unit=2')
   await detail(page).getByRole('button',{name:'成员与账号入口'}).click()
-  await page.getByRole('dialog').getByRole('button',{name:'查看邀请码'}).click()
-  const dialog=page.getByRole('dialog',{name:/^邀请码/})
-  await expect(dialog).toContainText('尚未开放兑换入组入口')
-  await expect(dialog.getByRole('button',{name:'生成邀请码',exact:true})).toBeEnabled()
-  await dialog.getByRole('button',{name:'生成邀请码',exact:true}).click()
-  await expect(dialog).toContainText('invite-test')
-  expect(calls.find(c=>c.path.endsWith('/invitations'))?.body).toEqual({roleCode:'STAFF',orgUnitId:2,ttlHours:72})
+  await expect(page.getByRole('dialog')).toContainText('花名册与届别')
+  await expect(page.getByRole('dialog').getByRole('button',{name:'查看邀请码'})).toHaveCount(0)
+  expect(calls.some(c=>c.path.endsWith('/invitations'))).toBe(false)
+
 })
 
 test('ordinary members cannot open organization management',async({page})=>{

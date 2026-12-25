@@ -136,6 +136,19 @@ public class TaskService {
         return getEntity(id);
     }
 
+    void acceptHandover(long id,long revision,long from,long to) {
+        var task=writableTask(id);
+        checkRevision(task,revision);
+        editable(task);
+        if (!Objects.equals(task.getAssigneeUserId(),from) || task.getProgress()!=null && task.getProgress()>=100)
+            throw new BizException(409,"任务已变更");
+        var before=snapshot(task);
+        task.setAssignee(notifications.taskAssignee(to,task.getDeptId()));
+        task.setAssigneeUserId(to);
+        task.setUpdatedAt(BusinessTime.now());
+        notifications.taskChanged(before,repository.saveAndFlush(task));
+    }
+
     public Task getEntity(Long id) {
         return repository.findById(id).orElseThrow(() -> new BizException(2008, "任务不存在"));
     }

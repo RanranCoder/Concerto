@@ -24,6 +24,11 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class ExtensionWorkspacesTest {
+    @org.springframework.test.context.DynamicPropertySource
+    static void database(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        com.pams.support.PostgresqlAcceptanceDatabase.registerIfRequested(registry);
+    }
+
     private static final java.util.concurrent.atomic.AtomicInteger registrationSources = new java.util.concurrent.atomic.AtomicInteger();
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
@@ -68,12 +73,16 @@ class ExtensionWorkspacesTest {
         toggle(org, "party", false);
         assertThat(call(org, "GET", url + "/export", null, 200).path("submission").asText()).isEqualTo("已补充评议意见");
         call(org, "GET", url + "/party-matches", null, 403);
+        call(org, "PUT", url + "/processing", Map.of("version",3,"result","EXTERNAL","reason","缺回执"),400);
+        call(org, "PUT", url + "/processing", Map.of("version",3,"result","VERIFY","reason","缺档"),200);
+        call(org, "PUT", url + "/receive", Map.of("version",4,"partyMemberId",1),403);
         toggle(org, "party", true);
         long party = call(org, "POST", "/api/party/members", Map.of("name", "陈禾", "studentNo", org.student, "politicalStatus", "入党申请人"), 200).asLong();
         assertThat(call(org, "GET", url + "/party-matches", null, 200).get(0).path("id").asLong()).isEqualTo(party);
-        call(org, "PUT", url + "/receive", Map.of("version", 3, "partyMemberId", party), 200);
+        call(org, "PUT", url + "/receive", Map.of("version", 4, "partyMemberId", party), 200);
+        call(org, "PUT", url + "/receive", Map.of("version", 5, "partyMemberId", party), 404);
         assertThat(call(org, "GET", "/api/youth/party-receipts/" + party, null, 200)).hasSize(1);
-        assertThat(call(org, "GET", url + "/history", null, 200)).hasSize(5);
+        assertThat(call(org, "GET", url + "/history", null, 200)).hasSize(6);
         assertThat(call(org, "GET", "/api/party/members/" + party, null, 200).path("politicalStatus").asText()).isEqualTo("入党申请人");
         toggle(org, "youth", false);
         call(org, "GET", recommendations, null, 403);
@@ -101,16 +110,18 @@ class ExtensionWorkspacesTest {
         db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time,scan_verification) VALUES(?,?,?,?,?,?,'SELF_REPORTED')",
                 org.id, activityId, "陈禾", org.student, "SCAN", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 8, 59)));
         call(org, "PUT", recordPath + "/submit", Map.of("version", 0, "minutes", 120), 400);
-        db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time) VALUES(?,?,?,?,?,?)",
-                org.id, activityId, "陈禾", org.student, "MANUAL", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 9, 0)));
+        db.update("UPDATE sys_user SET student_no=? WHERE org_id=?",org.student,org.id);
+        db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time,person_id) VALUES(?,?,?,?,?,?,(SELECT id FROM sys_user WHERE org_id=?))",
+                org.id, activityId, "陈禾", org.student, "MANUAL", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 9, 0)),org.id);
         call(org, "PUT", recordPath + "/submit", Map.of("version", 0, "minutes", 181), 400);
         call(org, "PUT", recordPath + "/submit", Map.of("version", 0, "minutes", 120), 200);
         assertThat(call(org, "GET", path + "/export", null, 200)).isEmpty();
         db.update("DELETE FROM signin WHERE org_id=? AND activity_id=?", org.id, activityId);
-        call(org, "PUT", recordPath + "/review", Map.of("version", 1, "approved", true), 404);
+        call(org, "PUT", recordPath + "/review", Map.of("version", 1, "approved", true), 409);
         call(org, "PUT", recordPath + "/review", Map.of("version", 1, "approved", false, "decision", "签到需重新核对"), 200);
-        db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time) VALUES(?,?,?,?,?,?)",
-                org.id, activityId, "陈禾", org.student, "MANUAL", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 9, 0)));
+        db.update("UPDATE sys_user SET student_no=? WHERE org_id=?",org.student,org.id);
+        db.update("INSERT INTO signin(org_id,activity_id,name,student_no,sign_type,sign_time,person_id) VALUES(?,?,?,?,?,?,(SELECT id FROM sys_user WHERE org_id=?))",
+                org.id, activityId, "陈禾", org.student, "MANUAL", Timestamp.valueOf(LocalDateTime.of(2026, 11, 12, 9, 0)),org.id);
         call(org, "PUT", recordPath + "/submit", Map.of("version", 2, "minutes", 120), 200);
         call(org, "PUT", recordPath + "/review", Map.of("version", 0, "approved", true), 409);
         call(org, "PUT", recordPath + "/review", Map.of("version", 3, "approved", true), 200);
@@ -120,6 +131,81 @@ class ExtensionWorkspacesTest {
         toggle(org, "volunteer", true);
         assertThat(call(org, "GET", path + "/export", null, 200).get(0).path("serviceMinutes").asInt()).isEqualTo(120);
         assertThat(first(org, "/api/volunteer/activities").path("approvedMinutes").asInt()).isEqualTo(120);
+    }
+
+    @Test void externalReceiptRequiresOwnedEvidenceAndClosesOnlyYouthWork() throws Exception {
+        var org=register(List.of("youth","party"));
+        db.update("INSERT INTO youth_member(org_id,member_id,branch_id) VALUES(?,?,?)",org.id,org.member,org.branch);
+        long youth=db.queryForObject("SELECT id FROM youth_member WHERE org_id=?",Long.class,org.id);
+        call(org,"POST","/api/youth/cases",Map.of("kind","RECOMMENDATION","year",2026,
+                "youthMemberId",youth,"submission","材料"),200);
+        long id=first(org,"/api/youth/cases?kind=RECOMMENDATION").path("id").asLong();
+        String url="/api/youth/cases/"+id;
+        call(org,"PUT",url+"/review",Map.of("version",0,"approved",true,"decision","通过"),200);
+        assertThat(call(org,"GET","/api/notifications/pending",null,200).toString()).contains("YOUTH:"+id);
+        db.update("INSERT INTO file_record(org_id,filename,stored_name,path,uploader_id) SELECT org_id,'凭据','file','file',id FROM sys_user WHERE org_id=?",org.id);
+        long file=db.queryForObject("SELECT id FROM file_record WHERE org_id=?",Long.class,org.id);
+        call(org,"PUT",url+"/processing",Map.of("version",1,"reason","外部回执","result","EXTERNAL","fileId",file),200);
+        assertThat(call(org,"GET","/api/notifications/pending",null,200).toString()).doesNotContain("YOUTH:"+id);
+        assertThat(db.queryForObject("SELECT receipt_file_id FROM youth_case WHERE id=? AND party_member_id IS NULL",Long.class,id)).isEqualTo(file);
+        call(org,"PUT",url+"/processing",Map.of("version",2,"reason","重复","result","RETURN"),409);
+    }
+
+    @Test void turnoverKeepsHistoryAndRechecksEachDecision() throws Exception {
+        var org=register(List.of("youth"));
+        var foreign=register(List.of("youth"));
+        long session=db.queryForObject("SELECT id FROM member_session WHERE org_id=?",Long.class,org.id);
+        db.update("INSERT INTO member_session(org_id,name,is_current) VALUES(?,'下一届',0)",org.id);
+        for(String name:List.of("out","next")) {
+            db.update("""
+                INSERT INTO sys_user(org_id,username,real_name,password,role_id,dept_id,status,deleted)
+                SELECT u.org_id,?,?,u.password,r.id,?,1,0 FROM sys_user u
+                JOIN sys_role r ON r.org_id=u.org_id AND r.code='ORG_LEADER'
+                JOIN organization o ON o.id=u.org_id AND o.owner_user_id=u.id WHERE o.id=?
+                """,name+org.student,name,org.branch,org.id);
+        }
+        long from=db.queryForObject("SELECT id FROM sys_user WHERE username=?",Long.class,"out"+org.student);
+        long to=db.queryForObject("SELECT id FROM sys_user WHERE username=?",Long.class,"next"+org.student);
+        String token=call(null,"POST","/api/auth/login",Map.of("username","next"+org.student,"password","test-password"),200).path("token").asText();
+        var recipient=new Org(org.id,org.branch,org.member,org.student,token);
+        String old=call(null,"POST","/api/auth/login",Map.of("username","out"+org.student,"password","test-password"),200).path("token").asText();
+        var outgoing=new Org(org.id,org.branch,org.member,org.student,old);
+        db.update("INSERT INTO activity(org_id,name,status,created_by,deleted) VALUES(?,'换届演练','EXECUTING',?,0)",org.id,from);
+        long activity=db.queryForObject("SELECT id FROM activity WHERE org_id=? AND name='换届演练'",Long.class,org.id);
+        for(String name:List.of("A","B","历史")) {
+            db.update("""
+                INSERT INTO task(org_id,activity_id,name,dept_id,assignee_user_id,progress,status,deleted,revision)
+                VALUES(?,?,?,?,?,?,?,0,0)
+                """,org.id,activity,name,org.branch,from,name.equals("历史")?100:0,name.equals("历史")?"DONE":"TODO");
+        }
+        String change="/api/users/status-changes",pending="/api/notifications/pending";
+        assertThat(call(org,"POST",change,Map.of("userIds",List.of(from),"status",0,"emergency",false),200).toString()).contains("FAILED");
+        assertThat(call(org,"POST",change,Map.of("userIds",List.of(from),"status",0,"emergency",true),200).toString()).contains("UPDATED");
+        call(outgoing,"GET",pending,null,401);
+        assertThat(call(org,"GET",pending,null,200).path("counts").path("ORPHAN").asInt()).isEqualTo(2);
+        assertThat(call(foreign,"GET",pending,null,200).toString()).doesNotContain("ORPHAN:TASK");
+        var request=new java.util.HashMap<String,Object>(Map.of("fromUserId",from,"toUserId",to,"sessionId",session));
+        var preview=call(org,"POST","/api/handovers/preview",request,200);
+        assertThat(preview.path("items")).hasSize(2);
+        request.put("baseline",preview.path("baseline").asText());
+        request.put("operationId",UUID.randomUUID().toString());
+        long batch=call(org,"POST","/api/handovers",request,200).asLong();
+        var items=call(recipient,"GET","/api/handovers",null,200);
+        assertThat(items).hasSize(2);
+        String path="/api/handovers/"+batch+"/items/";
+        var accept=Map.of("accept",true,"reason","核对完成");
+        call(recipient,"POST",path+items.get(0).path("id").asLong()+"/decisions",accept,200);
+        db.update("UPDATE sys_user SET role_id=(SELECT id FROM sys_role WHERE org_id=? AND code='STAFF') WHERE id=?",org.id,to);
+        String remaining=path+items.get(1).path("id").asLong()+"/decisions";
+        call(recipient,"POST",remaining,accept,403);
+        assertThat(call(recipient,"GET",pending,null,200).toString()).doesNotContain("HANDOVER:");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM task WHERE org_id=? AND assignee_user_id=?",Long.class,org.id,to)).isOne();
+        db.update("UPDATE sys_user SET role_id=(SELECT id FROM sys_role WHERE org_id=? AND code='ORG_LEADER') WHERE id=?",org.id,to);
+        call(recipient,"POST",remaining,accept,200);
+        assertThat(call(org,"GET",pending,null,200).toString()).doesNotContain("ORPHAN:TASK");
+        assertThat(db.queryForObject("SELECT status FROM handover_batch WHERE id=?",String.class,batch)).isEqualTo("CLOSED");
+        assertThat(db.queryForObject("SELECT assignee_user_id FROM task WHERE org_id=? AND name='历史'",Long.class,org.id)).isEqualTo(from);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM org_role_delegation WHERE user_id=?",Long.class,to)).isZero();
     }
 
     private Org register(List<String> packs) throws Exception {

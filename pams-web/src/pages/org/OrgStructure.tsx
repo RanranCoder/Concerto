@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Alert, App, Button, Empty, Input, Select, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Empty, Input, Spin, Table, Tag } from 'antd'
 import { ApartmentOutlined, FolderOutlined, PlusOutlined, RightOutlined, SearchOutlined, TeamOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { assignableRoles } from '@/api/permission'
-import { createInvitation, deleteUnit, getCurrentOrg, getOrgStructure, type OrgAccount, type OrgInfo, type OrgInvitation, type OrgStructureData, type OrgUnitNode } from '@/api/org'
+import { deleteUnit, getCurrentOrg, getOrgStructure, type OrgAccount, type OrgInfo, type OrgStructureData, type OrgUnitNode } from '@/api/org'
 import PageHeader from '@/components/glass/PageHeader'
 import FormSurface from '@/components/form/FormSurface'
 import LoginOrganization from '@/components/auth/LoginOrganization'
@@ -26,7 +25,7 @@ export default function OrgStructure() {
   const { message, modal } = App.useApp()
   const user = useAuthStore(s => s.user)
   const has = (code: string) => user?.permissions?.includes(code) ?? false
-  const canStructure = has('org:structure:manage'), canProfile = has('org:manage'), canInvite = has('org:invite')
+  const canStructure = has('org:structure:manage'), canProfile = has('org:manage')
   const location = useLocation()
   const [params, setParams] = useSearchParams()
   const selectedId = Number(params.get('unit')) || 0
@@ -40,10 +39,7 @@ export default function OrgStructure() {
   const [deleting, setDeleting] = useState(false), [deleteError, setDeleteError] = useState('')
   const deleteBusy = useRef(false)
   const [profileOpen, setProfileOpen] = useState(false), [previewOpen, setPreviewOpen] = useState(false), [entryOpen, setEntryOpen] = useState(false)
-  const [inviteOpen, setInviteOpen] = useState(false), [roles, setRoles] = useState<{ value: string; label: string }[]>([]), [role, setRole] = useState<string>()
-  const [roleError, setRoleError] = useState(''), [roleLoading, setRoleLoading] = useState(false), [ttl, setTtl] = useState(72)
-  const [invitation, setInvitation] = useState<OrgInvitation | null>(null), [inviting, setInviting] = useState(false)
-  const inviteBusy = useRef(false), version = useRef(0)
+  const version = useRef(0)
   const primary = useOrgStore(s => s.primaryColor)
   const load = useCallback(async () => {
     const request = ++version.current
@@ -91,19 +87,6 @@ export default function OrgStructure() {
       select(deletingNode.parentId ?? 0); setDeletingNode(null); await load(); message.success('节点已删除')
     } catch (err) { setDeleteError(orgError(err, '删除失败，请检查关联记录后重试。')) }
     finally { deleteBusy.current = false; setDeleting(false) }
-  }
-  async function loadRoles() {
-    setRoleLoading(true); setRoleError('')
-    try { const values = await assignableRoles(); setRoles(values.map(r => ({ value: r.code, label: r.name }))); setRole(current => values.some(r => r.code === current) ? current : values[0]?.code) }
-    catch (err) { setRoles([]); setRole(undefined); setRoleError(orgError(err, '可分配角色加载失败，请重试。')) }
-    finally { setRoleLoading(false) }
-  }
-  async function invite() {
-    if (!role || inviteBusy.current) return
-    inviteBusy.current = true; setInviting(true)
-    try { setInvitation(await createInvitation({ roleCode: role, orgUnitId: currentId || undefined, ttlHours: ttl })) }
-    catch { /* centralized request feedback; preserve inputs */ }
-    finally { inviteBusy.current = false; setInviting(false) }
   }
   function tree(nodes: OrgUnitNode[]) {
     return <ul>{nodes.map(node => {
@@ -178,14 +161,6 @@ export default function OrgStructure() {
     <FormSurface open={entryOpen} title="成员与账号" onCancel={() => setEntryOpen(false)} footer={<Button onClick={() => setEntryOpen(false)}>完成查看</Button>}>
       <p className="org-form-hint">当前组织：{shortName}{selected ? ` / ${selected.name}` : ''}</p><div className="org-entry"><h3>花名册与届别</h3><p>维护成员名册、届别和任职记录；可从花名册批量开户。</p>{has('member:view') && <Link to={memberUrl}>打开成员管理</Link>}</div>
       <div className="org-entry"><h3>账号归属与权限</h3><p>已开户成员在用户管理调整所属节点与主角色，管理员身份在权限管理中维护。</p>{has('user:view') && <Link to={userUrl}>打开用户管理</Link>}{has('role:view') && <Link to="/admin/permissions">打开权限管理</Link>}</div>
-      {canInvite && <Button onClick={() => { setEntryOpen(false); setInvitation(null); setInviteOpen(true); void loadRoles() }}>查看邀请码</Button>}
-    </FormSurface>
-    <FormSurface open={inviteOpen} title="邀请码" description={`预设部门：${selected?.name || '暂不分配'}`} onCancel={inviting ? undefined : () => setInviteOpen(false)} closable={!inviting} keyboard={!inviting}
-      footer={<><Button disabled={inviting} onClick={() => setInviteOpen(false)}>关闭</Button><Button type="primary" disabled={!role || roleLoading || !!invitation} loading={inviting} onClick={invite}>生成邀请码</Button></>}>
-      <Alert type="info" showIcon message="当前仅支持生成邀请码，尚未开放兑换入组入口。邀请码不能直接用于注册或登录。" />
-      {roleError && <Alert type="error" message={roleError} action={<Button onClick={loadRoles}>重试</Button>} />}
-      <div className="org-invite-fields"><label>可分配角色<Select aria-label="可分配角色" value={role} options={roles} loading={roleLoading} disabled={inviting || !!invitation} onChange={setRole} placeholder="暂无可分配角色" /></label><label>有效期<Select aria-label="邀请有效期" value={ttl} options={[{value:24,label:'24 小时'},{value:72,label:'72 小时'},{value:168,label:'7 天'}]} disabled={inviting || !!invitation} onChange={setTtl} /></label></div>
-      {invitation && <div className="org-invitation-result"><Typography.Paragraph copyable>{invitation.code}</Typography.Paragraph><p>到期时间：{invitation.expireAt?.replace('T', ' ') || '未设置'}</p></div>}
     </FormSurface>
     <FormSurface open={previewOpen} title="登录页预览" description="此处仅预览组织展示，实际归属由账号决定。" width={600} onCancel={() => setPreviewOpen(false)} footer={<Button onClick={() => setPreviewOpen(false)}>完成预览</Button>}>
       {org && <div className="org-login-preview" style={{'--auth-brand': primary} as CSSProperties}><BrandIdentity /><h2>欢迎回来</h2><p>登录协奏，继续你的组织工作。</p><LoginOrganization selected={org} /><p className="org-form-hint">账号由组织管理员分配，登录后自动进入所属组织。</p><Link to="/login" target="_blank" rel="noreferrer">打开登录页</Link></div>}

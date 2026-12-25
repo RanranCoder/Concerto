@@ -27,11 +27,11 @@ type Member = { id: number; memberId: number; memberName: string; studentNo?: st
 type Life = { id: number; activityId: number; activityName: string; activityDeleted: number; branchId: number; branchName?: string;
   kind: keyof typeof LIFE; agenda: string; minutes?: string; startDate?: string; archivedAt?: string; version: number }
 type YouthCase = { id: number; youthMemberId: number; memberName: string; branchName?: string; yearNo: number; kind: Kind;
-  submission: string; criteria?: string; status: keyof typeof STATES; decision?: string; reviewedAt?: string; receivedAt?: string; version: number }
+  processingResult?: string; processingReason?: string; receiptFileId?: number; submission: string; criteria?: string; status: keyof typeof STATES; decision?: string; reviewedAt?: string; receivedAt?: string; version: number }
 type Overview = { branches: { id: number; name: string; memberCount: number }[]; pendingReviews: number; pendingMinutes: number;
   recentLife: { id: number; name: string; kind: keyof typeof LIFE; startDate?: string; archivedAt?: string }[] }
 type Editor = { type: 'member'; row?: Member } | { type: 'life'; row?: Life } | { type: 'case'; kind: Kind; row?: YouthCase }
-  | { type: 'review'; row: YouthCase; approved: boolean } | { type: 'receive'; row: YouthCase }
+  | { type: 'review'; row: YouthCase; approved: boolean } | { type: 'process'; row: YouthCase } | { type: 'receive'; row: YouthCase }
   | { type: 'archiveLife'; row: Life } | { type: 'archiveCase'; row: YouthCase }
   | { type: 'history'; row: Member } | { type: 'readLife'; row: Life } | { type: 'readCase'; row: YouthCase }
 
@@ -94,8 +94,10 @@ function YouthList({ tab, revision, onEdit, canManage, canReview, canReceive, ca
 }) {
   const [page, setPage] = useState(1)
   const [exportError, setExportError] = useState('')
+  const [params] = useSearchParams()
+  const focus = Number(params.get('case'))
   const kind = tab as Kind
-  const endpoint = tab === 'members' || tab === 'life' ? `/youth/${tab}` : `/youth/cases?kind=${kind}`
+  const endpoint = tab === 'members' || tab === 'life' ? `/youth/${tab}` : `/youth/cases?kind=${kind}` + (focus ? '&caseId='+focus : '')
   const query = usePackQuery<PageResult<Member | Life | YouthCase>>(endpoint, page, undefined, revision)
   const title = tab === 'members' ? '团员档案' : tab === 'life' ? '组织生活记录' : CASE_NAMES[kind]
   const add = tab === 'members' ? '关联成员' : tab === 'life' ? '开展组织生活' : kind === 'EVALUATION' ? '提交评议' : '发起推优'
@@ -112,6 +114,7 @@ function YouthList({ tab, revision, onEdit, canManage, canReview, canReceive, ca
   return <Panel title={title} extra={canManage && tab !== 'life' && <Button type="primary" onClick={() => onEdit(
     tab === 'members' ? { type: 'member' } : { type: 'case', kind },
   )}>{add}</Button>}>
+    {!!focus && <Link to={'/youth?tab='+kind}>查看全部记录</Link>}
     {exportError && <p className="pack-error" role="alert">{exportError}</p>}
     <RecordList result={query.data} error={query.error} reload={query.reload} page={page} onPage={setPage}
       empty={`暂无${title}`} render={row => {
@@ -131,7 +134,9 @@ function YouthList({ tab, revision, onEdit, canManage, canReview, canReceive, ca
               <Button onClick={() => onEdit({ type: 'review', row, approved: false })}>退回</Button></>}
             {row.status === 'RETURNED' && canManage && <Button onClick={() => onEdit({ type: 'case', kind, row })}>修改并重提</Button>}
             {row.status === 'APPROVED' && kind === 'EVALUATION' && canReview && <Button onClick={() => onEdit({ type: 'archiveCase', row })}>年度归档</Button>}
-            {row.status === 'APPROVED' && kind === 'RECOMMENDATION' && canReceive && <Button onClick={() => onEdit({ type: 'receive', row })}>党务接收</Button>}
+            {row.status === 'APPROVED' && kind === 'RECOMMENDATION' && row.processingResult !== 'EXTERNAL' && canReview && <Button onClick={() => onEdit({ type: 'process', row })}>异常处理</Button>}
+            {row.processingReason && <span>{row.processingResult === 'EXTERNAL' ? '外部办结 · 回执 #' + row.receiptFileId : row.processingResult === 'VERIFY' ? '待核验' : '办理记录'} · {row.processingReason}</span>}
+            {row.status === 'APPROVED' && kind === 'RECOMMENDATION' && row.processingResult !== 'EXTERNAL' && canReceive && <Button onClick={() => onEdit({ type: 'receive', row })}>党务接收</Button>}
             {['APPROVED', 'RECEIVED'].includes(row.status) && kind === 'RECOMMENDATION' && canReview && <Button onClick={() => void exportCase(row.id)}>导出材料</Button>}
           </div></>
       }} />
@@ -192,6 +197,7 @@ function YouthForm({ editor, close, saved, canCreateActivity }: {
       case 'case': await post('/youth/cases', { ...values, kind: editor.kind,
         ...(editor.row ? { youthMemberId: editor.row.youthMemberId, year: editor.row.yearNo, version: editor.row.version } : {}) }); break
       case 'review': await put(`/youth/cases/${editor.row.id}/review`, { ...values, version: editor.row.version, approved: editor.approved }); break
+      case 'process': await put(`/youth/cases/${editor.row.id}/processing`, { ...values, version: editor.row.version }); break
       case 'receive': await put(`/youth/cases/${editor.row.id}/receive`, { ...values, version: editor.row.version }); break
       case 'archiveLife': await put(`/youth/life/${editor.row.id}/archive`, { version: editor.row.version }); break
       case 'archiveCase': await put(`/youth/cases/${editor.row.id}/archive`, { version: editor.row.version }); break
@@ -251,6 +257,18 @@ function YouthForm({ editor, close, saved, canCreateActivity }: {
       fields = <><p>{editor.row.memberName} · {editor.row.yearNo} 年</p><p className="pack-note">{editor.row.submission}</p>
         {editor.row.criteria && <p className="pack-note">评议依据：{editor.row.criteria}</p>}
         <Form.Item name="decision" label="审核意见" rules={needed('请填写审核意见')}><Input.TextArea rows={4} maxLength={4000} /></Form.Item></>
+      break
+    case 'process':
+      title = '办理推优 · ' + editor.row.memberName
+      action = '登记结果'
+      fields = <>
+        <Form.Item name="result" label="办理结果" rules={needed('请选择结果')}>
+          <Select options={[{value:'VERIFY',label:'待核验'},{value:'RETURN',label:'退回补充'},{value:'EXTERNAL',label:'外部办结'}]} />
+        </Form.Item>
+        <Form.Item name="reason" label="办理原因" rules={needed('请填写原因')}><Input.TextArea maxLength={500} /></Form.Item>
+        <Form.Item noStyle shouldUpdate>{f => f.getFieldValue('result') === 'EXTERNAL' &&
+          <Form.Item name="fileId" label="本人上传的回执文件编号" rules={needed('请提供回执')}><InputNumber min={1} precision={0} /></Form.Item>}</Form.Item>
+      </>
       break
     case 'receive':
       title = '接收推优材料'

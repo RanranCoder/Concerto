@@ -3,6 +3,7 @@ import { Alert, App, Avatar, Button, Checkbox, Empty, Input, Select, Space, Tabs
 import type { TableColumnsType } from 'antd'
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import Reconciliation from '../member/Reconciliation'
 import PageHeader from '@/components/glass/PageHeader'
 import FormSurface from '@/components/form/FormSurface'
 import MemberAccountImport from '@/components/records/MemberAccountImport'
@@ -30,6 +31,7 @@ export default function UserList() {
   const [data, setData] = useState<UserVO[]>([]), [total, setTotal] = useState(0), [summary, setSummary] = useState<UserSummary>()
   const [loading, setLoading] = useState(true), [summaryLoading, setSummaryLoading] = useState(true), [error, setError] = useState(''), [summaryError, setSummaryError] = useState('')
   const [selected, setSelected] = useState<UserVO[]>([]), [editing, setEditing] = useState<{user?: UserVO}>(), [detail, setDetail] = useState<UserVO>()
+  const [emergency,setEmergency] = useState(false)
   const [statusChange, setStatusChange] = useState<{users: UserVO[]; status: number}>(), [results, setResults] = useState<UserStatusResult[]>()
   const [deleting, setDeleting] = useState<UserVO>(), [confirmation, setConfirmation] = useState(''), [operationError, setOperationError] = useState(''), [busy, setBusy] = useState(false)
   const running = useRef(false)
@@ -55,11 +57,11 @@ export default function UserList() {
   const editable = (user: UserVO) => mutable(user) && canAssign && !user.pendingActivation
   const selectable = (user: UserVO) => mutable(user) && !user.pendingActivation
   const selectRows = (next: UserVO[]) => {if (next.length > 100) return void message.warning('每次最多选择 100 个账号'); setSelected(next)}
-  const requestStatus = (users: UserVO[], status: number) => {setStatusChange({users, status}); setResults(undefined); setOperationError('')}
+  const requestStatus = (users: UserVO[], status: number) => {setEmergency(false); setStatusChange({users, status}); setResults(undefined); setOperationError('')}
   const applyStatus = async () => {
     if (!statusChange || running.current) return
     running.current = true; setBusy(true); setOperationError('')
-    try {const result = await changeUserStatuses(statusChange.users.map(u => u.id), statusChange.status); setResults(result); setSelected(selected.filter(u => result.some(r => r.id === u.id && r.status === 'FAILED'))); reload()}
+    try {const result = await changeUserStatuses(statusChange.users.map(u => u.id), statusChange.status, statusChange.status === 0 ? emergency : undefined); setResults(result); setSelected(selected.filter(u => result.some(r => r.id === u.id && r.status === 'FAILED'))); reload()}
     catch (err) {setOperationError(errorText(err, '账号状态修改失败，请重试。'))} finally {running.current = false; setBusy(false)}
   }
   const remove = async () => {
@@ -70,7 +72,7 @@ export default function UserList() {
   }
   const reset = () => {setKeyword(''); setSearch(''); setDept(undefined); setRoleId(undefined); setAccountStatus(undefined); setManagementSource(undefined); setSelected([]); setPaging(p => ({...p, page: 1}))}
   const name = (user: UserVO) => <div className="admin-user-name"><Avatar>{user.realName?.slice(0, 1) || '?'}</Avatar><div><button className="admin-text-button" onClick={() => setDetail(user)}>{user.realName || user.username}</button>{user.id === currentUser?.id && <StatusTag>当前账号</StatusTag>}<small>{user.username}</small></div></div>
-  const actions = (user: UserVO) => <Space size={4}><Button type="link" onClick={() => setDetail(user)}>查看</Button>{canManage && <Button type="link" disabled={!editable(user)} title={user.pendingActivation ? '待设密账号请在开户流程中维护' : !editable(user) ? '当前账号无权编辑此用户' : undefined} onClick={() => setEditing({user})}>编辑</Button>}</Space>
+  const actions = (user: UserVO) => <Space size={4}><Button type="link" onClick={() => setDetail(user)}>查看</Button>{caps.includes('org:manage') && <Button type="link" onClick={() => navigate('/handovers?from='+user.id)}>交接</Button>}{canManage && <Button type="link" disabled={!editable(user)} title={user.pendingActivation ? '待设密账号请在开户流程中维护' : !editable(user) ? '当前账号无权编辑此用户' : undefined} onClick={() => setEditing({user})}>编辑</Button>}</Space>
   const columns: TableColumnsType<UserVO> = [
     {title: '用户 / 登录账号', key: 'name', width: 220, render: (_, user) => name(user)}, {title: '所属部门', dataIndex: 'deptName', render: value => value || '未分配部门'},
     {title: '业务主角色', dataIndex: 'roleName', render: value => <StatusTag tone="brand">{value || '未分配角色'}</StatusTag>},
@@ -83,7 +85,7 @@ export default function UserList() {
       label: '账号与权限说明',
       text: '业务权限由主角色决定。所有者和管理员身份单独授予。',
     }} extra={<>
-      <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={reload} loading={loading}>刷新</Button>{caps.includes('role:view') && <Button onClick={() => navigate('/admin/permissions')}>角色与权限</Button>}
+      <Reconciliation /><Button icon={<ReloadOutlined aria-hidden="true" />} onClick={reload} loading={loading}>刷新</Button>{caps.includes('role:view') && <Button onClick={() => navigate('/admin/permissions')}>角色与权限</Button>}
       {canManage && <MemberAccountImport onCreated={reload} />}{canManage && canAssign && <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setEditing({})}>新增用户</Button>}
     </>} />
     {(summaryError || metaError) && <LoadError message={[summaryError, metaError].filter(Boolean).join(' ')} retry={reload} />}
@@ -105,7 +107,7 @@ export default function UserList() {
     <FormSurface title={results ? '账号状态处理结果' : statusChange?.status === 1 ? '启用账号' : '停用账号'} open={!!statusChange} onCancel={() => {if (!busy) {setStatusChange(undefined); setResults(undefined)}}} closable={!busy} keyboard={!busy} footer={results ? <Button type="primary" onClick={() => {setStatusChange(undefined); setResults(undefined)}}>完成</Button> : <Space><Button disabled={busy} onClick={() => setStatusChange(undefined)}>取消</Button><Button type="primary" danger={statusChange?.status === 0} loading={busy} onClick={applyStatus}>确认{statusChange?.status === 1 ? '启用' : '停用'}</Button></Space>}>
       {operationError && <Alert type="error" showIcon message={operationError} className="admin-form-error" />}
       {results ? <><p className="admin-note">更新 {results.filter(r => r.status === 'UPDATED').length} 个，无需修改 {results.filter(r => r.status === 'UNCHANGED').length} 个，失败 {results.filter(r => r.status === 'FAILED').length} 个。</p><ul className="admin-result-list">{results.map(result => <li key={result.id}><strong>{statusChange?.users.find(u => u.id === result.id)?.realName || result.id}</strong><span className={result.status === 'FAILED' ? 'admin-error-text' : ''}>{result.message}</span></li>)}</ul></>
-        : <><p>将对 {statusChange?.users.length} 个账号生效。</p><ul className="admin-result-list">{statusChange?.users.map(user => <li key={user.id}><strong>{user.realName}</strong><small>{user.username}</small></li>)}</ul><Alert type="warning" showIcon message={statusChange?.status === 0 ? '停用后无法登录。历史业务和成员档案保留。' : '启用后恢复登录，业务权限由当前主角色决定。'} /></>}
+        : <><p>将对 {statusChange?.users.length} 个账号生效。</p><ul className="admin-result-list">{statusChange?.users.map(user => <li key={user.id}><strong>{user.realName}</strong><small>{user.username}</small></li>)}</ul>{statusChange?.status===0 && <Checkbox checked={emergency} onChange={e=>setEmergency(e.target.checked)}>紧急停用，立即阻止登录</Checkbox>}<Alert type="warning" showIcon message={statusChange?.status === 0 ? '紧急停用立即生效，未结责任进入管理队列。普通离任请先完成交接。历史档案保留。' : '启用后恢复登录，业务权限由当前主角色决定。'} /></>}
     </FormSurface>
     <FormSurface title="删除账号" open={!!deleting} onCancel={() => {if (!busy) setDeleting(undefined)}} closable={!busy} keyboard={!busy} onOk={remove} okText="删除账号" confirmLoading={busy} okButtonProps={{danger: true, disabled: confirmation !== deleting?.username}} cancelButtonProps={{disabled: busy}}>
       {operationError && <Alert type="error" message={operationError} className="admin-form-error" />}

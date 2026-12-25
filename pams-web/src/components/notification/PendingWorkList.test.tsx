@@ -6,6 +6,9 @@ vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('antd', () => ({
   Button: ({ children, onClick }: { children: ReactNode; onClick?: () => void }) => <button onClick={onClick}>{children}</button>,
   Empty: ({ description }: { description: string }) => <div>{description}</div>,
+  Space: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  Select: ({ onChange }: { onChange:(value:string)=>void }) => <button onClick={()=>onChange('AVAILABLE')}>可接办</button>,
+  Checkbox: ({ onChange }: { onChange:(value:{target:{checked:boolean}})=>void }) => <button onClick={()=>onChange({target:{checked:true}})}>仅逾期</button>,
   Spin: () => <div>加载中</div>,
   Alert: ({ message, action }: { message: string; action: ReactNode }) => <div>{message}{action}</div>,
 }))
@@ -24,6 +27,16 @@ beforeEach(() => {
   host = document.createElement('div'); root = createRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); vi.useRealTimers() })
+it('filters current work by queue and deadline', async () => {
+  vi.mocked(getPendingWork).mockResolvedValue({...summary,total:2,items:[...summary.items,
+    {...summary.items[0],key:'YOUTH:2',queue:'AVAILABLE',title:'推优待办'}]})
+  await act(async () => root.render(<PendingWorkList />))
+  await act(async () => host.querySelectorAll('button')[0].click())
+  expect(host.textContent).not.toContain('我的审核')
+  expect(host.textContent).toContain('推优待办')
+  await act(async () => host.querySelectorAll('button')[1].click())
+  expect(host.textContent).toContain('暂无待处理事项')
+})
 it('refreshes from the shared invalidation signal', async () => {
   vi.mocked(getPendingWork).mockResolvedValue(summary)
   await act(async () => root.render(<PendingWorkList />))

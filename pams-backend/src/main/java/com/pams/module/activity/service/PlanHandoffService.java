@@ -80,6 +80,11 @@ public class PlanHandoffService {
         long org = actorOrg(actor);
         organizations.findForUpdate(org).orElseThrow(() -> new BizException(403, "组织不可用"));
         requireManager(actor, org);
+        transferAuthorized(activityId,request,actor,org,null);
+    }
+
+    // Called under the organization lock after checking the initiating manager and the accepting user.
+    void transferAuthorized(Long activityId, Request request, ToolContext actor, long org, Long expectedOwner) {
         // The activity lock also serializes edits, version creation, submissions and review decisions.
         var activity = activities.lockById(activityId).filter(row -> row.getCancelledAt()==null && row.getStatus()!=com.pams.module.activity.entity.ActivityStatus.ARCHIVED && Objects.equals(row.getOrgId(), org))
                 .orElseThrow(() -> new BizException(2001, "活动不存在"));
@@ -91,6 +96,7 @@ public class PlanHandoffService {
             throw new BizException(409, "策划书或负责人已变化，请重新打开交接");
         }
         Long oldManager = access.owner(current);
+        if (expectedOwner!=null && !expectedOwner.equals(oldManager)) throw new BizException(409,"负责人已变化");
         var recipient = users.findById(request.recipientId())
                 .filter(user -> eligible(user, org, current, oldManager))
                 .orElseThrow(() -> new BizException(403, "请选择本组织具备策划权限的有效接收人"));

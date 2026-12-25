@@ -1,6 +1,7 @@
 package com.pams.module.notification.service;
 
 import com.pams.common.BizException;
+import com.pams.module.activity.service.HandoverService;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.permission.service.TenantAuthorizationService;
 import java.sql.*;
@@ -16,7 +17,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class PendingWorkService {
   public static final ZoneId ZONE=com.pams.common.BusinessTime.ZONE;
   public record Item(String key,String type,String entityType,long entityId,Long activityId,String title,
-                     String action,LocalDateTime dueAt,boolean overdue,Integer progress,String assignee) {}
+                     String action,LocalDateTime dueAt,boolean overdue,Integer progress,String assignee,
+                     String queue,Long ownerId,String link) {
+    Item(String key,String type,String entity,long id,Long activity,String title,String action,
+         LocalDateTime due,boolean overdue,Integer progress,String assignee) {
+      this(key,type,entity,id,activity,title,action,due,overdue,progress,assignee,"MINE",null,null);
+    }
+    Item assigned(long uid) {
+      boolean shared=type.equals("ARTICLE_REVIEW") || action.equals("验收交付");
+      String category=key.startsWith("DEFERRED:")?"UNASSIGNED":shared?"AVAILABLE":queue;
+      return new Item(key,type,entityType,entityId,activityId,title,action,dueAt,overdue,progress,assignee,
+          category,"MINE".equals(category)?uid:null,link);
+    }
+  }
   public record Summary(int total,long overdue,Map<String,Long> counts,List<Item> items) {}
   private final JdbcTemplate db;
   private final TenantAuthorizationService auth;
@@ -31,13 +44,13 @@ public class PendingWorkService {
     java.util.function.Predicate<String> can=p->ctx.hasPermission(p) && live.contains(p);
     List<Item> items=new ArrayList<>();
     if(can.test("activity:view") && can.test("activity:transition")) items.addAll(db.query("""
-      SELECT e.id,e.activity_id,e.source_type,e.status,a.name FROM activity_exception e
+      SELECT e.id,e.activity_id,e.source_type,e.status,a.name,e.owner_id FROM activity_exception e
       JOIN activity a ON a.id=e.activity_id AND a.org_id=e.org_id
       WHERE e.org_id=? AND a.deleted=0 AND a.status='ARCHIVED' AND e.status IN ('OPEN','TRANSFERRED')
         AND (e.owner_id=? OR (e.owner_id IS NULL AND e.status='OPEN'))
       """,(r,n)->new Item("EXCEPTION:"+r.getLong("id"),"ARCHIVE_REVIEW","ACTIVITY",r.getLong("activity_id"),
           r.getLong("activity_id"),r.getString("name"),"SHIFT".equals(r.getString("source_type"))?"核实归档班次":"跟进归档任务",
-          null,false,null,null),org,uid));
+          null,false,null,null,r.getObject("owner_id")==null?"UNASSIGNED":"MINE",null,null),org,uid));
     if(can.test("activity:view") && can.test("activity:transition") && can.test("article:manage")) {
       var deferred=db.queryForList("""
           SELECT c.id,c.activity_id,c.owner_id,c.due_at,a.name FROM activity_closure_item c
@@ -84,12 +97,103 @@ public class PendingWorkService {
         return new Item("SCHEDULE:"+r.getLong("id"),"SCHEDULE","SCHEDULE",r.getLong("id"),r.getObject("activity_id",Long.class),
           "值班安排 · "+date+" "+Objects.toString(r.getString("location"),"地点待定"),"查看排班",start==null?null:date.atTime(start),false,null,null);
       },org,uid).stream().filter(Objects::nonNull).toList());
-    if(can.test("notice:view"))items.addAll(db.query("SELECT a.id,a.title FROM announcement a JOIN announcement_receipt r ON r.announcement_id=a.id AND r.org_id=a.org_id AND r.version=a.confirmation_version WHERE a.org_id=? AND a.deleted=0 AND a.require_confirmation=TRUE AND r.user_id=? AND r.confirmed_at IS NULL",
+    if(can.test("notice:view"))items.addAll(db.query("SELECT a.id,a.title FROM announcement a JOIN announcement_receipt r ON r.announcement_id=a.id AND r.org_id=a.org_id AND r.version=a.confirmation_version WHERE a.org_id=? AND a.deleted=0 AND a.require_confirmation=TRUE AND r.user_id=? AND r.confirmed_at IS NULL AND r.invalid_reason IS NULL",
       (r,n)->new Item("ANNOUNCEMENT:"+r.getLong("id"),"ANNOUNCEMENT_CONFIRM","ANNOUNCEMENT",r.getLong("id"),null,r.getString("title"),"确认公告",null,false,null,null),org,uid));
+    boolean manager=ctx.hasPermission("org:manage") && auth.capabilities(uid).contains("org:manage");
+    var rights=new HashSet<>(live);
+    rights.removeIf(p->!ctx.hasPermission(p));
+    var sources=new HashMap<Long,List<HandoverService.Duty>>();
+    for(var row:db.queryForList("""
+        SELECT i.*,b.from_user_id,b.actor_id FROM handover_item i JOIN handover_batch b
+          ON b.org_id=i.org_id AND b.id=i.batch_id
+        WHERE i.org_id=? AND i.to_user_id=? AND i.status='PENDING'
+        """,org,uid)) {
+      long from=(long)row.get("from_user_id"),id=(long)row.get("id");
+      var source=sources.computeIfAbsent(from,key->HandoverService.scan(db,org,key));
+      for(var d:source) if(d.type().equals(row.get("object_type")) && Objects.equals(d.id(),row.get("object_id"))
+          && Objects.equals(d.revision(),row.get("source_revision")) && HandoverService.eligible(db,org,d,uid,rights)
+          && auth.capabilities((long)row.get("actor_id")).contains("org:manage")) {
+        items.add(new Item("HANDOVER:"+id,"HANDOVER","HANDOVER",id,null,
+            "交接 · "+d.title(),"确认交接",null,false,null,null,"MINE",uid,"/handovers?item="+id));
+      }
+    }
+    if(manager) orphaned(items,org,now);
+    if(can.test("attendance:manage") && can.test("attendance:view")) items.addAll(db.query("""
+        SELECT a.id FROM attendance_appeal a WHERE a.org_id=? AND a.status='PENDING' AND a.actor_id<>?
+        AND NOT EXISTS (SELECT 1 FROM attendance_audit h WHERE h.org_id=a.org_id AND h.attendance_id=a.attendance_id
+          AND h.operator_id=? AND h.id=(SELECT MAX(z.id) FROM attendance_audit z
+          WHERE z.org_id=a.org_id AND z.attendance_id=a.attendance_id))
+        """,(r,n)->available("APPEAL",r.getLong(1),"复核考勤申诉","/routine/attendance?appeal="+r.getLong(1)),org,uid,uid));
+    if(can.test("activity:view") && can.test("activity:transition")) items.addAll(db.query("""
+        SELECT c.id,c.activity_id FROM activity_closure_item c JOIN activity a ON a.org_id=c.org_id AND a.id=c.activity_id
+        WHERE c.org_id=? AND c.status='OPEN' AND a.deleted=0 AND a.status='FINISHED' AND a.cancelled_at IS NULL
+        """,(r,n)->available("CLOSURE",r.getLong(1),"处理活动收尾","/activities/"+r.getLong(2)+"?tab=closure"),org));
+    boolean volunteer=auth.isPackEnabled(org,"volunteer"),youth=auth.isPackEnabled(org,"youth");
+    String volunteerSql="SELECT id,volunteer_activity_id FROM volunteer_record WHERE org_id=? AND (status='PENDING' OR review_required=true)";
+    if(volunteer && can.test("volunteer:view") && can.test("volunteer:review"))
+      items.addAll(db.query(volunteerSql,(r,n)->available("VOLUNTEER",r.getLong(1),"核验志愿记录",
+          "/volunteer/"+r.getLong(2)+"?record="+r.getLong(1)),org));
+    String youthSql="""
+        SELECT id,kind,status FROM youth_case WHERE org_id=? AND (status='PENDING' OR
+        (kind='RECOMMENDATION' AND status='APPROVED' AND COALESCE(processing_result,'')<>'EXTERNAL'))
+        """;
+    if(youth && can.test("youth:view")) {
+      boolean receive=can.test("party:manage") && auth.isPackEnabled(org,"party");
+      items.addAll(db.query(youthSql,(r,n)->{
+        boolean review="PENDING".equals(r.getString(3));
+        if(!can.test("youth:review") && (review || !receive)) return null;
+        return available("YOUTH",r.getLong(1),review?"审核团务材料":"办理推优接收",
+            "/youth?tab="+r.getString(2)+"&case="+r.getLong(1));
+      },org).stream().filter(Objects::nonNull).toList());
+    }
+    if(manager && !volunteer) disabled(items,org,"VOLUNTEER",volunteerSql);
+    if(manager && !youth) disabled(items,org,"YOUTH",youthSql);
+    var unique=new LinkedHashMap<String,Item>();
+    items.forEach(i->unique.putIfAbsent(i.key(),i.assigned(uid)));
+    items.clear();
+    items.addAll(unique.values());
     items.sort(Comparator.comparing(Item::overdue).reversed().thenComparing(Item::dueAt,Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Item::key));
     Map<String,Long> counts=new LinkedHashMap<>();items.forEach(i->counts.merge(i.type(),1L,Long::sum));
     return new Summary(items.size(),items.stream().filter(Item::overdue).count(),counts,List.copyOf(items));
   }
+  private Item available(String type,long id,String action,String link) {
+    return new Item(type+":"+id,type,type,id,null,action+" #"+id,action,null,false,null,null,"AVAILABLE",null,link);
+  }
+
+  private void disabled(List<Item> items,long org,String pack,String sql) {
+    long count=db.queryForObject("SELECT COUNT(*) FROM ("+sql+") pending",Long.class,org);
+    if(count>0) items.add(new Item("DISABLED:"+pack,"PACK_DISABLED","PACK",0,null,
+        (pack.equals("YOUTH")?"团务":"志愿")+"模块已关闭 · "+count+" 项待处置","检查模块",null,false,null,null,
+        "UNASSIGNED",null,"/admin/settings?section=extensions"));
+  }
+
+  // Rebuild from committed responsibilities on every refresh. A failed scan never blocks deactivation.
+  private void orphaned(List<Item> items,long org,LocalDateTime now) {
+    items.addAll(db.query("""
+        SELECT p.id,p.activity_id FROM activity_plan p JOIN activity_plan_review r ON r.plan_id=p.id
+        JOIN sys_user u ON u.org_id=p.org_id AND u.id=r.reviewer_id
+        JOIN activity a ON a.org_id=p.org_id AND a.id=p.activity_id
+        WHERE p.org_id=? AND p.status='PENDING' AND r.approved IS NULL AND (u.status=0 OR u.deleted<>0)
+          AND a.deleted=0 AND a.cancelled_at IS NULL AND a.status<>'ARCHIVED'
+          AND NOT EXISTS (SELECT 1 FROM activity_plan n WHERE n.org_id=p.org_id AND n.activity_id=p.activity_id AND n.version>p.version)
+        """,(r,n)->new Item("REVIEW_GAP:"+r.getLong(1),"ORPHAN","PLAN",r.getLong(1),r.getLong(2),
+        "策划审核人已停用","核对审核人",null,false,null,null,"UNASSIGNED",null,
+        "/activities/"+r.getLong(2)+"?tab=plan"),org));
+    for(var d:HandoverService.orphaned(db,org)) {
+        long from=d.ownerId();
+        items.add(new Item("ORPHAN:"+d.type()+":"+d.id(),"ORPHAN","HANDOVER",d.id(),null,
+            "停用账号 #"+from+" · "+d.type()+" #"+d.id(),"安排交接",null,false,null,null,
+            "UNASSIGNED",null,"/handovers?from="+from));
+    }
+    items.addAll(db.query("""
+        SELECT p.id,s.id FROM schedule_person p JOIN schedule s ON s.org_id=p.org_id AND s.id=p.schedule_id
+        JOIN sys_user u ON u.org_id=p.org_id AND u.id=p.user_id WHERE p.org_id=? AND (u.status=0 OR u.deleted<>0)
+        AND s.status='PUBLISHED' AND (s.schedule_date>? OR (s.schedule_date=? AND (s.end_time IS NULL OR s.end_time>?)))
+        """,(r,n)->new Item("SHIFT_GAP:"+r.getLong(1),"ORPHAN","SCHEDULE",r.getLong(2),null,
+        "停用账号仍有排班 #"+r.getLong(2),"核对排班",null,false,null,null,"UNASSIGNED",null,
+        "/routine/activity-schedules"),org,now.toLocalDate(),now.toLocalDate(),now.toLocalTime()));
+  }
+
   private void articleItems(List<Item> items,long org,long uid,String predicate,String type,String action,LocalDateTime now) {
     items.addAll(db.query("SELECT a.* FROM article a LEFT JOIN activity act ON act.id=a.activity_id AND act.org_id=a.org_id "
       +"WHERE a.org_id=? AND a.deleted=0 AND (act.id IS NULL OR (act.deleted=0 AND act.cancelled_at IS NULL AND (act.status<>'ARCHIVED' OR EXISTS(SELECT 1 FROM activity_closure_item c WHERE c.org_id=a.org_id AND c.activity_id=a.activity_id AND c.kind='ARTICLE' AND c.source_id=a.id AND c.status='DEFERRED')))) AND "+predicate,(r,n)->{

@@ -77,3 +77,37 @@ test('announcement reading and confirmation are separate, and pipeline failures 
   await page.screenshot({ path: path.join(evidence, 'operations-audit.png'), fullPage: true })
   expect(retried).toBe(true)
 })
+
+test('S4 公告仅催办本版有效且未确认的受众', async ({page}) => {
+  const user = {id:1,username:'operator',orgId:1,roleCode:'TEACHER',permissions:['notice:view','notice:manage'],managementCapabilities:[]}
+  await page.addInitScript(user=>localStorage.setItem('pams_token',JSON.stringify({state:{token:'s4',user},version:1})),user)
+  const summary = {version:2,total:3,confirmed:1,pending:1,invalid:1,items:[
+    {user_id:2,real_name:'已确认成员',confirmed_at:'2026-12-25'},
+    {user_id:3,real_name:'留任成员'},
+    {user_id:4,real_name:'离任成员',invalid_reason:'账号已失效'},
+  ],history:[]}
+  const sent:unknown[]=[]
+  await page.route('**/ws/**', route=>route.abort())
+  await page.route(url=>url.pathname.startsWith('/api/'),async route=>{
+    const path=new URL(route.request().url()).pathname
+    const ok=(data:unknown)=>route.fulfill({json:{code:200,data}})
+    if(path==='/api/auth/me') return ok(user)
+    if(path==='/api/orgs/current') return ok({id:1,name:'换届演练'})
+    if(path==='/api/announcements') return ok([{id:31,title:'换届安排',content:'请核对',publisherId:1,requireConfirmation:true,confirmationVersion:2}])
+    if(path.endsWith('/31/confirmation-summary')) return ok(summary)
+    if(path.endsWith('/31/reminders')) {
+      sent.push(route.request().postDataJSON())
+      return ok({...summary,history:[{round_no:1,user_id:3,actor_id:1,created_at:'2026-12-25'}]})
+    }
+    if(path==='/api/users') return ok({records:[]})
+    return ok([])
+  })
+  await page.goto('/archive/announcements?id=31')
+  await page.getByRole('button',{name:'查看确认统计'}).click()
+  await expect(page.getByRole('checkbox',{name:/已确认成员/})).toBeDisabled()
+  await expect(page.getByRole('checkbox',{name:/离任成员/})).toBeDisabled()
+  await page.getByRole('checkbox',{name:/留任成员/}).check()
+  await page.getByRole('button',{name:/催办所选 1 人/}).click()
+  await expect(page.getByText('催办记录（1）')).toBeVisible()
+  expect(sent).toEqual([{version:2,round:1,userIds:[3]}])
+})

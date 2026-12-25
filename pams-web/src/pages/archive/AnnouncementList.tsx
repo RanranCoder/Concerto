@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
+import ConfirmationSummary from './ConfirmationSummary'
 import FormSurface from '@/components/form/FormSurface'
 import { RecordsNav } from '@/components/records/RecordsLayout'
 import { useCallback, useEffect, useState } from 'react'
@@ -354,6 +355,7 @@ export default function AnnouncementList() {
       >
         {detail && (
           <>
+            {detail.requireConfirmation && hasPerm('notice:manage') && <ConfirmationSummary key={detail.id} id={detail.id} />}
             <div
               style={{
                 marginBottom: 12,

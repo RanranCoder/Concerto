@@ -51,6 +51,29 @@ public class MemberAccountImportService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    public List<Map<String,Object>> reconcile(Long sessionId) {
+        long org = authorization.verifyAccountImport().orgId();
+        verifySession(sessionId, org);
+        return db.queryForList("""
+            SELECT m.id,m.name,m.student_no,u.id AS user_id,u.username,
+              CASE WHEN l.id IS NULL AND u.id IS NOT NULL THEN '核对原账号'
+                   WHEN l.id IS NULL THEN '未开户'
+                   WHEN u.id IS NULL OR u.deleted<>0 OR u.student_no IS DISTINCT FROM m.student_no THEN '绑定异常'
+                   WHEN u.status=1 THEN '已激活'
+                   WHEN c.user_id IS NULL THEN '已停用'
+                   WHEN c.expires_at<CURRENT_TIMESTAMP THEN '凭证过期'
+                   ELSE '待激活' END AS state
+            FROM member m
+            LEFT JOIN member_account_link l ON l.org_id=m.org_id AND l.member_id=m.id AND l.valid_to IS NULL
+            LEFT JOIN sys_user u ON u.org_id=m.org_id AND (u.id=l.user_id OR
+              (l.id IS NULL AND m.student_no<>'' AND (u.student_no=m.student_no OR u.username=m.student_no)))
+            LEFT JOIN member_account_credential c ON c.org_id=u.org_id AND c.user_id=u.id
+              AND c.consumed_at IS NULL AND c.pending_password_hash=u.password
+            WHERE m.org_id=? AND m.session_id=? AND m.deleted=0 ORDER BY m.id,u.id
+            """,org,sessionId);
+    }
+
+    @Transactional
     public List<UnregisteredMemberVO> unregistered(Long sessionId) {
         var authority = authorization.verifyAccountImport();
         verifySession(sessionId, authority.orgId());
@@ -153,7 +176,7 @@ public class MemberAccountImportService {
                 + "d.name AS dept_name FROM member_account_credential c JOIN sys_user u ON u.id=c.user_id"
                 + " JOIN sys_role r ON r.id=u.role_id LEFT JOIN sys_department d ON d.id=u.dept_id"
                 + " WHERE c.batch_id=? AND c.org_id=? AND u.org_id=c.org_id AND c.consumed_at IS NULL"
-                + " AND u.deleted=0 AND u.status=0 AND CAST(u.password AS BINARY(255))=CAST(c.pending_password_hash AS BINARY(255)) ORDER BY c.user_id", id, authority.orgId());
+                + " AND u.deleted=0 AND u.status=0 AND u.password=c.pending_password_hash ORDER BY c.user_id", id, authority.orgId());
         // A delegation or role may have changed since account creation.
         for (long roleId : pending.stream().map(r -> ((Number) r.get("role_id")).longValue()).distinct().toList())
             authorization.verifyAssignableRole(roleId);
