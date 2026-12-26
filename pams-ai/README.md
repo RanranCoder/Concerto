@@ -101,3 +101,19 @@ Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选
 - 跨服务测试覆盖周次、同部门同名账号、重叠班次、局部导入失败、并发保存和撤权。登录、活动列表和排班预览的正式 P95 验收依赖批次 0 的预发基线。
 
 [内部 OpenAPI](contracts/internal-scheduling-v1.openapi.yaml)
+
+## 第五阶段真实模型预发验证
+
+使用当前候选后端 JAR 和 Python 源码，在本机创建一次性 PostgreSQL、RabbitMQ、测试组织和合成数据。先在仓库根目录构建 `mvn -f pams-backend/pom.xml -DskipTests package`。以下命令在 `pams-ai` 的 Python 虚拟环境中执行，要求 Docker、OpenSSL、Java 21 和 gRPC。
+
+```bash
+# 本地模拟，只验证验收流程
+PAMS_AI_INTEGRATION=1 python -m pytest -q tests/test_integration.py::test_staging_rehearsal
+
+# 明确启用供应商调用，会产生模型费用
+PAMS_AI_INTEGRATION=1 PAMS_AI_LIVE=1 python -m pytest -q tests/test_integration.py::test_live_provider
+```
+
+真实调用从仓库根目录未跟踪的 `.env` 读取 `PAMS_AGENT_MODEL`、`PAMS_AGENT_PROTOCOL`、`PAMS_AGENT_BASE_URL` 和 `PAMS_AGENT_API_KEY`。也可用 `PAMS_AI_LIVE_ENV` 指向单独的本地配置文件。每行一个 `KEY=value`，不展开变量。使用可信的公网 HTTPS 服务，协议为 `openai_responses` 或 `openai_chat_completions`。不要启用 pytest 的局部变量输出或上传原始日志。
+
+验收先调用组织服务的连接、流式工具往返、保存和激活接口。随后验证带活动引用的只读查询、知识库回源引用、创建活动预览、重复确认和续跑、Python 多专家调度，并复核 Worker 模型版本、调用上限和 SSE 回放。只向临时数据库写入测试业务数据。成功后在该用例的 pytest 临时目录生成 `staging.json`，记录来源、模型配置版本、后端 JAR 摘要和验收指标。只将 `source=live` 的通过记录作为真实模型证据，另用 [批次统计脚本](../scripts/release/README.md#agent-第五阶段分批验收) 汇总同目录的 `java.log`。此项不覆盖目标部署节点的网络、容量、恢复及正式放量。

@@ -35,7 +35,10 @@ def model_server(cert, key):
             ) == 1:
                 self.send_error(408)
                 return
-            if "附件续读夹具" in transcript and "协调 Agent" not in system:
+            if "connection_probe" in transcript:
+                calls = not any(item.get("role") == "tool" for item in messages)
+                name, text = "connection_probe", "" if calls else "OK"
+            elif "附件续读夹具" in transcript and "协调 Agent" not in system:
                 source = re.search(r"附件续读夹具#(\d+)", transcript)
                 name = "readMaterialDocument"
                 arguments = {"materialId": int(source[1])}
@@ -57,6 +60,9 @@ def model_server(cert, key):
                     "dependsOn": [], "inputBindings": [], "completionCriteria": "工具返回授权的活动事实",
                 }]}, ensure_ascii=False)
                 calls = False
+            elif "预发联合演练" in transcript:
+                calls = "你是检索专家" in system and not any(item.get("role") == "tool" for item in messages)
+                text = "" if calls else "已完成活动情况核对。"
             elif "协作夹具" in transcript:
                 has_result = any(item.get("type") == "function_call_output" or item.get("role") == "tool"
                                  for item in messages)
@@ -92,6 +98,8 @@ def model_server(cert, key):
                 if "暂停知识问答夹具" in prompt:
                     unblock.wait(timeout=20)
                 text = "补充后的答案 [1]" if "以补充要求为准" in prompt else "知识问答夹具完成 [1]"
+                if "预发时限" in prompt:
+                    text = "七天 [1]"
                 calls = False
             elif "流式正文夹具" in prompt:
                 text = "第一段" + "资料已核对。" * 6 + "联系 13812345678，结束。"
@@ -120,7 +128,7 @@ def model_server(cert, key):
                     name = "createActivity"
                     arguments = {"name": "Python 撤权活动" if "撤权" in prompt else "Python 确认活动"}
                     if "缺日期" not in prompt:
-                        arguments["startDate"] = "2026-12-10"
+                        arguments["startDate"] = "2030-12-10" if "2030-12-10" in prompt else "2026-12-10"
             else:
                 text = "Python 模型夹具完成 13712345678"
                 calls = False

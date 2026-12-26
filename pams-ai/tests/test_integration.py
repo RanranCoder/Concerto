@@ -22,6 +22,7 @@ import pytest
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from jsonschema import Draft202012Validator
 from knowledge_acceptance import verify_knowledge, verify_worker_answers
+from live_acceptance import live_config, verify_staging
 from model_server import (
     SYNTHETIC_CIPHERTEXT,
     SYNTHETIC_MASTER_KEY,
@@ -186,13 +187,25 @@ def test_worker_tool_coverage(tmp_path):
     run_contract(tmp_path, ordinary_only=True, tools_only=True)
 
 
-def run_contract(tmp_path, *, ordinary_only, collaboration_only=False, tools_only=False):
+def test_staging_rehearsal(tmp_path):
+    run_contract(tmp_path, ordinary_only=True, staging=True)
+
+
+@pytest.mark.skipif(os.environ.get("PAMS_AI_LIVE") != "1", reason="requires explicit paid model opt-in")
+def test_live_provider(tmp_path):
+    config = live_config(Path(os.environ.get("PAMS_AI_LIVE_ENV", ROOT / ".env")))
+    run_contract(tmp_path, ordinary_only=True, staging=True, live=config)
+
+
+def run_contract(tmp_path, *, ordinary_only, collaboration_only=False, tools_only=False, staging=False, live=None):
     transport = os.environ.get("PAMS_AI_TEST_COMPUTE_TRANSPORT", "grpc")
     assert transport in ("https", "grpc")
     use_grpc = transport == "grpc"
     worker_transport = os.environ.get("PAMS_AI_TEST_WORKER_TRANSPORT", "grpc")
     assert worker_transport in ("https", "grpc")
     worker_grpc = worker_transport == "grpc"
+    if staging and not (worker_grpc and use_grpc):
+        pytest.skip("staging requires gRPC")
     pg = "pams-ai-pg-" + uuid4().hex[:8]
     rabbit = "pams-ai-mq-" + uuid4().hex[:8]
     processes = []
@@ -329,6 +342,11 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_RABBIT_USER": "acceptance", "PAMS_RABBIT_PASSWORD": passwords["rabbit"], "PAMS_RABBIT_TLS": "true",
             "PAMS_RABBIT_TRUST_STORE": trust.as_uri(), "PAMS_RABBIT_TRUST_STORE_PASSWORD": passwords["trust"],
         }
+        if staging:
+            java_env["PAMS_AI_ENCRYPTION_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+            java_env["SERVER_ADDRESS"] = "127.0.0.1"
+        if live:
+            java_env["PAMS_AI_INTERNAL_HOSTS"] = ""
         preflight = ["java", "-jar", str(jar), "check-postgresql"]
         schema_version = int(sql("""
             SELECT version FROM pams_flyway.flyway_schema_history
@@ -344,10 +362,11 @@ ssl_options.fail_if_no_peer_cert = false
 
         def start_java(name, **overrides):
             jvm = ["java"]
-            if ordinary_only:
+            if ordinary_only and not live:
                 jvm.append(f"-Djavax.net.ssl.trustStore={trust}")
+            lease = 60 if staging else 6
             return start(name, [*jvm, "-jar", str(jar), f"--server.port={http_port}", "--pams.agent.provider=stub",
-                                "--pams.agent.python.lease-seconds=6"], {**java_env, **overrides}, tmp_path)
+                                f"--pams.agent.python.lease-seconds={lease}"], {**java_env, **overrides}, tmp_path)
 
         java = start_java("java", **({"PAMS_AGENT_PYTHON_SYNC_WAIT_MS": "5000"} if ordinary_only else {}))
         gate = tmp_path / "citation.gate"
@@ -362,7 +381,7 @@ ssl_options.fail_if_no_peer_cert = false
                 "PAMS_AI_GRPC_PORT": str(grpc_port),
                 "PAMS_AI_COLLAB_GRPC_ENABLED": str(worker_grpc).lower(),
                 "PAMS_AI_COLLAB_GRPC_PORT": str(collab_port), "PAMS_AI_COLLAB_GRPC_TOKEN": collab_token,
-                "PAMS_AI_COLLAB_MODEL_CA_FILE": str(cert),
+                "PAMS_AI_COLLAB_MODEL_CA_FILE": "" if live else str(cert),
                 "PAMS_TEST_SCHEDULING_GATE": str(scheduling_gate), "PYTHONPATH": str(AI),
             }, AI)
 
@@ -388,7 +407,7 @@ ssl_options.fail_if_no_peer_cert = false
             env = {
                 **worker_env, "PAMS_AI_AGENT_GRPC_TOKEN": agent_token,
                 "PAMS_AI_STUB_DELAY_SECONDS": str(delay),
-                "PAMS_AI_MODEL_WORKER_ENABLED": str(model).lower(), "PAMS_AI_MODEL_CA_FILE": str(cert),
+                "PAMS_AI_MODEL_WORKER_ENABLED": str(model).lower(), "PAMS_AI_MODEL_CA_FILE": "" if live else str(cert),
                 "PAMS_AI_KB_ANSWER_WORKER_ENABLED": str(knowledge).lower(),
                 "PAMS_AI_CONSUMER_HEARTBEAT": str(tmp_path / (name + "-heartbeat")),
             }
@@ -416,6 +435,12 @@ ssl_options.fail_if_no_peer_cert = false
                     'kb:document:manage', 'course:manage', 'schedule:generate', 'schedule:publish',
                     'plan:view', 'plan:edit', 'material:view', 'file:view')
                 """)
+            if staging:
+                sql(f"""
+                    INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
+                    SELECT 1, u.role_id, p.id, 'ORG' FROM pams.sys_user u CROSS JOIN pams.permission p
+                    WHERE u.id = {uid} AND p.code = 'org:manage'
+                    """)
             if collaboration_only:
                 sql(f"""
                     INSERT INTO pams.role_grant (org_id, role_id, permission_id, scope_type)
@@ -537,6 +562,21 @@ ssl_options.fail_if_no_peer_cert = false
                         FROM pams.agent_work_item w JOIN pams.agent_run r ON r.id=w.run_id
                         WHERE r.stream_id='{stream}' AND r.dispatch_token IS NULL
                         """) == "retrieval:SUCCESS:1,retrieval:SUCCESS:1,writing:FAILED:1,reviewer:QUEUED:0"
+
+            if staging:
+                worker("staging", 0, model=True, knowledge=True)
+                wait(lambda: "consuming" in (tmp_path / "staging.log").read_text(encoding="utf-8").lower())
+                with nullcontext() if live else model_server(cert, key) as fixture:
+                    config = live or dict(displayName="Rehearsal", modelId="fixture", apiKey=SYNTHETIC_MODEL_KEY,
+                                          protocol="openai_chat_completions", baseUrl=fixture[0])
+                    report = verify_staging(public, sql, submit, wait, dbjob, config)
+                    assert not any(row["category"] == "receipt_mismatch" for row in inventory())
+                    if any(config["apiKey"].encode() in path.read_bytes() for path in logs):
+                        raise AssertionError("provider secret found in child logs")
+                    report["source"] = "live" if live else "rehearsal"
+                    report["backendSha256"] = hashlib.sha256(jar.read_bytes()).hexdigest()
+                    (tmp_path / "staging.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+                return
 
             if ordinary_only:
                 with model_server(cert, key) as (model_url, model_requests, unblock):
@@ -1033,6 +1073,8 @@ ssl_options.fail_if_no_peer_cert = false
                     index_token.encode(), SYNTHETIC_MODEL_KEY.encode(),
                 ))
     except Exception:
+        if live:
+            raise
         for path in logs:
             print(f"===== {path.name} =====")
             raw = path.read_bytes().decode("utf-8", errors="replace")
