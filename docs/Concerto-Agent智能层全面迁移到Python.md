@@ -116,19 +116,30 @@ PAMS_AI_INTEGRATION=1 python -m pytest -q tests/test_integration.py::test_collab
 
 ### 第三阶段 · 补齐工具覆盖
 
-仓库测试登记 52 个工具。根据批次 7 记录，gRPC 最多提供 34 个读取工具和 11 个写预览工具，实际可见范围受模式与权限限制。其余 7 个入口按下表处理。
+gRPC 最多提供 34 个读取工具和 17 个写预览工具。第 52 个工具 `supplyTaskInput` 保留在 Java 表单流程。实际可见范围取决于组织、模式和当前权限。HTTPS 兼容路径仍仅提供活动概览、本人待办和创建活动预览。
 
-| 工具 | 待验证的业务边界 |
-| --- | --- |
-| `createMember` | 目标组织、重复成员、创建回执 |
-| `createSeatLayout` | 活动归属、容量约束、保存版本 |
-| `draftArticleFromActivity` | 来源可见性、明确委托、草稿归属 |
-| `generateActivitySchedule` | 人员范围、冲突检测、生成与发布分离 |
-| `previewCreditBatch` | 逐人授权、批次基线、重复提交 |
-| `publishAnnouncement` | 发布权限、受众复核、重复发布防护 |
-| `supplyTaskInput` | 保留表单接口，验证补参后能恢复原 Python 任务 |
+本阶段新增的六个写工具均需用户显式确认。Java 将业务操作和回执放在同一事务中，按组织、用户、工具和确认任务 ID 核对结果。同一任务重复确认复用已有的只读续跑请求。重新发起的任务拥有独立的确认令牌。
 
-**验收**　逐项记录授权成功、无权、预览后撤权、重复确认和结果核对情况。只有通过验证的操作才加入 Worker 工具清单。未开放的操作提供明确的业务入口。
+#### 隔离验收记录
+
+| 工具 | 授权与预览 | 无权或只读 / 预览后撤权 | 重复确认与结果核对 |
+| --- | --- | --- | --- |
+| `createMember` | `member:manage`，本组织届别和部门，默认干事 | 不列出 / 403 | 一条成员记录，同届同学号再次提交未生成预览。脱敏号码须在成员管理补录 |
+| `createSeatLayout` | `seat:edit`，复核活动，锁定本组织模板并校验版本 | 不列出 / 403 | 一份 2 行 3 列布局，无效模板未生成预览。行列各限 1–100，含过道，实际可用座位以编辑器为准 |
+| `draftArticleFromActivity` | `article:create` 和 `activity:view`，普通 Worker 只允许本人负责 | 不列出 / 403 | 一份本人名下的 DRAFT，指定其他作者未生成预览。委派请使用稿件管理 |
+| `generateActivitySchedule` | `schedule:generate`，按部门、无课表和教学周匹配，确认时复核候选指纹 | 不列出 / 403 | 一条草稿，已发布班次为零。发布另行确认 |
+| `previewCreditBatch` | `quality:activity_add`，原生服务逐人复核签到和批次基线 | 不列出 / 403 | 已核验账号一条入账，未核验记录零入账，再次请求未生成重复预览 |
+| `publishAnnouncement` | `notice:publish`，展示净化后的公告正文和当前组织全员范围 | 不列出 / 403 | 一条当前发布人名下的公告。投递和已读状态需在通知中心另行核查 |
+| `supplyTaskInput` | 原任务的 `POST /api/agent/tasks/{id}/input` | 不进入模型目录 / 授权版本失效后补参返回 403 | 补参保留原任务和动作 ID，确认后只创建一条活动和一个续跑请求 |
+
+隔离测试使用 Python Worker、gRPC、Java、RabbitMQ 和 PostgreSQL，模型使用本地 Responses 夹具。六个工具均核对了确认前后业务表、`agent_business_operation` 成功回执及续跑结果。未验证真实模型的工具选择准确率。升级前生成的座位表清单缺少模板版本，需重新预览。
+
+```bash
+mvn -pl pams-backend -Dtest=ToolInventoryTest,GenerateActivitySchedulePreviewTest,DagSchedulerTest,ControlledExecutionIntegrationTest,PolicyGuardEgressTest,OrdinaryChatRoutingTest package
+cd pams-ai
+python generate_proto.py
+PAMS_AI_INTEGRATION=1 python -m pytest -q tests/test_integration.py::test_worker_tool_coverage
+```
 
 ### 第四阶段 · 对齐记忆、知识库与流式体验
 

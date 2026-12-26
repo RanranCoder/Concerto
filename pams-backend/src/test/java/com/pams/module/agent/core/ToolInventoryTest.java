@@ -52,10 +52,13 @@ class ToolInventoryTest {
             coverage.add(Map.of("id", tool.name(), "grpc", grpc, "https", ToolContractPolicy.workerExposure(tool, false),
                     "permissions", tool.requiredPermissions(), "readonly", grpc == ToolContractPolicy.WorkerExposure.READ));
         }
-        assertThat(coverage.stream().filter(row -> row.get("grpc") == ToolContractPolicy.WorkerExposure.REVIEW_REQUIRED)
-                .map(row -> row.get("id")))
-                .containsExactlyInAnyOrder("createMember", "createSeatLayout", "draftArticleFromActivity",
-                        "generateActivitySchedule", "previewCreditBatch", "publishAnnouncement");
+        assertThat(coverage.stream().filter(row -> row.get("grpc") == ToolContractPolicy.WorkerExposure.PREPARE))
+                .hasSize(17);
+        assertThat(coverage.stream().filter(row -> row.get("grpc") == ToolContractPolicy.WorkerExposure.READ))
+                .hasSize(34);
+        assertThat(coverage.stream().filter(row -> !ToolContractPolicy.canOfferToWorker(
+                registry.find(row.get("id").toString()).orElseThrow(), true)).map(row -> row.get("id")))
+                .containsExactly("supplyTaskInput");
         assertThat(coverage.stream().filter(row -> ToolContractPolicy.canOfferToWorker(
                         registry.find(row.get("id").toString()).orElseThrow(), false)).map(row -> row.get("id")))
                 .containsExactlyInAnyOrder("createActivity", "queryActivityOverview", "queryMyPendingWork");

@@ -61,7 +61,7 @@ public class CreateMemberTool implements WriteAgentTool {
                 "name", ToolArgs.prop("string", "姓名，必填"),
                 "sessionId", ToolArgs.prop("integer", "届别 ID，可省略（默认当前届别）"),
                 "deptId", ToolArgs.prop("integer", "部门 ID，可省略"),
-                "position", ToolArgs.prop("string", "职务，可省略"),
+                "position", ToolArgs.prop("string", "职务代码 DIRECTOR、SUB_DIRECTOR、DEPT_HEAD、SUB_DEPT_HEAD 或 STAFF，默认 STAFF"),
                 "studentNo", ToolArgs.prop("string", "学号，可省略"),
                 "className", ToolArgs.prop("string", "班级，可省略"),
                 "phone", ToolArgs.prop("string", "手机号，可省略"),
@@ -83,7 +83,9 @@ public class CreateMemberTool implements WriteAgentTool {
 
         Long sessionId = ToolArgs.lng(args, "sessionId");
         Long deptId = ToolArgs.lng(args, "deptId");
-        String position = ToolArgs.str(args, "position");
+        String position = ToolArgs.str(args, "position", "STAFF");
+        if (!com.pams.module.member.dto.MemberEnums.isPosition(position))
+            return ToolResult.failed("职位无效，请核对成员管理中的职位。");
         String studentNo = ToolArgs.str(args, "studentNo");
         String className = ToolArgs.str(args, "className");
         String phone = ToolArgs.str(args, "phone");
@@ -109,6 +111,9 @@ public class CreateMemberTool implements WriteAgentTool {
             sessionLabel = "届别 #" + sessionId;
         }
 
+        if (!memberService.availableForCreation(sessionId, deptId, studentNo))
+            return ToolResult.failed("当前组织的届别或部门不可用，或该届别已有此学号，请在成员管理核对。");
+
         List<AgentActionPlan.PlanItem> items = new ArrayList<>();
         items.add(new AgentActionPlan.PlanItem(null, "姓名", name));
         items.add(new AgentActionPlan.PlanItem(null, "届别", sessionLabel));
@@ -116,6 +121,8 @@ public class CreateMemberTool implements WriteAgentTool {
         if (position != null && !position.isBlank()) items.add(new AgentActionPlan.PlanItem(null, "职务", position));
         if (studentNo != null && !studentNo.isBlank()) items.add(new AgentActionPlan.PlanItem(null, "学号", studentNo));
         if (className != null && !className.isBlank()) items.add(new AgentActionPlan.PlanItem(null, "班级", className));
+        if (gender != null && !gender.isBlank()) items.add(new AgentActionPlan.PlanItem(null, "性别", gender));
+        if (remark != null && !remark.isBlank()) items.add(new AgentActionPlan.PlanItem(null, "备注", remark));
         if (phone != null && !phone.isBlank()) items.add(new AgentActionPlan.PlanItem(null, "手机号", phone));
 
         List<AgentActionPlan.SkippedItem> skipped = new ArrayList<>();
@@ -172,6 +179,8 @@ public class CreateMemberTool implements WriteAgentTool {
                     "ACTIVE",                   // status
                     str(exec.get("remark")));
 
+            if (!memberService.availableForCreation(sessionId, req.deptId(), req.studentNo()))
+                return CommitResult.failed("成员资料或所属范围已变化，请重新核对。");
             Long id = memberService.create(req, ctx.getUserId());
 
             List<Map<String, Object>> refs = new ArrayList<>();

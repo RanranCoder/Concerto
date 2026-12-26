@@ -36,8 +36,7 @@ public class AgentPreparedOperations {
     private final AgentTaskRepository tasks;
     public AgentPreparedOperations(JdbcTemplate db,AgentTaskRepository tasks){this.db=db;this.tasks=tasks;}
     // Tools without their own receipt use the immutable confirmation task as the operation key.
-    static final Set<String> TASK_RECEIPTS=Set.of("createActivity","createMember","createSeatLayout",
-            "draftArticleFromActivity","draftPlanSections","generateActivitySchedule","previewCreditBatch","publishAnnouncement");
+    static final Set<String> TASK_RECEIPTS = ToolContractPolicy.TASK_RECEIPTS;
 
     Optional<WriteAgentTool.CommitResult> taskReceipt(String kind,ToolContext ctx,Long id) {
         return db.query("""

@@ -154,6 +154,9 @@ public class DraftArticleFromActivityTool implements WriteAgentTool {
         if (exec == null) return CommitResult.failed("无法还原草稿参数，请重新发起。");
 
         try {
+            var source = activityResolver.resolve(lng(exec.get("activityId")), null);
+            if (source.failed() || !ctx.getLoginUser().getOrgId().equals(source.activity().getOrgId()))
+                return CommitResult.failed("来源活动已不可用，请重新核对。");
             ArticleRequest req = new ArticleRequest();
             req.setTitle(str(exec.get("title")));
             req.setSummary(str(exec.get("summary")));

@@ -95,6 +95,11 @@ public class SeatLayoutService {
         return repository.save(t).getId();
     }
 
+    public SeatLayout lockTemplate(Long id, Long orgId) {
+        return repository.findByIdAndOrgIdAndIsTemplate(id, orgId, 1)
+                .orElseThrow(() -> new BizException(2502, "座位表模板不可用"));
+    }
+
     /** 从模板新建活动布局 */
     @Transactional
     public Long createFromTemplate(Long userId, Long templateId, Long activityId, String name) {

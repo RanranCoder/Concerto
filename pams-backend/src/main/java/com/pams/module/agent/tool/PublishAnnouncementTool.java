@@ -75,9 +75,11 @@ public class PublishAnnouncementTool implements WriteAgentTool {
         String content = ToolArgs.str(args, "content");
         if (title == null || title.isBlank()) return ToolResult.failed("公告标题不能为空。");
         if (content == null || content.isBlank()) return ToolResult.failed("公告正文不能为空。");
-        if (title.length() > 100) title = title.substring(0, 100);
+        if (title.length() > 100) return ToolResult.failed("公告标题不能超过 100 字。");
 
+        content = htmlSanitizer.sanitize(content);
         String plain = htmlSanitizer.toPlainText(content);
+        if (plain == null || plain.isBlank()) return ToolResult.failed("公告净化后正文为空。");
         List<AgentActionPlan.PlanItem> items = List.of(
                 new AgentActionPlan.PlanItem(null, "标题", title),
                 new AgentActionPlan.PlanItem(null, "正文", ToolArgs.clip(plain, 80))
@@ -94,7 +96,7 @@ public class PublishAnnouncementTool implements WriteAgentTool {
         detailLines.add(ARGS_MARK + writeJson(exec));
 
         AgentActionPlan plan = new AgentActionPlan(null, "发布公告：" + title, 1, items, List.of(),
-                detailLines, false, null);
+                detailLines, false, null, "发布范围：当前组织全员\n\n" + plain);
 
         return ToolResult.plan(
                 "已准备好公告《" + title + "》。\n"

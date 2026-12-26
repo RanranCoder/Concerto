@@ -107,19 +107,13 @@ public class CreateSeatLayoutTool implements WriteAgentTool {
             return ToolResult.ok("有 " + templates.size() + " 个可用座位模板，请告诉我用哪一个。", payload);
         }
 
-        // 有模板 → 出清单
-        String templateName = "模板 #" + templateId;
-        try {
-            for (Map<String, Object> t : seatLayoutService.listTemplates()) {
-                if (templateId.equals(lngOf(t.get("id")))) {
-                    Object tn = t.get("name");
-                    if (tn != null) templateName = String.valueOf(tn);
-                    break;
-                }
-            }
-        } catch (Exception ignored) {
-            // 取不到名字不影响创建，用 ID 兜底
-        }
+        var template = seatLayoutService.getEntity(templateId);
+        if (!ctx.getLoginUser().getOrgId().equals(template.getOrgId()) || !Integer.valueOf(1).equals(template.getIsTemplate()))
+            return ToolResult.failed("请选用本组织可见的座位表模板。");
+        int rows = template.getRows(), cols = template.getCols();
+        if (rows < 1 || rows > 100 || cols < 1 || cols > 100)
+            return ToolResult.failed("模板行列数超出座位表编辑器范围，请先检查模板。");
+        String templateName = template.getName();
 
         List<AgentActionPlan.PlanItem> items = List.of(
                 new AgentActionPlan.PlanItem(null, "活动", activity.getName()),
@@ -135,6 +129,8 @@ public class CreateSeatLayoutTool implements WriteAgentTool {
 
         Map<String, Object> exec = new LinkedHashMap<>();
         exec.put("activityId", activityId);
+        detailLines.add("布局：" + rows + " 行 × " + cols + " 列，含过道和非座位格，实际可用座位请在编辑器核对。");
+        exec.put("templateVersion", version(template));
         exec.put("templateId", templateId);
         exec.put("name", name);
         detailLines.add(ARGS_MARK + writeJson(exec));
@@ -159,6 +155,12 @@ public class CreateSeatLayoutTool implements WriteAgentTool {
         }
 
         try {
+            var source = activityResolver.resolve(activityId, null);
+            if (source.failed() || !ctx.getLoginUser().getOrgId().equals(source.activity().getOrgId()))
+                return CommitResult.failed("关联活动已不可用。");
+            var template = seatLayoutService.lockTemplate(templateId, ctx.getLoginUser().getOrgId());
+            if (!version(template).equals(exec.get("templateVersion")))
+                return CommitResult.failed("座位表模板已变化，请重新预览。");
             Long newId = seatLayoutService.createFromTemplate(ctx.getUserId(), templateId,
                     activityId, name);
             if (newId == null) {
@@ -170,18 +172,20 @@ public class CreateSeatLayoutTool implements WriteAgentTool {
 
             return new CommitResult("SUCCESS", 1, 0,
                     "座位表《" + name + "》已创建，可在座位表编辑器中调整。",
-                    ToolArgs.map("seatLayoutId", newId), refs);
+                    ToolArgs.map("seatLayoutId", newId, "templateVersion", exec.get("templateVersion")), refs);
         } catch (Exception e) {
             return CommitResult.failed("座位表创建失败：" + e.getMessage());
         }
     }
 
-    private Long lngOf(Object o) {
-        if (o == null) return null;
+    private String version(com.pams.module.seat.entity.SeatLayout template) {
         try {
-            return Long.valueOf(String.valueOf(o));
-        } catch (Exception e) {
-            return null;
+            var data = mapper.writeValueAsBytes(java.util.Arrays.asList(template.getId(), template.getName(),
+                    template.getRows(), template.getCols(), template.getAisleCols(), template.getAisleWidthRatio(),
+                    template.getSeatData(), template.getColorLabels()));
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("无法校验座位表模板", e);
         }
     }
 

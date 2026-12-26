@@ -196,6 +196,15 @@ public class MemberService {
                 .entrySet().stream().map(e -> new MemberStatsVO.NameCount(e.getKey(), e.getValue())).toList();
     }
 
+    public boolean availableForCreation(Long sessionId, Long deptId, String studentNo) {
+        var org = com.pams.common.OrgContext.get();
+        return org != null && sessionId != null
+                && sessionRepo.findById(sessionId).filter(s -> org.equals(s.getOrgId())).isPresent()
+                && (deptId == null || deptRepo.findById(deptId).filter(d -> org.equals(d.getOrgId())).isPresent())
+                && (studentNo == null || studentNo.isBlank()
+                    || !memberRepo.existsBySessionIdAndStudentNo(sessionId, studentNo.trim()));
+    }
+
     private void validate(MemberRequest req) {
         if (req.sessionId() == null || sessionRepo.findById(req.sessionId()).isEmpty()) {
             throw new BizException(2806, "届别不存在");

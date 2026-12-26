@@ -34,6 +34,7 @@ Python gRPC 桩由仓库级 Protobuf 契约生成。镜像构建从仓库根目�
 - 用 `PAMS_AGENT_PYTHON_ORG_IDS` 配置 stub 组织，用 `PAMS_AGENT_PYTHON_MODEL_ORG_IDS` 配置模型测试组织。模型路由需要 `PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS=true`、`PAMS_AI_MODEL_WORKER_ENABLED=true` 及组织已选用的 HTTPS 服务商。Worker 的 RabbitMQ 账号需要能够消费 v2 工作队列，使用私有 CA 时可设置容器内的 `PAMS_AI_MODEL_CA_FILE`。模型测试组织没有默认服务商时，只读请求使用 stub。
 - 共享模型 Worker 在任务运行时会收到服务商密钥。租约限制向 Java 领取凭据，服务商密钥的有效期和额度由服务商管理。预发配置按组织使用专用推理密钥，并在服务商支持时限制模型和用量。
 - `PAMS_AGENT_PYTHON_WRITE_ORG_IDS` 必须是模型组织列表的子集，默认留空。HTTPS 标准模式可预览创建活动。gRPC 标准模式按能力清单开放更多写预览及明确授权的 Word 草稿保存，由 Java 核验权限与回执。确认后的续跑使用同一服务商版本及只读模式。 [批次 7 工具目录与草稿](../docs/Concerto-平台升级-批次7.md)
+- gRPC 目录上限为 34 个读取工具和 17 个写预览工具。新增成员、创建座位表、本人推文草稿、活动排班草稿、批量加分及全员公告均需显式确认。按教学周排班时填写 `semesterStartDate`（第一教学周的周一）。补参沿用原任务表单，模型不可调用 `supplyTaskInput`。[第三阶段验收与兼容性说明](../docs/Concerto-Agent智能层全面迁移到Python.md#第三阶段--补齐工具覆盖)
 - 清空 Agent stub、模型、写入和问答组织列表可停止新聊天进入 Python。保留 Worker、凭据导出和原服务商版本处理既有任务。退出 Worker 前同时检查 `QUEUED`、`RUNNING`、`WAITING_INPUT` 和 `WAITING_CONFIRM`，确认类任务仍可能登记续跑。
 
 [Compose 配置](../docker-compose.agent-python.yml) · [数据库迁移](../scripts/postgresql/README.md) · [生产放量与在途任务处置](../docs/Concerto-批次4生产放量操作手册.md)

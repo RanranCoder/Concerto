@@ -30,6 +30,7 @@ from model_server import (
 )
 from ordinary_acceptance import compare_engine, verify_worker
 from scheduling_acceptance import verify_scheduling
+from tool_coverage_acceptance import verify_tools
 from worker_business_acceptance import verify_draft, verify_material, verify_revision
 
 from concerto.contracts.agent.v1 import agent_pb2 as agent_rpc
@@ -176,7 +177,11 @@ def test_collaboration_contract(tmp_path):
     run_contract(tmp_path, ordinary_only=True, collaboration_only=True)
 
 
-def run_contract(tmp_path, *, ordinary_only, collaboration_only=False):
+def test_worker_tool_coverage(tmp_path):
+    run_contract(tmp_path, ordinary_only=True, tools_only=True)
+
+
+def run_contract(tmp_path, *, ordinary_only, collaboration_only=False, tools_only=False):
     transport = os.environ.get("PAMS_AI_TEST_COMPUTE_TRANSPORT", "grpc")
     assert transport in ("https", "grpc")
     use_grpc = transport == "grpc"
@@ -538,6 +543,9 @@ ssl_options.fail_if_no_peer_cert = false
                         return
                     worker("ordinary", 0, model=True)
                     wait(lambda: "consuming" in (tmp_path / "ordinary.log").read_text(encoding="utf-8").lower())
+                    if tools_only:
+                        verify_tools(public, sql, uid, submit, wait, dbjob, model_requests)
+                        return
                     material = verify_worker(public, sql, uid, tmp_path, submit, wait, dbjob, model_requests, unblock)
                     baseline = (public, submit, wait, dbjob, model_requests, unblock, material, worker_grpc)
                     compare_engine("python", *baseline)

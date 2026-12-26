@@ -67,8 +67,10 @@ public class GenerateActivityScheduleTool implements WriteAgentTool {
                 "endDate", ToolArgs.prop("string", "结束日期 yyyy-MM-dd，必填"),
                 "startTime", ToolArgs.prop("string", "每天开始时间 HH:mm，必填"),
                 "endTime", ToolArgs.prop("string", "每天结束时间 HH:mm，必填"),
-                "deptIds", ToolArgs.prop("array", "参与部门 ID 数组，必填"),
-                "peoplePerSlot", ToolArgs.prop("integer", "每个时段需要人数，可省略（不限）"),
+                "deptIds", ToolArgs.map("type", "array", "description", "参与部门 ID 数组，必填",
+                        "items", Map.of("type", "integer", "minimum", 1)),
+                "peoplePerSlot", ToolArgs.map("type", "integer", "minimum", 1, "maximum", 1000, "description", "每个时段需要人数，可省略（不限）"),
+                "semesterStartDate", ToolArgs.prop("string", "第一教学周的周一 yyyy-MM-dd，按教学周匹配时必填"),
                 "semester", ToolArgs.prop("string", "学期，如 2025-2026-1，可省略")
         ), List.of("startDate", "endDate", "startTime", "endTime", "deptIds"));
     }
@@ -100,6 +102,7 @@ public class GenerateActivityScheduleTool implements WriteAgentTool {
         if (startTime == null) return ToolResult.failed("需要指定每天的开始时间（格式 HH:mm）。");
         if (endTime == null) return ToolResult.failed("需要指定每天的结束时间（格式 HH:mm）。");
         if (deptIds.isEmpty()) return ToolResult.failed("需要指定参与部门。");
+        if (!startTime.isBefore(endTime)) return ToolResult.failed("结束时间必须晚于开始时间。");
         if (endDate.isBefore(startDate)) return ToolResult.failed("结束日期不能早于开始日期。");
 
         String activityName = res.activity().getName() == null ? ("活动 " + activityId) : res.activity().getName();
@@ -132,9 +135,21 @@ public class GenerateActivityScheduleTool implements WriteAgentTool {
         exec.put("deptIds", deptIds);
         if (peoplePerSlot != null) exec.put("peoplePerSlot", peoplePerSlot);
         if (semester != null) exec.put("semester", semester);
+        if (args.containsKey("semesterStartDate")) {
+            var monday = parseDate(ToolArgs.str(args, "semesterStartDate"));
+            if (monday == null || monday.getDayOfWeek() != java.time.DayOfWeek.MONDAY)
+                return ToolResult.failed("请填写第一教学周的周一。");
+            exec.put("semesterStartDate", monday.toString());
+            detailLines.add("第一教学周的周一：" + monday);
+        }
 
         ActivityScheduleGenerateRequest req = requestFrom(exec);
-        List<Map<String, Object>> candidates = scheduleService.preview(req);
+        List<Map<String, Object>> candidates;
+        try {
+            candidates = scheduleService.preview(req);
+        } catch (com.pams.common.BizException invalid) {
+            return ToolResult.failed(invalid.getMessage());
+        }
         exec.put("previewFingerprint", ActivityScheduleService.previewFingerprint(candidates));
         items.clear();
         StringBuilder preview = new StringBuilder("## 活动排班候选清单\n\n| 日期 | 时段 | 人员 | 核对情况 |\n| --- | --- | --- | --- |\n");
@@ -160,6 +175,7 @@ public class GenerateActivityScheduleTool implements WriteAgentTool {
                         .append(" |\n");
             }
         }
+        if (items.isEmpty()) return ToolResult.failed("没有可用候选，请在活动排班中核对部门、教学周和时段冲突。");
         detailLines.add(ARGS_MARK + writeJson(exec));
 
         String summary = activityName + " · 保存排班草稿（" + items.size() + " 个班次）";
@@ -234,6 +250,8 @@ public class GenerateActivityScheduleTool implements WriteAgentTool {
         req.setEndTime(LocalTime.parse(str(exec.get("endTime"))));
         req.setDeptIds(toLongList(exec.get("deptIds")));
         if (exec.get("peoplePerSlot") != null) req.setPeoplePerSlot(Integer.parseInt(str(exec.get("peoplePerSlot"))));
+        if (exec.get("semesterStartDate") != null)
+            req.setSemesterStartDate(LocalDate.parse(str(exec.get("semesterStartDate"))));
         if (exec.get("semester") != null) req.setSemester(str(exec.get("semester")));
         return req;
     }

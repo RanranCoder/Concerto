@@ -93,6 +93,11 @@ def model_server(cert, key):
                     unblock.wait(timeout=20)
                 text = "补充后的答案 [1]" if "以补充要求为准" in prompt else "知识问答夹具完成 [1]"
                 calls = False
+            elif "工具覆盖夹具" in prompt:
+                inputs = json.loads(prompt)
+                name, arguments = json.loads(inputs["prompt"].split("工具覆盖夹具", 1)[1])
+                calls = not inputs.get("tool_results") and name in {t["name"] for t in body.get("tools", [])}
+                text = "" if calls else "已核对工具结果。"
             elif "批次七多轮夹具" in prompt:
                 inputs = json.loads(prompt)
                 activity = int(re.search(r"#([0-9]+)", inputs["prompt"])[1])

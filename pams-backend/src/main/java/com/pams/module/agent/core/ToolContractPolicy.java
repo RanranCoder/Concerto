@@ -5,6 +5,8 @@ import java.util.*;
 public record ToolContractPolicy(String objectAuthorization,String resultScope,String confirmation,
                                  String retryPolicy,int modelResultCharacterBudget,String verification) {
     private static final String UNREVIEWED_OBJECT_SCOPE = "NATIVE_SERVICE_POLICY_REQUIRES_INDIVIDUAL_REVIEW";
+    public static final Set<String> TASK_RECEIPTS=Set.of("createActivity","createMember","createSeatLayout",
+            "draftArticleFromActivity","draftPlanSections","generateActivitySchedule","previewCreditBatch","publishAnnouncement");
     private static final Set<String> RECEIPT_WRITES=Set.of("preparePlanRevision","prepareTaskProgressUpdate","prepareTaskPlanChange","generateActivityTasks","sendNotification","prepareArticleRevision","prepareArticleSubmission","preparePlanSubmission","prepareSchedulePublication");
     public static ToolContractPolicy of(AgentTool tool){
         String object=switch(tool.name()){
@@ -16,7 +18,7 @@ public record ToolContractPolicy(String objectAuthorization,String resultScope,S
             case "draftArticleFromActivity"->"Explicit resolved activity; ArticleService.create as current author; draft only";
             case "draftPlanSections"->"PlanService.agentCurrent/createAgentVersion; current owner and expected plan/revision";
             case "generateActivitySchedule"->"ActivityScheduleService.preview/generateReviewed; exact preview fingerprint; does not publish";
-            case "previewCreditBatch"->"Activity/attendance resolved recipient set; CreditService.batchAddFromActivity with current actor";
+            case "previewCreditBatch"->"Verified sign-ins and current accounts; CreditService.confirm checks the batch baseline and actor";
             case "publishAnnouncement"->"AnnouncementService.create in current organization as current actor; explicit broadcast confirmation";
             case "getActivityDetail","queryActivityAgenda","queryActivityScores","queryRosterSigninStats"->"Explicit current-organization activity via native activity access; no cross-organization inference";
             case "queryActivityOverview"->"Native organization-filtered activity query; bounded returned subset, not full-source statistics";
@@ -58,13 +60,13 @@ public record ToolContractPolicy(String objectAuthorization,String resultScope,S
                     : tool.writeOperation() ? "EXPLICIT_TOKEN_AND_CURRENT_AUTHORIZATION" : "NOT_APPLICABLE";
         };
         return new ToolContractPolicy(object,scope,confirmation,
-            RECEIPT_WRITES.contains(tool.name())?"RECONCILE_DURABLE_RECEIPT; NEVER_REPLAY_UNKNOWN_WRITE":tool.writeOperation()?"LEGACY_GATE; BUSINESS_IDEMPOTENCY_NOT_INDIVIDUALLY_VERIFIED":"NO_AUTOMATIC_RETRY_FROM_TEXT_ERROR",12000,
+            durableReceipt(tool.name())?"RECONCILE_DURABLE_RECEIPT; NEVER_REPLAY_UNKNOWN_WRITE":tool.writeOperation()?"LEGACY_GATE; BUSINESS_IDEMPOTENCY_NOT_INDIVIDUALLY_VERIFIED":"NO_AUTOMATIC_RETRY_FROM_TEXT_ERROR",12000,
             object.equals(UNREVIEWED_OBJECT_SCOPE)?"AUDIT_REMAINING":"SOURCE_POLICY_REVIEWED; SEE_PER_TOOL_REGRESSION_MATRIX; NOT_PRODUCTION_CERTIFICATION");
     }
     public static boolean hasReviewedObjectScope(AgentTool tool) {
         return !UNREVIEWED_OBJECT_SCOPE.equals(of(tool).objectAuthorization());
     }
-    public static boolean durableReceipt(String name){return RECEIPT_WRITES.contains(name);}
+    public static boolean durableReceipt(String name){return TASK_RECEIPTS.contains(name) || RECEIPT_WRITES.contains(name);}
 
     public enum WorkerExposure { READ, PREPARE, INTERACTION, RESTRICTED, REVIEW_REQUIRED }
 
@@ -73,7 +75,6 @@ public record ToolContractPolicy(String objectAuthorization,String resultScope,S
         if (tool instanceof PersistedInteractionTool) return WorkerExposure.INTERACTION;
         boolean available = switch (tool.name()) {
             case "queryMyPendingWork", "queryActivityOverview", "createActivity" -> true;
-            case "draftPlanSections" -> grpc;
             default -> grpc && hasReviewedObjectScope(tool)
                     && (!tool.writeOperation() || durableReceipt(tool.name()));
         };

@@ -528,6 +528,12 @@ public class PythonAgentJobs {
         var tool = registry.find(call.name())
                 .filter(candidate -> ToolContractPolicy.canOfferToWorker(candidate, grpc) && registry.visibleTo(candidate, ctx)).orElse(null);
         if (tool == null) return new RpcToolOutput("工具不可用或结果受限。");
+        if (grpc && "draftArticleFromActivity".equals(tool.name()) && call.arguments().containsKey("authorId")
+                && !String.valueOf(job.user()).equals(String.valueOf(call.arguments().get("authorId"))))
+            return new RpcToolOutput("仅可为本人准备草稿，委派其他作者请在稿件管理中办理。");
+        if (grpc && "createMember".equals(tool.name()) && java.util.stream.Stream.of("studentNo", "phone")
+                .anyMatch(key -> String.valueOf(call.arguments().get(key)).contains("*")))
+            return new RpcToolOutput("请勿写入脱敏号码，请在成员管理中填写完整信息。");
         if (tool.writeOperation() && !materialSourcesReadable(job)) {
             terminal(job, "FAILED", identity.username(), false);
             return new RpcToolOutput("附件已变化或不可访问。", "COMPLETED", null, null);
