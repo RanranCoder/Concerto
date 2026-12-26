@@ -1,6 +1,7 @@
 """Dependency-free decisions for standalone deployments. No credentials or tool payloads."""
 
 import json
+import re
 from types import SimpleNamespace
 
 ANSWER_POLICY = (
@@ -150,9 +151,80 @@ def specialist(request):
     raise RuntimeError("invalid specialist state")
 
 
+# First match wins, even if Java subsequently denies the tool.
+OFFLINE_TOOLS = [
+    ("previewCreditBatch", ["加分", "素拓分", "批量加分"]),
+    ("draftArticleFromActivity", ["起草", "写稿", "推文", "新闻稿", "公告草稿"]),
+    ("generateActivitySchedule", ["排班"]),
+    ("queryMyPendingWork", ["待办", "待我", "等我", "要处理", "待审", "未读"]),
+    ("searchMaterials", ["材料", "找一下", "文件", "资料", "策划书在哪"]),
+    ("queryCommonFreeTime", ["有空", "空闲", "开会", "时间冲突"]),
+    ("queryAttendance", ["考勤", "缺勤", "请假", "出勤"]),
+    ("queryRosterSigninStats", ["签到", "签到率", "应签", "已签"]),
+    ("queryPartyMemberProgress", ["党员", "发展进度", "积极分子", "预备党员"]),
+    ("queryCreditRecords", ["素拓", "加了多少分", "积分"]),
+    ("queryNotifications", ["通知", "公告"]),
+    ("queryActivityTasks", ["逾期", "任务", "进度", "甘特"]),
+    ("searchArticles", ["稿件", "审核", "推文状态"]),
+    ("queryActivityOverview", ["活动", "本月", "最近", "有什么"]),
+]
+
+
+def offline_tool(text):
+    for tool, keywords in OFFLINE_TOOLS:
+        if any(word in text for word in keywords):
+            args = {}
+            if tool in {"searchMaterials", "queryPartyMemberProgress"}:
+                keyword = re.sub(
+                    r"帮我|请|麻烦|找一下|找找|查一下|查询|搜索|有没有|在哪|在哪里",
+                    "",
+                    text,
+                )
+                keyword = re.sub(
+                    r"的材料|材料|的文件|文件|的策划书|策划书|的资料|资料", "", keyword
+                )
+                args["keyword"] = re.sub(r"[？?。！!，,、]", "", keyword).strip()[:30]
+            return {"tool": tool, "args": args}
+    return {}
+
+
+def collaboration_route(goal, experts):
+    if not {"planning", "writing", "data", "scheduling"}.intersection(experts):
+        return {"reason": "单点查询，无需组队"}
+    query = "retrieval" in experts
+    compound = any(
+        word in goal for word in ("并", "然后", "同时", "顺便", "以及", "接着")
+    )
+    formal = any(
+        word in goal
+        for word in ("策划书", "推文", "新闻稿", "公告", "报道", "稿件", "方案")
+    )
+    publication = "reviewer" in experts and ("发布" in goal or "群发" in goal)
+    if not publication and (
+        len(set(experts) - {"reviewer"}) < 2 or not (query or compound)
+    ):
+        return {"reason": "单一产出任务，单 Agent 即可"}
+    review = formal and any(
+        word in goal for word in ("公告", "推文", "新闻", "报道", "发布")
+    )
+    if query:
+        reason = "需要跨域检索与成文"
+    elif formal:
+        reason = "需要产出正式材料"
+    elif compound:
+        reason = "含多个连续动作"
+    else:
+        reason = "任务需要多步协作"
+    return {"mode": "P3" if review else "P1", "reason": reason}
+
+
 def main():
     request = json.loads(input())
-    if "goal" in request:
+    if "offline" in request:
+        print(json.dumps(offline_tool(request["offline"])))
+    elif "experts" in request:
+        print(json.dumps(collaboration_route(request["goal"], request["experts"])))
+    elif "goal" in request:
         print(json.dumps(plan(request["goal"], request["enabled"])))
     elif "nodes" in request:
         request["nodes"] = [SimpleNamespace(**node) for node in request["nodes"]]

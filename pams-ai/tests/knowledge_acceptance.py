@@ -137,7 +137,7 @@ def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start
     assert baseline >= 0.85
     start_api()
 
-    # Give the staged snapshot an older body, then restore the same corpus used by Java for scoring.
+    # Give the staged snapshot an older body, then restore the same corpus used by standalone Python for scoring.
     sql("UPDATE pams.kb_document SET body='志愿时长可在活动结束后一周内补录。' WHERE id=101")
     response = public.post("kb/reindex/jobs")
     response.raise_for_status()
@@ -232,7 +232,7 @@ def verify_knowledge(public, internal, sql, submit, wait, rabbit_url, tls, start
     assert '"sourceId":101' in frame and "fixture:never-granted" not in frame
     assert all(gate.with_suffix("." + operation).exists() for operation in ("terms", "rank", "citations"))
     python = recall(sql, submit, wait)
-    print(f"中文固定查询集 Recall@5 Java={baseline:.3f} Python={python:.3f}")
+    print(f"中文固定查询集 Recall@5 python_local={baseline:.3f} python_remote={python:.3f}")
     assert python >= baseline * 0.95
 
     gate.touch()

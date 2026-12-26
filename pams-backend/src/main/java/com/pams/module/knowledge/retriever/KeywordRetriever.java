@@ -1,6 +1,7 @@
 package com.pams.module.knowledge.retriever;
 
 import com.pams.common.OrgContext;
+import com.pams.module.knowledge.python.LocalKnowledge;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.knowledge.python.PythonKnowledgeClient;
 import com.pams.module.knowledge.source.KnowledgeSource;
@@ -8,7 +9,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,57 +66,42 @@ public class KeywordRetriever implements KnowledgeRetriever {
     public List<ScoredChunk> search(String query, ToolContext ctx, int topK) {
         if (query == null || query.isBlank() || topK <= 0) return List.of();
 
-        int t1Limit = Math.max(topK * 2, 20);
-        int t2Limit = Math.max(topK / 2, 3);
-        boolean usePython = python != null && python.enabledFor(OrgContext.getOrDefault());
-        var terms = usePython ? python.terms(query) : null;
-        List<ScoredChunk> t1;
-        List<ScoredChunk> t2;
-        if (terms == null) {
-            t1 = mode.fulltextAvailable() ? search.fulltextT1(query, ctx, t1Limit) : search.likeT1(query, ctx, t1Limit);
-            t2 = search.titleMatchT2(query, ctx, t2Limit);
-        } else {
-            t1 = mode.fulltextAvailable() ? search.fulltextT1(query, ctx, t1Limit, terms)
+        try (var local = new LocalKnowledge()) {
+            boolean remote = python != null && python.enabledFor(OrgContext.getOrDefault());
+            var terms = remote ? python.terms(query) : null;
+            if (terms == null) terms = local.terms(query);
+            int t1Limit = Math.max(topK * 2, 20);
+            var t1 = mode.fulltextAvailable() ? search.fulltextT1(terms, ctx, t1Limit)
                     : search.likeT1(terms.tokens(), ctx, t1Limit);
-            t2 = search.titleMatchT2(terms.tokens(), ctx, t2Limit);
-        }
+            var t2 = search.titleMatchT2(terms.tokens(), ctx, Math.max(topK / 2, 3));
 
-        List<ScoredChunk> merged = new ArrayList<>(t1.size() + t2.size());
-        List<PythonKnowledgeClient.Candidate> candidates = new ArrayList<>();
-        Map<String, Integer> groups = new LinkedHashMap<>();
-        for (boolean titleOnly : new boolean[]{false, true}) {
-            for (ScoredChunk chunk : titleOnly ? t2 : t1) {
-                double score = titleOnly ? T2_TITLE_SCORE : chunk.score();
-                double weight = weightOf(chunk.sourceType());
-                merged.add(chunk.withScore(score * weight));
-                if (usePython) {
+            List<ScoredChunk> merged = new ArrayList<>(t1.size() + t2.size());
+            List<PythonKnowledgeClient.Candidate> candidates = new ArrayList<>();
+            Map<String, Integer> groups = new LinkedHashMap<>();
+            for (boolean titleOnly : new boolean[]{false, true}) {
+                for (ScoredChunk chunk : titleOnly ? t2 : t1) {
+                    double score = titleOnly ? T2_TITLE_SCORE : chunk.score();
+                    double weight = weightOf(chunk.sourceType());
+                    merged.add(chunk.withScore(score * weight));
                     int group = groups.computeIfAbsent(key(chunk), ignored -> groups.size());
                     candidates.add(new PythonKnowledgeClient.Candidate(group, score, weight, titleOnly));
                 }
             }
-        }
-        if (usePython && !candidates.isEmpty()) {
-            var ranked = python.rank(candidates, topK);
-            var seen = new java.util.HashSet<Integer>();
-            if (ranked != null && ranked.size() == Math.min(groups.size(), topK) && ranked.stream().allMatch(
-                    i -> i != null && i >= 0 && i < candidates.size() && seen.add(candidates.get(i).group()))) {
-                return ranked.stream().map(merged::get).toList();
+            if (candidates.isEmpty()) return List.of();
+            int expected = Math.min(groups.size(), topK);
+            var ranked = remote ? python.rank(candidates, topK) : null;
+            if (!valid(ranked, candidates, expected)) {
+                ranked = local.rank(candidates, topK);
+                if (!valid(ranked, candidates, expected)) throw new IllegalStateException("知识库排序结果无效");
             }
+            return ranked.stream().map(merged::get).toList();
         }
+    }
 
-        // 同源去重：同一个 (sourceKey, seq) 只保留最高分。
-        // D12 之后源变多，同一份内容被两个源收录的概率上升（方案 R9）
-        Map<String, ScoredChunk> best = new LinkedHashMap<>();
-        for (ScoredChunk c : merged) {
-            String key = key(c);
-            ScoredChunk old = best.get(key);
-            if (old == null || c.score() > old.score()) best.put(key, c);
-        }
-
-        return best.values().stream()
-                .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
-                .limit(topK)
-                .toList();
+    private boolean valid(List<Integer> ranked, List<PythonKnowledgeClient.Candidate> candidates, int expected) {
+        var seen = new java.util.HashSet<Integer>();
+        return ranked != null && ranked.size() == expected && ranked.stream().allMatch(
+                i -> i != null && i >= 0 && i < candidates.size() && seen.add(candidates.get(i).group()));
     }
 
     private String key(ScoredChunk chunk) {

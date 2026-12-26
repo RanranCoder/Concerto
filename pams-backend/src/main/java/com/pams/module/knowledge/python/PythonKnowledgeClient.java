@@ -83,7 +83,7 @@ public class PythonKnowledgeClient {
                 .map(window -> List.of(window.getSection(), window.getStart(), window.getEnd())).toList();
     }
 
-    private boolean validTerms(List<String> terms, String query) {
+    static boolean validTerms(List<String> terms, String query) {
         return terms != null && terms.size() <= 12
                 && terms.stream().allMatch(term -> term != null && !term.isBlank() && query.contains(term));
     }

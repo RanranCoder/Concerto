@@ -1,6 +1,8 @@
 package com.pams.module.agent.orchestration;
 
 import com.pams.module.agent.registry.AgentCatalog;
+import com.pams.module.agent.python.LocalPython;
+import java.util.Map;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -91,59 +93,14 @@ public class CollaborationRouter {
             return Decision.single("任务规模超出协作预算");
         }
 
-        // 是否含「产出型」环节（写作/策划/事务），以及是否需要审查
-        boolean hasProducer = experts.stream().anyMatch(this::isProducer);
-        boolean hasRetrieval = experts.contains(AgentCatalog.RETRIEVAL);
-        boolean compoundVerb = containsAny(goal, "并", "然后", "同时", "顺便", "以及", "接着");
-        boolean formalDoc = containsAny(goal, "策划书", "推文", "新闻稿", "公告", "报道", "稿件", "方案");
-
-        // 纯查询：只有检索专家 → 单 Agent 一次工具调用就够
-        if (!hasProducer) {
-            return Decision.single("单点查询，无需组队");
+        try (var runtime = new LocalPython()) {
+            var proposal = runtime.exchange(Map.of("goal", new com.pams.module.agent.core.PolicyGuard().mask(goal),
+                    "experts", experts));
+            String reason = proposal.required("reason").asText();
+            String proposedMode = proposal.path("mode").asText("");
+            if (!List.of("P1", "P3").contains(proposedMode)) return Decision.single(reason);
+            String labels = String.join("、", experts.stream().map(AgentCatalog::displayName).toList());
+            return new Decision(true, reason + "，已派 " + experts.size() + " 个专家（" + labels + "）", proposedMode, experts);
         }
-        boolean publicationReview = experts.contains(AgentCatalog.REVIEWER) && containsAny(goal, "发布", "群发");
-        long executionExperts = experts.stream().filter(expert -> !AgentCatalog.REVIEWER.equals(expert)).count();
-        if (!publicationReview && (executionExperts < 2 || (!hasRetrieval && !compoundVerb))) {
-            return Decision.single("单一产出任务，单 Agent 即可");
-        }
-        // 需人工确认的对外内容（公告/推文）走反思回路，由审查专家把关后再出确认卡
-        boolean needsReview = formalDoc && containsAny(goal, "公告", "推文", "新闻", "报道", "发布");
-        String collabMode = needsReview ? "P3" : "P1";
-
-        String reason = buildReason(experts, hasRetrieval, compoundVerb, formalDoc);
-        return new Decision(true, reason, collabMode, experts);
-    }
-
-    private String buildReason(List<String> experts, boolean crossDomain, boolean compoundVerb, boolean formalDoc) {
-        StringBuilder sb = new StringBuilder();
-        if (crossDomain) {
-            sb.append("需要跨域检索与成文");
-        } else if (formalDoc) {
-            sb.append("需要产出正式材料");
-        } else if (compoundVerb) {
-            sb.append("含多个连续动作");
-        } else {
-            sb.append("任务需要多步协作");
-        }
-        sb.append("，已派 ").append(experts.size()).append(" 个专家（");
-        sb.append(String.join("、", experts.stream().map(AgentCatalog::displayName).toList()));
-        sb.append("）");
-        return sb.toString();
-    }
-
-    private boolean isProducer(String agent) {
-        return AgentCatalog.WRITING.equals(agent)
-                || AgentCatalog.PLANNING.equals(agent)
-                || AgentCatalog.DATA.equals(agent)
-                || AgentCatalog.SCHEDULING.equals(agent);
-    }
-
-    private boolean containsAny(String text, String... keys) {
-        for (String k : keys) {
-            if (text.contains(k)) {
-                return true;
-            }
-        }
-        return false;
     }
 }

@@ -4,7 +4,7 @@ WORKDIR /app/pams-backend
 COPY pams-backend/pom.xml .
 RUN mvn -q -B dependency:go-offline
 COPY contracts/proto /app/contracts/proto
-COPY pams-ai/concerto_ai/local_runtime.py /app/pams-ai/concerto_ai/
+COPY pams-ai/concerto_ai/local_runtime.py pams-ai/concerto_ai/knowledge_core.py /app/pams-ai/concerto_ai/
 COPY pams-backend/src ./src
 RUN mvn -q -B package -DskipTests
 

@@ -11,3 +11,4 @@
 !pams-ai/
 !pams-ai/concerto_ai/
 !pams-ai/concerto_ai/local_runtime.py
+!pams-ai/concerto_ai/knowledge_core.py

@@ -5,6 +5,7 @@ import com.pams.module.knowledge.entity.KbChunk;
 import com.pams.module.knowledge.python.KnowledgeChunkWindows;
 import com.pams.module.knowledge.python.KnowledgeIndexRevision;
 import com.pams.module.knowledge.python.PythonKnowledgeClient;
+import com.pams.module.knowledge.python.LocalKnowledge;
 import com.pams.module.knowledge.repository.KbChunkRepository;
 import com.pams.module.knowledge.source.KnowledgeSource;
 import lombok.extern.slf4j.Slf4j;
@@ -93,8 +94,10 @@ public class KnowledgeIndexer {
         chunkRepository.deleteBySourceType(source.sourceType());
 
         int written = 0;
-        for (KnowledgeSource.KnowledgeDoc doc : source.extractAll()) {
-            written += writeDoc(doc, false);
+        try (var local = new LocalKnowledge()) {
+            for (var doc : source.extractAll()) {
+                if (doc != null) written += store(doc, chunker.chunk(doc, local));
+            }
         }
         return written;
     }
@@ -120,7 +123,7 @@ public class KnowledgeIndexer {
 
         int written = 0;
         for (KnowledgeSource.KnowledgeDoc doc : src.extractOne(sourceId)) {
-            written += writeDoc(doc, true);
+            written += writeDoc(doc);
         }
         if (written == 0) {
             log.info("知识库增量重建：源 {}({}) 已无内容，已清理其分块", sourceType, sourceId);
@@ -130,10 +133,10 @@ public class KnowledgeIndexer {
 
     /* ------------------------------------------------------------------ 内部 */
 
-    private int writeDoc(KnowledgeSource.KnowledgeDoc doc, boolean allowPython) {
+    private int writeDoc(KnowledgeSource.KnowledgeDoc doc) {
         if (doc == null || doc.sections() == null || doc.sections().isEmpty()) return 0;
 
-        if (allowPython && python != null && python.enabledFor(OrgContext.getOrDefault()) && !restricted(doc)) {
+        if (python != null && python.enabledFor(OrgContext.getOrDefault()) && !restricted(doc)) {
             var sections = KnowledgeChunkWindows.sections(doc);
             try {
                 return store(doc, KnowledgeChunkWindows.materialize(doc, sections, python.chunks(sections)));

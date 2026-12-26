@@ -9,13 +9,14 @@ import java.util.concurrent.*;
 /** One isolated interpreter per standalone operation. Only control metadata crosses the pipe. */
 public final class LocalPython implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String SCRIPT = script();
+    private static final String SCRIPT = script("/agent/local_runtime.py");
+    private static final String KNOWLEDGE = script("/agent/knowledge_core.py");
     private final Process process;
     private final BufferedReader output;
     private final BufferedWriter input;
 
-    private static String script() {
-        try (var resource = LocalPython.class.getResourceAsStream("/agent/local_runtime.py")) {
+    private static String script(String resourcePath) {
+        try (var resource = LocalPython.class.getResourceAsStream(resourcePath)) {
             if (resource == null) throw new IllegalStateException("缺少 Python 编排模块");
             // Keep the Windows command line free of nested double quotes and newlines.
             // Only the packaged resource goes into -c. Request data always travels over stdin.
@@ -27,9 +28,17 @@ public final class LocalPython implements AutoCloseable {
     }
 
     public LocalPython() {
+        this(SCRIPT);
+    }
+
+    public static LocalPython knowledge() {
+        return new LocalPython(KNOWLEDGE);
+    }
+
+    private LocalPython(String script) {
         var binary = System.getProperty("os.name").startsWith("Windows") ? "python" : "python3";
         var builder = new ProcessBuilder(System.getenv().getOrDefault("PAMS_AGENT_PYTHON_BIN", binary),
-                "-I", "-S", "-X", "utf8", "-c", SCRIPT);
+                "-I", "-S", "-X", "utf8", "-c", script);
         builder.environment().keySet().removeIf(key -> !key.equalsIgnoreCase("SystemRoot")
                 && !key.equalsIgnoreCase("PATH"));
         try {

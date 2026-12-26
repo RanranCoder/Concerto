@@ -168,7 +168,10 @@
       <resource><directory>src/main/resources</directory></resource>
       <resource>
         <directory>../pams-ai/concerto_ai</directory>
-        <includes><include>local_runtime.py</include></includes>
+        <includes>
+          <include>local_runtime.py</include>
+          <include>knowledge_core.py</include>
+        </includes>
         <targetPath>agent</targetPath>
       </resource>
     </resources>

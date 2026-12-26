@@ -1,5 +1,6 @@
 package com.pams.module.agent.core;
 
+import com.pams.module.knowledge.python.LocalKnowledge;
 import com.pams.module.knowledge.retriever.ScoredChunk;
 import com.pams.module.knowledge.source.KnowledgeSource;
 import lombok.extern.slf4j.Slf4j;
@@ -9,7 +10,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,6 +52,10 @@ public class CitationMapper {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pams.module.knowledge.python.PythonKnowledgeClient python;
 
+    private static boolean valid(List<Integer> ordered, Set<Integer> expected) {
+        return ordered != null && ordered.size() == expected.size() && new HashSet<>(ordered).equals(expected);
+    }
+
     private final Map<String, KnowledgeSource> sources = new LinkedHashMap<>();
 
     public CitationMapper(List<KnowledgeSource> all) {
@@ -73,18 +78,21 @@ public class CitationMapper {
 
         List<Integer> markers = REF.matcher(answer == null ? "" : answer).results()
                 .map(ref -> Integer.parseInt(ref.group(1))).toList();
-        Set<Integer> seen = new LinkedHashSet<>();
+        Set<Integer> expected = new HashSet<>();
         for (int no : markers) {
             if (no < 1 || no > allowed.size()) fabricated++;
-            else seen.add(no);
+            else expected.add(no);
         }
-        List<Integer> ordered = null;
-        if (python != null && !markers.isEmpty() && python.enabledFor(com.pams.common.OrgContext.getOrDefault())) {
-            var organized = python.citations(markers, allowed.size());
-            if (organized != null && organized.size() == seen.size()
-                    && new LinkedHashSet<>(organized).equals(seen)) ordered = organized;
+        if (expected.isEmpty()) return new MapResult(List.of(), fabricated, 0);
+        var ordered = python != null && python.enabledFor(com.pams.common.OrgContext.getOrDefault())
+                ? python.citations(markers, allowed.size()) : null;
+        if (!valid(ordered, expected)) {
+            try (var local = new LocalKnowledge()) {
+                ordered = local.citations(markers, allowed.size());
+            }
+            if (!valid(ordered, expected)) throw new IllegalStateException("知识库引用编号无效");
         }
-        for (int no : ordered == null ? List.copyOf(seen) : ordered) {
+        for (int no : ordered) {
             ScoredChunk c = allowed.get(no - 1);
 
             // R16 硬断言：快照类引用必须带数据截止时间，否则用户会把"某时刻的数字"

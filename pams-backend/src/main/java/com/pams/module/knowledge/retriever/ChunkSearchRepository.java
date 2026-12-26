@@ -1,6 +1,7 @@
 package com.pams.module.knowledge.retriever;
 
 import com.pams.common.OrgContext;
+import com.pams.module.knowledge.python.PythonKnowledgeClient;
 import com.pams.config.SqlDialect;
 import com.pams.module.agent.core.ToolContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,7 +12,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /** 检索条件在 SQL 内按组织和权限约束，T2 只匹配标题。 */
 @Repository
@@ -31,19 +31,13 @@ public class ChunkSearchRepository {
             FROM %s c
             WHERE %s
             """;
-    private static final Pattern TRIGRAM_WORD = Pattern.compile("[\\p{IsHan}]{3,}|[A-Za-z0-9]{3,}");
 
-    /** T1 使用 PostgreSQL 三元组索引检索 */
     public List<ScoredChunk> fulltextT1(String query, ToolContext ctx, int limit) {
-        return fulltextT1(query, ctx, limit, null);
+        return fulltextT1(tokenizer.terms(query), ctx, limit);
     }
 
-    List<ScoredChunk> fulltextT1(String query, ToolContext ctx, int limit,
-                                com.pams.module.knowledge.python.PythonKnowledgeClient.Terms terms) {
-        List<String> phrases = terms == null ? TRIGRAM_WORD.matcher(query).results()
-                .map(java.util.regex.MatchResult::group).distinct().limit(QueryTokenizer.MAX_TOKENS).toList()
-                : terms.phrases();
-        return trigramT1(phrases, terms == null ? tokenizer.tokenize(query) : terms.tokens(), ctx, limit);
+    List<ScoredChunk> fulltextT1(PythonKnowledgeClient.Terms terms, ToolContext ctx, int limit) {
+        return trigramT1(terms.phrases(), terms.tokens(), ctx, limit);
     }
 
     private List<ScoredChunk> trigramT1(List<String> phrases, List<String> tokens, ToolContext ctx, int limit) {

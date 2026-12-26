@@ -6,9 +6,9 @@ Java 按组织、模式、引用和模型可用性选择聊天执行路径。受
 
 ## 单机编排
 
-Maven 从 [local_runtime.py](concerto_ai/local_runtime.py) 打包单机编排模块。更新它后需要重新构建后端 JAR。测试和直接运行 JAR 需要 Python 3.12–3.14，可设置 `PAMS_AGENT_PYTHON_BIN`。后端 Docker 镜像自带解释器。
+Maven 从 [local_runtime.py](concerto_ai/local_runtime.py) 和 [knowledge_core.py](concerto_ai/knowledge_core.py) 打包单机编排与知识库计算模块。更新任一模块后需要重新构建后端 JAR。测试和直接运行 JAR 需要 Python 3.12–3.14，可设置 `PAMS_AGENT_PYTHON_BIN`。后端 Docker 镜像自带解释器。
 
-未启用远程 Worker 或请求不满足外发条件时，后端通过标准输入输出调用本机 Python。Python 决定普通对话和专家的调用轮次、补充指令后的续跑、知识问答策略和协作节点顺序。协作规划与调度和 gRPC 服务共用实现。Java 持有模型连接、执行授权工具、复核来源、落库并推送事件。显式记忆命令由 Java 直接处理。单机解释器启动失败时请求失败，不切到其他模型服务。
+未启用远程 Worker 或请求不满足外发条件时，后端通过标准输入输出调用本机 Python。Python 决定离线规则模式的工具选择、普通对话的协作升级和专家调用轮次、补充指令后的续跑、知识问答策略和协作节点顺序。协作规划与调度和 gRPC 服务共用实现。Java 持有模型连接、执行授权工具、复核来源、落库并推送事件。显式记忆命令由 Java 直接处理。单机解释器启动失败时请求失败，不切到其他模型服务。
 
 `agent.route` 中的 `python_local` 表示单机编排，`python` 表示远程队列入口。协作调度分别记录 `python_local_collab` 和 `python_collab`。原有组织名单控制远程服务及凭据外发范围。存量远程任务继续通过原服务恢复，已持久化的受控计划和无 Python 标记的历史任务保留原执行方式。
 
@@ -92,11 +92,13 @@ Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选
 
 ## 知识库计算与重建
 
+本机与远程 Python 使用同一份查询改写、分词、候选排序、引用筛选和文档分块算法。关闭远程服务或返回的计算结果未通过校验时，Java 使用本机 Python 计算。Java 负责 SQL 权限范围、校验候选序号与分块范围、引用回源及持久化。本机切块只传递保留句末标点与换行位置的等长掩码，原文由 Java 按 Unicode 码点截取。批量重建在每个知识源内复用解释器。
+
 - 设置 `PAMS_AGENT_KB_PYTHON_ENABLED=true`，在 `PAMS_AGENT_KB_PYTHON_ORGS` 中填入试点组织 ID。Compose 增加 `--profile knowledge`，并将能验证 `ai-api` 的 CA 文件 `ca.crt` 放入 `PAMS_AI_KNOWLEDGE_CA_DIR`。
 - 独立队列为 `concerto.knowledge.python.v1.work`，索引 Worker 默认并发 1。可通过 `PAMS_AI_INDEX_AMQP_URL` 配置该 Worker 的 AMQPS 消费账号，并用 `PAMS_AI_INDEX_WORKER_CONCURRENCY` 调整单进程预算。消息携带任务和派发标识，Worker 凭租约逐篇领取段落并提交分块位置。
 - 灰度组织的每日全量重建自动入队。有 `kb:index:manage` 的用户也可以调用 `POST /api/kb/reindex/jobs`，通过 `GET /api/kb/reindex/jobs/latest` 查看任务与 `activeVersion`。当前分块在新版本完成校验并提交前保持可检索。租约失效或重建期间发生增量索引写入时，会重新领取并生成快照，最多尝试四次。
-- 临时关闭 `PAMS_AGENT_KB_PYTHON_ENABLED` 可恢复 Java 计算和每日同步重建。需要立即补索引时，可调用 `POST /api/kb/reindex`。已启用索引仍由 Java 使用 PostgreSQL 继续服务。
-- 交叉测试使用固定的合成中文问句和人工标注来源，在 PostgreSQL 上计算 Java 和 Python 的 Recall@5。同一测试覆盖暂存结果、过期租约、并发索引更新、跨租户隔离及引用回传前撤权。内网语料基线请在预发环境另行复测。
+- 临时关闭 `PAMS_AGENT_KB_PYTHON_ENABLED` 可切换到本机 Python 计算和每日同步重建。需要立即补索引时，可调用 `POST /api/kb/reindex`。已启用索引仍由 Java 使用 PostgreSQL 继续服务。
+- 交叉测试使用固定的合成中文问句和人工标注来源，在 PostgreSQL 上对比本机 Python 和远程 Python 的 Recall@5。同一测试覆盖暂存结果、过期租约、并发索引更新、跨租户隔离及引用回传前撤权。内网语料基线请在预发环境另行复测。
 
 [内部 OpenAPI](contracts/internal-knowledge-v1.openapi.yaml) · [重建消息 Schema](contracts/knowledge-dispatch-v1.schema.json)
 
