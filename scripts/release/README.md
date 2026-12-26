@@ -57,6 +57,8 @@ python3 scripts/release/agent_rollout.py --release "$approved_commit" --model "$
   --fixture "$snapshot_id" --batch "$batch" "$log_dir"/backend*.log > "$batch-routing.json"
 ```
 
+首批只读冒烟使用专门的测试时段，只发送预期走模型的只读问题。给上面的统计命令追加 `--check-readonly "$org_id" --inventory "$batch-inventory.json"`，使用同批次结束后的清单。检查 `readonlyCheck.issues`，非空时命令输出报告并返回 1。目标组织至少要有一条非续跑只读请求，全部须为 `readonly_model`、`python_model`、成功结束且有首段文本。日志异常和目标组织回执差异也会阻止通过。混合流量中正常的 Java 分流会触发告警。人工核对快照时间、组织覆盖、Worker 消费、权限与业务回执后再决定是否扩大范围。
+
 - 清单按组织汇总在途请求、任务、协作恢复状态、Worker 版本、过期租约或截止时间、未发布消息和未交付事件。协作状态前缀为黑板中的 `pythonScheduled`。文件记录、带引用的会话流分别计数。另查 RabbitMQ 就绪、未确认和死信消息，校验文件实物与备份可恢复性。
 - `receipt_mismatch` 表示 Worker 关联动作缺失、等待状态冲突或成功动作缺少成功任务、结果或续跑。逐笔对照业务数据和审计回执。发现异常、越权或重复写入时立即暂停受影响写入，结果未知时人工对账，禁止自动重放。
 - 批次报告按组织、模式、引擎和原因聚合。协作以规划时选择的调度方为准，Worker 以提交后入队记录为准，`continuation` 单列。入队后还需核对消费记录。没有入队证据的 Python 请求标为 `unconfirmed`。同组织同请求的相同事件去重。冲突、孤立、格式异常、未结束或空样本均需核实，不能据此放行。

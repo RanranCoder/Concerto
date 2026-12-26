@@ -97,6 +97,30 @@ def summarize(lines):
     }
 
 
+def readonly_issues(report, inventory, org):
+    """Check a dedicated read-only smoke run, excluding action continuations."""
+    issues = [key for key in ("conflictingRequests", "orphanRequests", "invalidLines") if report[key]]
+    rows = [
+        row for row in report["groups"]
+        if row["org"] == org and row["mode"] == "readonly" and row["reason"] != "continuation"
+    ]
+    if not rows:
+        issues.append("missingReadonly")
+    for row in rows:
+        if row["engine"] != "python_model" or row["reason"] != "readonly_model":
+            issues.append("unexpectedRoute")
+        if row["failures"] or row["states"].get("SUCCESS", 0) != row["requests"]:
+            issues.append("incompleteOrFailed")
+        if row["textSamples"] != row["requests"]:
+            issues.append("missingText")
+    if not inventory.get("snapshot") or not isinstance(inventory.get("inventory"), list):
+        issues.append("invalidInventory")
+    elif any(item["org"] == org and item["category"] == "receipt_mismatch"
+             for item in inventory["inventory"]):
+        issues.append("receiptMismatch")
+    return sorted(set(issues))
+
+
 def read_logs(paths):
     for path in paths:
         with path.open(encoding="utf-8", errors="replace") as source:
@@ -109,12 +133,25 @@ if __name__ == "__main__":
     parser.add_argument("--model", required=True)
     parser.add_argument("--fixture", required=True)
     parser.add_argument("--batch", required=True)
+    parser.add_argument("--check-readonly", type=int, metavar="ORG")
+    parser.add_argument("--inventory", type=Path)
     parser.add_argument("logs", nargs="+", type=Path)
     args = parser.parse_args()
+    if (args.check_readonly is None) != (args.inventory is None):
+        parser.error("--check-readonly and --inventory must be supplied together")
     report = summarize(read_logs(args.logs))
+    if args.inventory:
+        inventory = json.loads(args.inventory.read_text(encoding="utf-8-sig"))
+        report["readonlyCheck"] = {
+            "org": args.check_readonly,
+            "snapshot": inventory.get("snapshot"),
+            "issues": readonly_issues(report, inventory, args.check_readonly),
+        }
     print(
         json.dumps(
             dict(release=args.release, model=args.model, fixture=args.fixture, batch=args.batch, **report),
             indent=2,
         )
     )
+    if args.inventory and report["readonlyCheck"]["issues"]:
+        raise SystemExit(1)

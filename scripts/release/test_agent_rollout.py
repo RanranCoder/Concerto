@@ -1,9 +1,27 @@
 import unittest
 
-from agent_rollout import p95, summarize
+from agent_rollout import p95, readonly_issues, summarize
 
 
 class RolloutTest(unittest.TestCase):
+    def test_readonly_smoke(self):
+        logs = [
+            "agent.route request=abcdefgh mode=readonly engine=python reason=readonly_model org=1",
+            "agent.dispatch request=abcdefgh mode=readonly engine=python_model continuation=false org=1",
+            "agent.finish request=abcdefgh firstTextMs=20 elapsedMs=40 state=SUCCESS org=1 event=MESSAGE_DONE",
+        ]
+        snapshot = {"snapshot": "2026-12-26", "inventory": []}
+        report = summarize(logs)
+        self.assertEqual(readonly_issues(report, snapshot, 1), [])
+        self.assertIn("invalidInventory", readonly_issues(report, {}, 1))
+        self.assertIn("missingReadonly", readonly_issues(report, snapshot, 2))
+        self.assertIn("unexpectedRoute", readonly_issues(summarize(logs[::2]), snapshot, 1))
+        self.assertIn("incompleteOrFailed", readonly_issues(summarize(logs[:2]), snapshot, 1))
+        continuation = [logs[1].replace("false", "true"), logs[2]]
+        self.assertIn("missingReadonly", readonly_issues(summarize(continuation), snapshot, 1))
+        snapshot["inventory"].append({"org": 1, "category": "receipt_mismatch"})
+        self.assertEqual(readonly_issues(report, snapshot, 1), ["receiptMismatch"])
+
     def test_scheduler_overrides_entry_and_repeated_logs_are_deduplicated(self):
         logs = [
             "INFO agent.route request=abcdefgh mode=standard background=true engine=java reason=write_scope org=1",
