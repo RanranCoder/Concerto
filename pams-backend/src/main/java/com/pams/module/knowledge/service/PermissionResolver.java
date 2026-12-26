@@ -96,6 +96,29 @@ public class PermissionResolver {
         return new FilteredChunks(List.copyOf(allowed), filtered);
     }
 
+    // Re-read through the source adapter, including changes not yet reflected in the search index.
+    @org.springframework.transaction.annotation.Transactional(readOnly = true,
+            propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public String sourceDigest(List<ScoredChunk> hits, ToolContext ctx) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            var seen = new java.util.HashSet<String>();
+            for (var hit : hits) {
+                if (!seen.add(hit.sourceType() + ":" + hit.sourceId())) continue;
+                var source = sources.get(hit.sourceType());
+                if (source == null || !source.canAccess(ctx, hit.sourceId())) return null;
+                var docs = source.extractOne(hit.sourceId());
+                if (docs.isEmpty()) return null;
+                digest.update(JSON.writeValueAsBytes(docs));
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static final tools.jackson.databind.json.JsonMapper JSON = new tools.jackson.databind.json.JsonMapper();
+
     /**
      * 复核结果。
      *

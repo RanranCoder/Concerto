@@ -122,13 +122,24 @@ public class KbPipeline {
                 c.sourceKey(), c.seq(), null, c.path(), null, null, null, null, c.score())).toList();
         var diagnostics = new KnowledgeQuery.RetrievalOutcome(hits, outcome.hitCount(), outcome.filteredCount(),
                 outcome.topScore(), outcome.scanMs(), outcome.skipReason());
-        return new PreparedAnswer(diagnostics, safe, startedAt, false);
+        return new PreparedAnswer(diagnostics, safe, startedAt, false, null);
+    }
+
+    public PreparedAnswer prepareWorker(String question, ToolContext ctx) {
+        var prepared = prepare(question, ctx);
+        if (prepared.fragments().isEmpty()) return prepared;
+        var digest = knowledgeQuery.sourceDigest(prepared.fragments(), ctx);
+        if (digest == null) return prepared.revoke();
+        return new PreparedAnswer(prepared.retrieval(), prepared.fragments(), prepared.startedAt(), false, digest);
     }
 
     public PreparedAnswer review(PreparedAnswer prepared, ToolContext ctx) {
-        if (prepared.fragments().isEmpty() || knowledgeQuery.stillAccessible(prepared.fragments(),
-                authorization == null ? ctx : authorization.refresh(ctx))) return prepared;
-        return new PreparedAnswer(prepared.retrieval(), List.of(), prepared.startedAt(), true);
+        if (prepared.fragments().isEmpty()) return prepared;
+        var current = authorization == null ? ctx : authorization.refresh(ctx);
+        boolean allowed = prepared.sourceDigest() == null
+                ? knowledgeQuery.stillAccessible(prepared.fragments(), current)
+                : prepared.sourceDigest().equals(knowledgeQuery.sourceDigest(prepared.fragments(), current));
+        return allowed ? prepared : prepared.revoke();
     }
 
     public List<LlmProvider.ChatMessage> modelMessages(String question, PreparedAnswer prepared, ToolContext ctx) {
@@ -320,5 +331,9 @@ public class KbPipeline {
                             List<Map<String, Object>> citations) {}
 
     public record PreparedAnswer(KnowledgeQuery.RetrievalOutcome retrieval, List<ScoredChunk> fragments,
-                                 long startedAt, boolean revoked) {}
+                                 long startedAt, boolean revoked, String sourceDigest) {
+        PreparedAnswer revoke() {
+            return new PreparedAnswer(retrieval, List.of(), startedAt, true, null);
+        }
+    }
 }

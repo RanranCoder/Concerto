@@ -13,7 +13,9 @@ TEXT = model.ModelReply("结果", ())
 
 
 def run(monkeypatch, replies, *, result="已查询", rounds=3):
-    turn = SimpleNamespace(connection=object(), history=[], summary="摘要", tools=[READ])
+    connection = SimpleNamespace(credential=SimpleNamespace(protocol="openai_responses"))
+    turn = SimpleNamespace(connection=connection, context_bytes=64512, allow_answer_progress=False,
+                           history=[], summary="摘要", tools=[READ])
     worker = SimpleNamespace(tool_rounds=rounds, turn=AsyncMock(return_value=turn),
                              invoke=AsyncMock(return_value=result))
     generate = AsyncMock(side_effect=replies)
@@ -64,3 +66,20 @@ def test_cancellation_does_not_retry_or_invoke(monkeypatch):
         asyncio.run(task)
     assert generate.await_count == 1
     worker.invoke.assert_not_awaited()
+
+
+def test_budget_preserves_live_turn_and_removes_old_answers_with_questions():
+    system = {"role": "system", "content": "系统"}
+    current = {"role": "user", "content": "当前问题"}
+    history = [{"role": "user", "content": "旧" * 150}, {"role": "assistant", "content": "旧答案"}]
+    messages, _ = orchestration.fit_context([system, *history, current], [], 250, history=True)
+    assert messages == [system, current]
+
+
+def test_budget_preserves_tool_schema_and_never_mutates_the_directory():
+    tool = READ.model_copy(update={"description": "名" * 1000, "parameters": {"required": ["id"]}})
+    _, fitted = orchestration.fit_context([], [tool], 600)
+    assert len(fitted[0].description) < 130 and len(tool.description) == 1000
+    assert fitted[0].parameters == {"required": ["id"]}
+    with pytest.raises(model.ModelFailure):
+        orchestration.fit_context([], [tool], 10)

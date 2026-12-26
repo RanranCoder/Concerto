@@ -60,6 +60,9 @@ message RenewLeaseResponse {}
 
 message ReportProgressRequest {
   AgentLease lease = 1;
+  // Cumulative text for one expert turn. Replaying a prefix is idempotent.
+  optional string turn_id = 2;
+  string answer_prefix = 3;
 }
 
 message ReportProgressResponse {}
@@ -128,6 +131,8 @@ message ContextMessage {
 message PrepareModelTurnResponse {
   repeated ContextMessage history = 1;
   optional string summary = 2;
+  optional uint32 context_bytes = 3;
+  bool allow_answer_progress = 4;
 }
 
 message PrepareKnowledgeAnswerRequest {

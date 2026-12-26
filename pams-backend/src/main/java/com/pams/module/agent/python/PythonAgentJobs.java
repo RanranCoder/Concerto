@@ -1,6 +1,8 @@
 package com.pams.module.agent.python;
 
 import com.pams.common.BizException;
+import com.pams.module.agent.config.AgentProperties;
+import com.pams.module.agent.service.ContextBudget;
 import com.pams.common.OrgContext;
 import com.pams.module.agent.core.ChatRefsResolver;
 import com.pams.module.agent.core.PolicyGuard;
@@ -72,6 +74,8 @@ public class PythonAgentJobs {
     private final ChatRefsResolver refsResolver;
     private final CollaborationRouter collaboration;
     private final KbPipeline knowledge;
+    private final AgentProperties properties;
+    private final LongTermMemory memory;
     private final com.pams.module.agent.service.AgentMaterialReadService materials;
     private final ObjectMapper json = new ObjectMapper();
     private final tools.jackson.databind.json.JsonMapper knowledgeJson = new tools.jackson.databind.json.JsonMapper();
@@ -83,7 +87,7 @@ public class PythonAgentJobs {
     record Job(UUID id, String request, long org, long user, long authzVersion, long conversation,
                String stream, String mode, String status, long dispatch, int attempt, UUID leaseToken,
                boolean leaseLive, boolean deadlineLive, String prompt, Long provider, Long providerVersion,
-               int inputVersion, boolean model, String history) {}
+               int inputVersion, boolean model, String history, int modelCalls, int toolCalls) {}
     record Authority(String username, boolean authorized, boolean cancelled) {}
     record KnowledgeWork(UUID turnId, int cursor, KbPipeline.PreparedAnswer answer) {}
 
@@ -91,6 +95,7 @@ public class PythonAgentJobs {
                            ConversationStore conversations, PolicyGuard policy, AgentProviderService providers,
                            ToolRegistry registry, TaskGate taskGate, TenantAuthorizationService authorization,
                            ChatRefsResolver refsResolver, CollaborationRouter collaboration, KbPipeline knowledge,
+                           AgentProperties properties, @org.springframework.context.annotation.Lazy LongTermMemory memory,
                            com.pams.module.agent.service.AgentMaterialReadService materials,
                            @Value("${pams.agent.python.org-ids:}") List<Long> organizations,
                            @Value("${pams.agent.python.model-org-ids:}") List<Long> modelOrganizations,
@@ -112,6 +117,8 @@ public class PythonAgentJobs {
         this.refsResolver = refsResolver;
         this.collaboration = collaboration;
         this.knowledge = knowledge;
+        this.properties = properties;
+        this.memory = memory;
         this.materials = materials;
         this.organizations = List.copyOf(organizations);
         this.modelOrganizations = List.copyOf(modelOrganizations);
@@ -316,8 +323,60 @@ public class PythonAgentJobs {
         int first = db.update("UPDATE agent_python_job SET progress_sent = true WHERE id = ? AND NOT progress_sent", id);
         if (first == 1) afterCommit(() -> events.publish(authority.username(),
                 AgentStreamEvent.thinking(job.stream(), 0, job.model()
-                        ? "Python Worker 正在处理，完成后显示完整答复。"
+                        ? "Python Worker 正在处理本轮请求。"
                         : "正在由 Python 执行本轮请求…")));
+        return true;
+    }
+
+    // Store only a digest and UTF-16 offset in the existing turn receipt, never draft text.
+    record Published(int round, int length, String digest) {
+        static Published of(int round, String text) {
+            try {
+                var hash = java.security.MessageDigest.getInstance("SHA-256");
+                return new Published(round, text.length(), java.util.HexFormat.of().formatHex(
+                        hash.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
+
+        boolean matches(String answer) {
+            return length == 0 || (answer.length() >= length && equals(of(round, answer.substring(0, length))));
+        }
+    }
+
+    private Published published(Job job, UUID turn) {
+        if (!grpcEnabled || !job.model() || ToolContext.MODE_KB.equals(job.mode())) return null;
+        return db.query("""
+                SELECT response::text FROM agent_worker_rpc_receipt
+                WHERE job_id=? AND attempt=? AND operation='turn' AND response->>'round'=?
+                  AND (?::uuid IS NULL OR operation_id=?)
+                """, (rs, row) -> decodeReceipt(rs.getString(1), Published.class),
+                job.id(), job.attempt(), Integer.toString(job.modelCalls()), turn, turn)
+                .stream().findFirst().orElse(null);
+    }
+
+    @Transactional
+    public boolean answerProgress(UUID id, LeaseProof proof, UUID turn, String prefix) {
+        if (prefix.length() > 2000) throw new BizException(400, "模型输出过长");
+        var job = leased(id, proof);
+        if (job == null) return false;
+        var identity = authority(job);
+        if (!ready(job, identity) || !leaseLive(id)) return false;
+        var previous = published(job, turn);
+        if (previous == null || job.toolCalls() != 0) return true;
+        // A phone, ID or student number may span several provider frames.
+        String safe = policy.egressText(Sensitivity.SENSITIVE, prefix.replaceFirst("[0-9]+$", ""));
+        if (safe.length() <= previous.length()) return true;
+        if (!previous.matches(safe)) throw new BizException(409, "模型增量与已发布内容不一致");
+        var next = Published.of(previous.round(), safe);
+        db.update("""
+                UPDATE agent_worker_rpc_receipt SET response=jsonb_build_object(
+                    'round', ?::integer, 'length', ?::integer, 'digest', ?::text)
+                WHERE job_id=? AND attempt=? AND operation='turn' AND operation_id=?
+                """, next.round(), next.length(), next.digest(), id, job.attempt(), turn);
+        afterCommit(() -> events.publish(identity.username(), AgentStreamEvent.messageDelta(
+                job.stream(), 0, next.round(), safe.substring(previous.length()))));
         return true;
     }
 
@@ -403,13 +462,22 @@ public class PythonAgentJobs {
             connection = issueModelConnection(job, identity);
             if (connection == null) return null;
         }
-        if (operation != null && !replay) saveReceipt(id, input.lease(), "turn", operation, hash, null);
-        var history = readHistory(job.history());
+        var history = new java.util.ArrayList<>(readHistory(job.history()));
         String summary = policy.egressText(Sensitivity.SENSITIVE, input.summary());
         String attachment = attachmentContext(job);
+        // Only plain expert turns can publish before the final source checks.
+        boolean live = summary != null && attachment == null && job.toolCalls() == 0;
+        if (operation != null && !replay) {
+            saveReceipt(id, input.lease(), "turn", operation, hash,
+                    live ? new Published(job.modelCalls() + 1, 0, "") : null);
+        }
+        String preferences = policy.egressText(Sensitivity.SENSITIVE, memory.context(toolContext(job), job.prompt()));
+        if (!preferences.isBlank()) {
+            if (summary == null) history.add(new ContextMessage(AgentMessage.ROLE_USER, preferences));
+            else summary += "\n\n" + preferences;
+        }
         if (attachment != null) {
             if (summary == null) {
-                history = new java.util.ArrayList<>(history);
                 history.add(new ContextMessage(AgentMessage.ROLE_USER, attachment));
             } else {
                 summary += "\n\n" + attachment;
@@ -423,7 +491,9 @@ public class PythonAgentJobs {
                 requests.markSteeringConsumed(job.stream(), inputs.size());
             }
         }
-        return new ModelTurn(connection, history, summary, operation == null ? modelTools(job, false) : List.of());
+        int budget = Math.max(0, properties.getContextWindowTokens() - properties.getContextSafetyTokens());
+        return new ModelTurn(connection, history, summary, operation == null ? modelTools(job, false) : List.of(),
+                budget, live);
     }
 
     private List<ToolSpec> modelTools(Job job, boolean grpc) {
@@ -449,9 +519,8 @@ public class PythonAgentJobs {
         }
         int cursor = replay ? previous.cursor() : instructions.size();
         var question = SteeringInput.appendTo(job.prompt(), instructions.subList(0, cursor));
-        var prepared = previous != null && previous.cursor() == cursor
-                ? previous.answer() : knowledge.prepare(question, ctx);
-        var reviewed = knowledge.review(prepared, ctx);
+        var reviewed = previous != null && previous.cursor() == cursor
+                ? knowledge.review(previous.answer(), ctx) : knowledge.prepareWorker(question, ctx);
         var work = new KnowledgeWork(operation, cursor, reviewed);
         if (!work.equals(previous)) {
             try {
@@ -479,7 +548,14 @@ public class PythonAgentJobs {
 
     private KnowledgeWork knowledgeWork(Job job) {
         try {
-            return job.history() == null ? null : knowledgeJson.readValue(job.history(), KnowledgeWork.class);
+            if (job.history() == null) return null;
+            var work = knowledgeJson.readValue(job.history(), KnowledgeWork.class);
+            // A pre-upgrade snapshot has no source baseline and cannot authorize a new answer.
+            var answer = work.answer();
+            if (!answer.fragments().isEmpty() && answer.sourceDigest() == null)
+                return new KnowledgeWork(work.turnId(), work.cursor(), new KbPipeline.PreparedAnswer(
+                        answer.retrieval(), answer.fragments(), answer.startedAt(), false, ""));
+            return work;
         } catch (tools.jackson.core.JacksonException ex) {
             throw new IllegalStateException("Cannot read the approved knowledge input", ex);
         }
@@ -733,16 +809,44 @@ public class PythonAgentJobs {
                 .withRequestId(job.request()).withAttempt(job.attempt()));
     }
 
+    private static boolean memoryCommand(AgentMessage message) {
+        return AgentMessage.ROLE_USER.equals(message.getRole()) && message.getContent() != null
+                && LongTermMemory.isCommand(message.getContent());
+    }
+
     private String snapshotHistory(long conversation) {
-        var recent = conversations.context(conversation, 3);
-        var restrictedStreams = recent.stream().filter(message -> !Sensitivity.of(message.getSensitivity()).canEgress())
+        var recent = conversations.context(conversation, properties.getContextRounds());
+        var restrictedStreams = recent.stream().filter(message ->
+                !Sensitivity.of(message.getSensitivity()).canEgress() || memoryCommand(message)
+                        || message.getCitationsJson() != null || message.getRefsJson() != null)
                 .map(AgentMessage::getStreamId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
-        var history = recent.stream()
+        var history = new java.util.ArrayList<ContextMessage>();
+        if (!recent.isEmpty()) {
+            var sources = conversations.memorySources(conversation, recent.getFirst().getId());
+            int budget = properties.getContextSummaryTokens() / Math.max(1, sources.size());
+            var streams = sources.stream().map(AgentMessage::getStreamId).filter(Objects::nonNull).toArray(String[]::new);
+            var blocked = streams.length == 0 ? List.<String>of() : db.query("""
+                    SELECT DISTINCT stream_id FROM agent_message WHERE org_id=? AND conversation_id=?
+                      AND stream_id = ANY (?) AND (lower(sensitivity)='restricted'
+                        OR citations_json IS NOT NULL OR refs_json IS NOT NULL)
+                    """, (rs, row) -> rs.getString(1), recent.getFirst().getOrgId(), conversation, streams);
+            for (var source : sources) {
+                if (memoryCommand(source) || !Sensitivity.of(source.getSensitivity()).canEgress()
+                        || ToolContext.MODE_KB.equals(source.getMode()) || source.getRefsJson() != null
+                        || source.getContent() == null || source.getStreamId() == null) continue;
+                if (blocked.contains(source.getStreamId())) continue;
+                var excerpt = ContextBudget.excerpt(policy.egressText(Sensitivity.SENSITIVE, source.getContent()), budget);
+                if (!excerpt.isBlank()) history.add(new ContextMessage(AgentMessage.ROLE_USER,
+                        "早期用户要求节选 [messageId=" + source.getId() + "] " + excerpt));
+            }
+        }
+        recent.stream()
+                .filter(message -> !memoryCommand(message))
                 .filter(message -> Sensitivity.of(message.getSensitivity()).canEgress() && message.getContent() != null)
                 .filter(message -> !ToolContext.MODE_KB.equals(message.getMode()))
-                .filter(message -> !restrictedStreams.contains(message.getStreamId()))
-                .map(message -> new ContextMessage(message.getRole(), bounded(
-                        policy.egressText(Sensitivity.SENSITIVE, message.getContent()), 1000))).toList();
+                .filter(message -> message.getStreamId() == null || !restrictedStreams.contains(message.getStreamId()))
+                .map(message -> new ContextMessage(message.getRole(), ContextBudget.excerpt(
+                        policy.egressText(Sensitivity.SENSITIVE, message.getContent()), 3000))).forEach(history::add);
         try {
             return json.writeValueAsString(history);
         } catch (JsonProcessingException failure) {
@@ -871,9 +975,13 @@ public class PythonAgentJobs {
         extra.put("provider", provider);
         if (!citations.isEmpty()) extra.put("citations", citations);
         if (!references.isEmpty()) extra.put("references", references);
+        var prefix = published(job, null);
+        boolean continues = prefix != null && prefix.matches(reply);
+        String tail = continues ? reply.substring(prefix.length()) : reply;
+        int round = continues ? prefix.round() : job.modelCalls() + 1;
         afterCommit(() -> {
             try {
-                events.publish(identity.username(), AgentStreamEvent.messageDelta(job.stream(), 0, 0, reply));
+                if (!tail.isEmpty()) events.publish(identity.username(), AgentStreamEvent.messageDelta(job.stream(), 0, round, tail));
                 events.publish(identity.username(), AgentStreamEvent.messageDone(job.stream(), 0, reply, extra));
             } finally {
                 events.clear(job.stream());
@@ -1067,7 +1175,8 @@ public class PythonAgentJobs {
                 rs.getLong("dispatch_version"), rs.getInt("attempt"), rs.getObject("lease_token", UUID.class),
                 rs.getBoolean("lease_live"), rs.getBoolean("deadline_live"), rs.getString("prompt"),
                 rs.getObject("provider_id", Long.class), rs.getObject("provider_version", Long.class),
-                rs.getInt("input_version"), "MODEL".equals(rs.getString("engine")), rs.getString("context_history"));
+                rs.getInt("input_version"), "MODEL".equals(rs.getString("engine")), rs.getString("context_history"),
+                rs.getInt("model_calls"), rs.getInt("tool_calls"));
     }
 
     private void dispatch(UUID job, long version, String route, int delay) {

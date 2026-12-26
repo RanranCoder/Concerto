@@ -1,6 +1,6 @@
 # Concerto AI
 
-Java 按组织接收无附加引用的只读聊天。受理时选择引擎和输入版本，提交文本经过 `PolicyGuard` 脱敏后经 TLS 发给成功领取任务的 Worker。Java 保存会话和终态，通过已有 SSE 向工作台发送进度及结果。Python API 和 Worker 复用同一镜像，分别设置 API 进程数和 Worker 的 AMQP 预取并发。
+Java 按组织、模式、引用和模型可用性选择聊天执行路径。受理时选择引擎和输入版本，提交文本经过 `PolicyGuard` 脱敏后经 TLS 发给成功领取任务的 Worker。Java 保存会话和终态，通过已有 SSE 向工作台发送进度及结果。Python API 和 Worker 复用同一镜像，分别设置 API 进程数和 Worker 的 AMQP 预取并发。
 
 队列只携带派发引用，stub 使用 [v1](contracts/agent-dispatch-v1.schema.json)，模型任务使用 [v2](contracts/agent-dispatch-v2.schema.json) 和独立工作队列。Java 在回调时复核用户和组织、授权版本、取消状态、派发版本、尝试号和租约。HTTP 回写提交后 Worker 才确认消息。Worker 退出后数据库按租约恢复任务，重试使用新派发版本。超出重试上限写入死信派发记录。 [v1 内部接口](contracts/internal-v1.openapi.json) · [v2 模型接口](contracts/internal-model-v2.openapi.json)
 
@@ -8,7 +8,15 @@ Java 按组织接收无附加引用的只读聊天。受理时选择引擎和输
 
 Python 协调 Agent 提炼用户目标，Java 复核模型摘要并再次脱敏，查询专家随后选用活动概览或本人待办工具。Java 用当前权限执行只读查询并裁剪、脱敏结果。模型任务的 Worker 使用租约领取指定组织和服务商版本的凭据，按 Java 审批的 IP 连接 HTTPS，并校验配置域名的证书。规则任务的旧版凭据接口只验证租约，成功返回空响应。支持 Responses 和 Chat Completions，模型请求使用有界历史，受限历史会在构建快照时剔除。模型摘要、工具事实与应答分别经过 Java 的出站或回写处理。
 
-额外配置写操作试点组织后，标准模式可为创建活动生成补全表单或待确认清单。等待时 Java 保存待办并关闭当前 SSE 流，Worker 释放租约。确认时 Java 核验当前授权和确认令牌，在同一事务执行创建、保存业务回执和登记唯一续跑。原请求状态和确认回执都带有续跑请求与新流，工作台从持久会话恢复。知识问答、带附件引用的聊天及试点外的标准模式继续走原 Java 流程。
+额外配置写操作试点组织后，标准模式可为创建活动生成补全表单或待确认清单。等待时 Java 保存待办并关闭当前 SSE 流，Worker 释放租约。确认时 Java 核验当前授权和确认令牌，在同一事务执行创建、保存业务回执和登记唯一续跑。原请求状态和确认回执都带有续跑请求与新流，工作台从持久会话恢复。知识问答和带附件引用的聊天分别按问答名单与 gRPC 条件分流，试点外的标准模式继续走 Java 流程。
+
+## 普通对话上下文与流式输出
+
+记忆开关、查看、记住和忘记由 Java 在普通路由前处理。Worker 每次准备模型输入时只收到当前用户、当前组织允许使用的偏好。Java 过滤受限轮次、记忆命令、带来源的历史和知识问答，按配置提取早期要求。Python 按 UTF-8 字节估算消息和工具目录开销，预留输出空间，优先移除早期整轮历史，再缩短过长的工具描述。工具参数结构和当前证据不能截断，仍超限时停止生成。
+
+Responses 与 Chat Completions 都请求流式响应，兼容直接返回完整 JSON 的服务。普通 gRPC 专家轮次允许提前发布时，Worker 使用同一轮次 ID 向 `ReportProgress` 提交累计文本。Java 复核租约、取消和权限，暂存末尾未结束的数字，按脱敏后前缀的长度和摘要去重。SSE 使用 `Last-Event-ID` 续读，跨轮次替换草稿，最终以 `MESSAGE_DONE` 为准。协调摘要不发布，附件、已执行工具的回答和知识问答等待最终核验。HTTPS 兼容路径仍在完成时发送正文。
+
+更新共享 proto 后运行 `uv run --locked python generate_proto.py` 并重建两端。旧端未声明提前发布能力时沿用完成时回写。无需新增数据库迁移。
 
 ## 隔离验收
 
@@ -64,7 +72,7 @@ Compose 使用 `PAMS_AI_AGENT_TRANSPORT` 和 `PAMS_AI_INDEX_TRANSPORT` 分别选
 
 ## 知识库问答推理
 
-为 gRPC 模型 Worker 设置 `PAMS_AI_KB_ANSWER_WORKER_ENABLED=true`，再用 `PAMS_AGENT_PYTHON_KB_ORG_IDS` 选择已启用 Python 模型的组织。默认关闭。Java 按当前权限检索和回填引用，Python 只运行本轮生成。执行中补充指令会触发重新检索。清空问答组织名单将新问答切回 Java，停用 Worker 前先处理已经受理的任务。 [批次 5 配置与回退](../docs/Concerto-平台升级-批次5.md)
+为 gRPC 模型 Worker 设置 `PAMS_AI_KB_ANSWER_WORKER_ENABLED=true`，再用 `PAMS_AGENT_PYTHON_KB_ORG_IDS` 选择已启用 Python 模型的组织。默认关闭。Java 按当前权限取数和回填引用。启用 Python 知识库计算的组织由 Python 改写检索词并排序，Worker 基于确定编号的证据生成回答。Java 在模型调用前记录原文摘要，在发布前重新读取来源并校验权限和摘要；原文变化或撤权时丢弃生成结果。执行中补充指令会触发重新检索。清空问答组织名单将新问答切回 Java，停用 Worker 前先处理已经受理的任务。 [批次 5 配置与回退](../docs/Concerto-平台升级-批次5.md)
 
 ## 协作推理
 

@@ -93,6 +93,9 @@ def model_server(cert, key):
                     unblock.wait(timeout=20)
                 text = "补充后的答案 [1]" if "以补充要求为准" in prompt else "知识问答夹具完成 [1]"
                 calls = False
+            elif "流式正文夹具" in prompt:
+                text = "第一段" + "资料已核对。" * 6 + "联系 13812345678，结束。"
+                calls = False
             elif "工具覆盖夹具" in prompt:
                 inputs = json.loads(prompt)
                 name, arguments = json.loads(inputs["prompt"].split("工具覆盖夹具", 1)[1])
@@ -133,15 +136,31 @@ def model_server(cert, key):
                     message["tool_calls"] = [{"id": "call_fixture", "function": {"name": name, "arguments": encoded_args}}]
                 result = {"choices": [{"message": message, "finish_reason": "tool_calls" if calls else "stop"}]}
             data = json.dumps(result, ensure_ascii=False).encode()
-            streaming = responses and body.get("stream")
+            streaming = body.get("stream")
             if streaming:
-                event = {"type": "response.completed", "response": result}
-                data = ("data: " + json.dumps(event) + "\n\n").encode()
+                pieces = [] if calls else [text[:3], text[3:-5], text[-5:]] if len(text) > 8 else [text]
+                if responses:
+                    events = [{"type": "response.output_text.delta", "delta": part} for part in pieces]
+                    events.append({"type": "response.completed", "response": result})
+                else:
+                    deltas = [{"content": part} for part in pieces]
+                    if calls:
+                        deltas.append({"tool_calls": [{"index": 0, **message["tool_calls"][0]}]})
+                    events = [{"choices": [{"delta": delta}]} for delta in deltas]
+                    events.append({"choices": [{"delta": {}, "finish_reason": result["choices"][0]["finish_reason"]}]})
+                data = "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+                if not responses:
+                    data += b"data: [DONE]\n\n"
             with suppress(OSError):
                 self.send_response(200 if allowed else 401)
                 self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
+                if streaming and "流式正文夹具" in prompt and "协调 Agent" not in system:
+                    first, data = data.split(b"\n\n", 1)
+                    self.wfile.write(first + b"\n\n")
+                    self.wfile.flush()
+                    unblock.wait(15)
                 self.wfile.write(data)
 
         def log_message(self, *_):

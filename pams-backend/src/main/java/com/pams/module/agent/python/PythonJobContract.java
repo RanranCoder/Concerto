@@ -40,7 +40,9 @@ public final class PythonJobContract {
     }
     public record ToolSpec(String name, String description, Map<String, Object> parameters) {}
     public record ModelTurn(WorkerModelConnection connection, List<ContextMessage> history, String summary,
-                            List<ToolSpec> tools) {
+                            List<ToolSpec> tools,
+                            @com.fasterxml.jackson.annotation.JsonIgnore int contextBytes,
+                            @com.fasterxml.jackson.annotation.JsonIgnore boolean allowAnswerProgress) {
         @Override public String toString() { return "ModelTurn[redacted]"; }
     }
     public record KnowledgeTurn(WorkerModelConnection connection, List<ChatMessage> messages) {

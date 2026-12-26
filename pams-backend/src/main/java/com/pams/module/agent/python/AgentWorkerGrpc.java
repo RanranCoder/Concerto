@@ -77,7 +77,10 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
     @Override
     public void reportProgress(ReportProgressRequest request, StreamObserver<ReportProgressResponse> observer) {
         withLease(request.getLease(), observer, (id, proof) -> {
-            if (!jobs.progress(id, proof)) throw fenced();
+            boolean accepted = request.hasTurnId()
+                    ? jobs.answerProgress(id, proof, uuid(request.getTurnId()), request.getAnswerPrefix())
+                    : jobs.progress(id, proof);
+            if (!accepted) throw fenced();
             return ReportProgressResponse.getDefaultInstance();
         });
     }
@@ -129,7 +132,8 @@ class AgentWorkerGrpc extends AgentWorkerServiceGrpc.AgentWorkerServiceImplBase 
             var turn = jobs.modelTurn(id, new ModelInput(proof, request.hasSummary() ? request.getSummary() : null),
                     uuid(request.getTurnId()), hash(request));
             if (turn == null) throw fenced();
-            var response = PrepareModelTurnResponse.newBuilder();
+            var response = PrepareModelTurnResponse.newBuilder()
+                    .setContextBytes(turn.contextBytes()).setAllowAnswerProgress(turn.allowAnswerProgress());
             if (turn.summary() != null) response.setSummary(turn.summary());
             for (var message : turn.history()) {
                 response.addHistory(ContextMessage.newBuilder().setContent(message.content())

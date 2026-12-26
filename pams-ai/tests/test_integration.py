@@ -28,7 +28,12 @@ from model_server import (
     SYNTHETIC_MODEL_KEY,
     model_server,
 )
-from ordinary_acceptance import compare_engine, verify_worker
+from ordinary_acceptance import (
+    compare_engine,
+    verify_preferences,
+    verify_stream,
+    verify_worker,
+)
 from scheduling_acceptance import verify_scheduling
 from tool_coverage_acceptance import verify_tools
 from worker_business_acceptance import verify_draft, verify_material, verify_revision
@@ -546,6 +551,10 @@ ssl_options.fail_if_no_peer_cert = false
                     if tools_only:
                         verify_tools(public, sql, uid, submit, wait, dbjob, model_requests)
                         return
+                    if worker_grpc:
+                        verify_preferences(public, submit, wait, dbjob, model_requests)
+                        for cancel in (False, True):
+                            verify_stream(public, submit, wait, dbjob, unblock, cancel=cancel)
                     material = verify_worker(public, sql, uid, tmp_path, submit, wait, dbjob, model_requests, unblock)
                     baseline = (public, submit, wait, dbjob, model_requests, unblock, material, worker_grpc)
                     compare_engine("python", *baseline)
@@ -823,7 +832,9 @@ ssl_options.fail_if_no_peer_cert = false
                     frames = public.get(f"agent/streams/{next_job['streamId']}/events").text
                     assert "event:MESSAGE_DONE" in frames and "137****5678" in frames and "13712345678" not in frames
                     assert SYNTHETIC_MODEL_KEY not in frames
-                    assert "Python Worker 正在处理，完成后显示完整答复。" in frames
+                    assert "Python Worker 正在处理本轮请求。" in frames
+                    if worker_grpc:
+                        verify_stream(public, submit, wait, dbjob, unblock, cancel=False)
 
                 if worker_grpc:
                     verify_collaboration(provider, model_requests)

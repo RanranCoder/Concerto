@@ -113,6 +113,11 @@ class GrpcWorkerClient:
     async def renew(self, job, proof):
         await rpc(self.stub.RenewLease, agent.RenewLeaseRequest(lease=self._lease(job, proof)), retry=True)
 
+    async def answer_progress(self, job, proof, turn_id, prefix):
+        await rpc(self.stub.ReportProgress, agent.ReportProgressRequest(
+            lease=self._lease(job, proof), turn_id=str(turn_id), answer_prefix=prefix,
+        ), retry=True)
+
     async def turn(self, job, proof, summary, turn_id):
         lease = self._lease(job, proof)
         turn = await rpc(self.stub.PrepareModelTurn, agent.PrepareModelTurnRequest(
@@ -126,6 +131,8 @@ class GrpcWorkerClient:
                 connection=self._model_connection(response.connection),
                 history=[ContextMessage(role=roles[item.role], content=item.content) for item in turn.history],
                 summary=turn.summary if turn.HasField("summary") else None,
+                context_bytes=turn.context_bytes if turn.HasField("context_bytes") else 64512,
+                allow_answer_progress=turn.allow_answer_progress,
                 tools=[ToolSpec(name=spec.tool.tool_id, schema_version=spec.tool.schema_version,
                                 description=spec.description, parameters=json.loads(spec.parameters_schema_json))
                        for spec in directory.tools],

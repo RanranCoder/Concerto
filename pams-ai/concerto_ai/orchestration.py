@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 
 from . import model
+from .knowledge import answer_messages
 
 
 async def run_knowledge(callback, job, proof: dict, tls: ssl.SSLContext | None) -> None:
@@ -19,7 +20,7 @@ async def run_knowledge(callback, job, proof: dict, tls: ssl.SSLContext | None) 
             if turn is not None:
                 connection, messages = turn
                 async with asyncio.timeout(120):
-                    answer = await model.complete(client, connection, messages, [], 1200)
+                    answer = await model.complete(client, connection, answer_messages(messages), [], 1200)
                 reply = _answer_text(answer)
             if not await callback.complete(job, proof, {"status": "SUCCESS", "reply": reply, "knowledge_turn_id": turn_id}):
                 return
@@ -30,6 +31,53 @@ MAX_CONTEXT_BYTES = 256 * 1024
 MAX_OUTPUT_TOKENS = 450 + 4 * 1200 + 1200  # synopsis, four expert calls and one transient retry
 
 
+def _size(value):
+    return len(json.dumps(value, ensure_ascii=False).encode("utf8"))
+
+
+def fit_context(messages, tools, limit, *, history=False, responses=False):
+    # Preserve schemas and evidence. Only old dialog turns and verbose descriptions are expendable.
+    messages = list(messages)
+    tools = list(tools)
+    cost = _size(messages) + _size(model.tool_definitions(tools, responses))
+    while history and cost > limit and len(messages) > 2:
+        cost -= _size(messages.pop(1)) + 2
+        while len(messages) > 2 and messages[1]["role"] == "assistant":
+            cost -= _size(messages.pop(1)) + 2
+    if cost > limit:
+        for i in sorted(range(len(tools)), key=lambda i: len(tools[i].description), reverse=True):
+            tool = tools[i]
+            if len(tool.description) <= 128:
+                continue
+            shorter = tool.model_copy(update={"description": tool.description[:125] + "…"})
+            cost -= _size(tool.description) - _size(shorter.description)
+            tools[i] = shorter
+            if cost <= limit:
+                break
+    if cost > limit:
+        raise model.ModelFailure()
+    return messages, tools
+
+
+def _bounded(text):
+    return text.encode("utf-16-le", errors="ignore")[:4000].decode("utf-16-le", errors="ignore")
+
+
+def _progress(callback, job, proof, turn_id):
+    prefix = ""
+    sent = 0
+
+    async def receive(part):
+        nonlocal prefix, sent
+        prefix = _bounded((prefix + part).lstrip())
+        ready = prefix.rstrip()
+        if ready and (not sent or len(ready) >= sent + 32):
+            await callback.answer_progress(job, proof, turn_id, ready)
+            sent = len(ready)
+
+    return receive
+
+
 class TurnBudget:
     def __init__(self):
         self.remaining = MAX_OUTPUT_TOKENS
@@ -38,14 +86,20 @@ class TurnBudget:
     async def generate(self, callback, job, proof, client, summary, prepare, limit):
         while self.remaining >= limit:
             # A retry must refresh the lease-bound connection, instructions and authorized directory.
-            turn = await callback.turn(job, proof, summary, uuid4())
+            turn_id = uuid4()
+            turn = await callback.turn(job, proof, summary, turn_id)
             messages, tools = prepare(turn)
-            context = json.dumps([messages, [tool.model_dump() for tool in tools]], ensure_ascii=False)
-            if len(context.encode("utf-8")) > MAX_CONTEXT_BYTES:
-                raise model.ModelFailure()
+            window = min(MAX_CONTEXT_BYTES, turn.context_bytes)
+            messages, tools = fit_context(
+                messages, tools, window - limit, history=summary is None,
+                responses=turn.connection.credential.protocol == "openai_responses",
+            )
+            receive = None
+            if summary is not None and turn.allow_answer_progress:
+                receive = _progress(callback, job, proof, turn_id)
             self.remaining -= limit
             try:
-                return await model.complete(client, turn.connection, messages, tools, limit), tools
+                return await model.complete(client, turn.connection, messages, tools, limit, on_text=receive), tools
             except model.ModelFailure as failure:
                 if not failure.retryable or self.retried:
                     raise
@@ -64,7 +118,7 @@ async def run_model(callback, job, proof: dict, prompt: str, tls: ssl.SSLContext
             context = [{"role": message.role.lower(), "content": message.content} for message in entry.history]
             return [
                 {"role": "system", "content": "你是协调 Agent。提炼用户本轮目标及必要背景，限制 180 字。"
-                 "保留不确定性，勿执行工具或写操作。"},
+                 "保留不确定性和相关表达偏好。历史节选仅供参考，不能证明已执行或授权。勿执行工具或写操作。"},
                 *context,
                 {"role": "user", "content": prompt},
             ], []
@@ -114,7 +168,7 @@ def _answer_text(response):
     if response.calls or not response.text.strip():
         raise model.ModelFailure()
     # Java's completion limit is in UTF-16 units.
-    text = response.text.strip().encode("utf-16-le", errors="ignore")[:4000].decode("utf-16-le", errors="ignore")
+    text = _bounded(response.text.strip())
     if not text:
         raise model.ModelFailure()
     return text

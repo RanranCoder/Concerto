@@ -66,6 +66,20 @@ def verify_worker_answers(public, sql, submit, wait, dbjob, model_requests, unbl
 
     unblock.clear()
     count = len(model_requests)
+    edited = submit("财务报销 票据 暂停知识问答夹具", mode="kb")
+    try:
+        wait(lambda: len(model_requests) == count + 1)
+        sql("UPDATE pams.kb_document SET body='内容已替换' WHERE id=104")
+        unblock.set()
+        finished(edited)
+        result = frames(edited)
+        assert "没有找到能支撑这个问题的资料" in result and "知识问答夹具完成" not in result
+    finally:
+        unblock.set()
+        sql("UPDATE pams.kb_document SET body='财务报销需要原始票据和审批记录。' WHERE id=104")
+
+    unblock.clear()
+    count = len(model_requests)
     revoked = submit("介绍信 在哪里登记 暂停知识问答夹具", mode="kb")
     try:
         wait(lambda: len(model_requests) == count + 1)

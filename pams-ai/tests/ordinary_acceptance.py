@@ -4,6 +4,52 @@ import json
 from uuid import uuid4
 
 
+def verify_stream(public, submit, wait, dbjob, unblock, *, cancel):
+    unblock.clear()
+    job = submit("流式正文夹具")
+    route = f"agent/streams/{job['streamId']}"
+
+    def events():
+        return public.get(route).raise_for_status().json()["data"]["events"]
+
+    try:
+        prefix = wait(lambda: (items := events()) and items[-1]["type"] == "MESSAGE_DELTA" and items, timeout=12)
+        assert prefix[-1]["payload"]["text"] == "第一段"
+        assert dbjob(job["requestId"])["status"] == "RUNNING"
+        if cancel:
+            assert public.post(f"agent/requests/{job['requestId']}/abort").json()["data"]["aborted"]
+    finally:
+        unblock.set()
+    expected = "CANCELLED" if cancel else "SUCCESS"
+    wait(lambda: dbjob(job["requestId"])["status"] == expected, timeout=25)
+    cursor = prefix[-1]["seq"]
+    resumed = public.get(route + "/events", headers={"Last-Event-ID": str(cursor)}).raise_for_status().text
+    tail = [json.loads(line[5:]) for line in resumed.splitlines() if line.startswith("data:") and line != "data:{}"]
+    assert [item["seq"] for item in tail] == list(range(cursor + 1, cursor + len(tail) + 1))
+    assert events() == prefix + tail
+    if cancel:
+        assert not any(item["type"] in ("MESSAGE_DELTA", "MESSAGE_DONE") for item in tail)
+    else:
+        text = "".join(e["payload"]["text"] for e in prefix + tail if e["type"] == "MESSAGE_DELTA")
+        assert text == "第一段" + "资料已核对。" * 6 + "联系 138****5678，结束。"
+        assert "13812345678" not in resumed and tail[-1]["type"] == "MESSAGE_DONE"
+
+
+def verify_preferences(public, submit, wait, dbjob, captures):
+    for command, expected in [("记住：风格=偏好甲", "偏好甲"), ("记住：风格=偏好乙", "偏好乙"), ("忘记：风格", None)]:
+        start = len(captures)
+        result = public.post("agent/chat", json={
+            "requestId": uuid4().hex, "mode": "readonly", "message": command, "collab": False,
+        }, timeout=20).raise_for_status().json()["data"]
+        assert "已保存" in result["reply"] or "已忘记" in result["reply"]
+        assert len(captures) == start
+        job = submit("查询我的活动")
+        wait(lambda job=job: dbjob(job["requestId"])["status"] == "SUCCESS")
+        wire = json.dumps(captures[start:], ensure_ascii=False)
+        for value in ("偏好甲", "偏好乙"):
+            assert (value in wire) == (value == expected)
+
+
 def verify_worker(public, sql, uid, tmp_path, submit, wait, dbjob, model_requests, unblock):
     sync_id = uuid4().hex
     sync_body = {"requestId": sync_id, "mode": "readonly", "message": "同步查询活动"}

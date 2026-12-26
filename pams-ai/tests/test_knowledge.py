@@ -59,3 +59,11 @@ def test_internal_endpoints_accept_only_service_identity(monkeypatch):
             assert ranking.json() == [0, 1, 3]
 
     asyncio.run(check())
+
+
+def test_corrections_have_priority_over_long_initial_query():
+    query = "请问，" + "志愿时长与活动签到培训材料审批" * 3
+    query += "\n\n用户在执行中补充的要求（与前文冲突时，以此为准）：\n请帮我查询财务报销"
+    result = terms(query)
+    assert "财务" in result["tokens"] and "报销" in result["tokens"]
+    assert all(term in query for group in result.values() for term in group)

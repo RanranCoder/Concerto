@@ -87,3 +87,5 @@ class ModelTurn(StrictModel):
     history: list[ContextMessage] = Field(repr=False)
     summary: str | None = Field(repr=False)
     tools: list[ToolSpec]
+    context_bytes: int = Field(default=64512, ge=0)
+    allow_answer_progress: bool = False
