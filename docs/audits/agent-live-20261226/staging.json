@@ -1,0 +1,12 @@
+{
+  "model": "deepseek-flash",
+  "protocol": "openai_responses",
+  "providerVersion": 0,
+  "connectionMs": 1642,
+  "confirmedActivities": 1,
+  "collaboration": "SUCCESS",
+  "readToolCalls": 1,
+  "knowledgeSource": 101,
+  "source": "live",
+  "backendSha256": "aa227ec51650cde7d26b16c781f204ed067b299873d21830aa081874fee1249f"
+}
