@@ -61,7 +61,7 @@ def summarize(lines):
             continue
         engine = scheduler.get("engine") or dispatch.get("engine")
         if not engine:
-            engine = "java" if route["engine"] == "java" else "unconfirmed"
+            engine = route["engine"] if route["engine"] in {"java", "python_local"} else "unconfirmed"
         reason = "continuation" if continuation else route["reason"]
         mode = dispatch.get("mode") or route["mode"]
         groups[key[0], mode, engine, reason].append(events.get("finish"))

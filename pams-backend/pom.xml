@@ -164,6 +164,14 @@
     </dependency>
   </dependencies>
   <build>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource>
+        <directory>../pams-ai/concerto_ai</directory>
+        <includes><include>local_runtime.py</include></includes>
+        <targetPath>agent</targetPath>
+      </resource>
+    </resources>
     <extensions>
       <extension>
         <groupId>kr.motd.maven</groupId>

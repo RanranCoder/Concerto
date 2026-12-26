@@ -617,11 +617,12 @@ ssl_options.fail_if_no_peer_cert = false
                     assert any(row["category"] == "attachments" for row in snapshot)
                     assert not any(row["category"] == "receipt_mismatch" for row in snapshot), snapshot
                     stop(java)
-                    java = start_java("java-baseline", PAMS_AGENT_PYTHON_ORG_IDS="",
+                    java = start_java("standalone-baseline", PAMS_AGENT_PYTHON_ORG_IDS="",
                                       PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="",
                                       PAMS_AGENT_PYTHON_KB_ORG_IDS="", PAMS_AGENT_PYTHON_COLLAB_ORG_IDS="")
                     wait(lambda: public.get("ready").status_code == 200)
-                    compare_engine("java", *baseline)
+                    compare_engine("python_local", *baseline)
+                    assert "engine=python_local" in (tmp_path / "standalone-baseline.log").read_text(encoding="utf-8")
                     assert sql("SELECT count(*) FROM pams.activity WHERE name = 'Python 确认活动'") == "1"
                 return
 

@@ -1,5 +1,6 @@
 package com.pams.module.agent.orchestration;
 
+import com.pams.module.agent.python.LocalPython;
 import com.pams.common.BizException;
 import com.pams.contracts.agent.v1.CollabDecision;
 import com.pams.contracts.agent.v1.CollabSnapshot;
@@ -9,6 +10,26 @@ import java.util.*;
 /** Check the remote proposal against the locked, server-owned graph before starting any attempt. */
 final class PythonDispatch {
     private PythonDispatch() {}
+
+    static CollabDecision local(CollabSnapshot sent) {
+        var nodes = sent.getNodesList().stream().map(node -> Map.of(
+                "id", node.getId(), "key", node.getKey(), "revision", node.getRevision(),
+                "attempt", node.getAttempt(), "status", node.getStatus(), "expert", node.getExpert(),
+                "dependencies", node.getDependenciesList(), "action_id", node.getActionId(),
+                "has_output", node.getHasOutput())).toList();
+        try (var runtime = new LocalPython()) {
+            var result = runtime.exchange(Map.of("nodes", nodes, "run_id", sent.getRunId(),
+                    "capacity", sent.getCapacity(), "lease", true));
+            var reply = CollabDecision.newBuilder().setRunId(sent.getRunId())
+                    .setVersion(sent.getVersion()).setLease(sent.getLease());
+            for (var entry : result.required("batch")) {
+                var dispatch = reply.addBatchBuilder().setId(entry.required("id").asLong());
+                entry.required("inputs").forEach(input -> dispatch.addInputs(input.asLong()));
+            }
+            result.required("findings").forEach(id -> reply.addFindings(id.asLong()));
+            return reply.build();
+        }
+    }
 
     static void validate(CollabSnapshot sent, CollabDecision reply) {
         require(reply.getRunId() == sent.getRunId() && reply.getVersion() == sent.getVersion()

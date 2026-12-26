@@ -1,5 +1,6 @@
 package com.pams.module.agent.orchestration;
 
+import com.pams.module.agent.python.LocalPython;
 import com.pams.module.agent.core.*;
 import com.pams.module.agent.entity.AgentDefinition;
 import com.pams.module.agent.llm.LlmProvider;
@@ -68,79 +69,97 @@ public class SpecialistAgent {
             && task!=null && List.of("待确认","等待确认","拟执行清单","保存草稿","生成推文草稿").stream().anyMatch(task::contains);
         int max=Math.max(1,props.getMaxToolIterations());
         long budgetStarted=System.nanoTime();
-        rounds: for(int round=0;round<=max;round++) {
-            if(aborted(streamId)) { state="CANCELLED"; break; }
-            if (boundary.superseded().getAsBoolean()) { state = "CANCELLED"; text = "收到补充指令，原步骤已停止。"; break; }
-            LlmProvider.ChatResponse response=null;
-            List<LlmProvider.ToolCallRequest> calls=predecided;
-            if(calls==null) {
-                com.pams.module.agent.prompt.RuntimeProgress.refresh(messages,max,round,invocations.size(),budgetStarted);
-                try { response=caller.callIsolated(messages,specs,streamId); }
-                catch(java.util.concurrent.CancellationException e) { state="CANCELLED"; break; }
-                provider=response.provider(); degraded|=response.degraded(); text=response.content()==null?"":response.content();
-                calls=response.toolCalls();
-            }
-            if (boundary.superseded().getAsBoolean()) { state = "CANCELLED"; text = "收到补充指令，原步骤已停止。"; break; }
-            if(calls==null || calls.isEmpty()) {
-                if(actionRequired && predecided==null) {
-                    if(round<max && !degraded) {
-                        messages.add(response == null ? LlmProvider.ChatMessage.text("assistant", text) : LlmProvider.ChatMessage.assistantCalling(response));
-                        messages.add(LlmProvider.ChatMessage.text("user","本任务要求可确认预览，目前没有对应清单。请使用可见工具准备待确认清单；缺必要参数时明确说明。没有工具回执不得宣称已保存、已发布或已完成。"));
-                        continue;
+        try (var runtime = predecided == null ? new LocalPython() : null) {
+            Object feedback = Map.of("limit", max, "preview", actionRequired);
+            LlmProvider.ChatResponse response = null;
+            rounds: while (true) {
+                if (aborted(streamId)) { state="CANCELLED"; break; }
+                if (boundary.superseded().getAsBoolean()) { state = "CANCELLED"; text = "收到补充指令，原步骤已停止。"; break; }
+                List<LlmProvider.ToolCallRequest> calls = predecided;
+                if (runtime != null) {
+                    var command = runtime.exchange(feedback);
+                    feedback = true;
+                    switch (command.required("action").asText()) {
+                        case "model" -> {
+                            int round = command.required("index").asInt();
+                            com.pams.module.agent.prompt.RuntimeProgress.refresh(messages,max,round,invocations.size(),budgetStarted);
+                            try { response=caller.callIsolated(messages,specs,streamId); }
+                            catch(java.util.concurrent.CancellationException e) { state="CANCELLED"; break rounds; }
+                            provider=response.provider();
+                            degraded |= response.degraded();
+                            text = response.content() == null ? "" : response.content();
+                            feedback = Map.of("calls", response.toolCalls() != null && !response.toolCalls().isEmpty(),
+                                    "degraded", degraded);
+                            continue;
+                        }
+                        case "clarify" -> {
+                            messages.add(LlmProvider.ChatMessage.assistantCalling(response));
+                            messages.add(LlmProvider.ChatMessage.text("user","本任务要求可确认预览，目前没有对应清单。请使用可见工具准备待确认清单；缺必要参数时明确说明。没有工具回执不得宣称已保存、已发布或已完成。"));
+                            continue;
+                        }
+                        case "missing", "limit" -> {
+                            if (!"FAILED".equals(state)) state = "PARTIAL";
+                            text = "missing".equals(command.get("action").asText()) ? "尚未生成可确认清单。" + text
+                                    : "子任务已达到工具调用上限，尚未完成。";
+                            break rounds;
+                        }
+                        case "answer" -> {
+                            if (!"FAILED".equals(state) && ("length".equals(response.finishReason())
+                                    || text.isBlank() || (invocations.isEmpty() && degraded))) state = "PARTIAL";
+                            break rounds;
+                        }
+                        case "tools" -> {
+                            calls = response.toolCalls();
+                            messages.add(LlmProvider.ChatMessage.assistantCalling(response));
+                        }
+                        default -> throw new IllegalStateException("未知专家指令");
                     }
-                    if(!"FAILED".equals(state))state="PARTIAL";
-                    text="尚未生成可确认清单。"+text;break;
                 }
-                if(response!=null && "length".equals(response.finishReason()) && !"FAILED".equals(state))state="PARTIAL";
-                if(!"FAILED".equals(state) && (text.isBlank() || (invocations.isEmpty() && degraded))) state="PARTIAL";
-                break;
-            }
-            if(round==max) { if(!"FAILED".equals(state)) state="PARTIAL"; text="子任务已达到工具调用上限，尚未完成。"; break; }
-            if(response!=null) messages.add(LlmProvider.ChatMessage.assistantCalling(response));
-            for(LlmProvider.ToolCallRequest call:calls) {
-                if(aborted(streamId)) { state="CANCELLED"; break; }
-                if (boundary.superseded().getAsBoolean()) { state = "CANCELLED"; text = "收到补充指令，原步骤已停止。"; break rounds; }
-                AgentTool tool=toolRegistry.find(call.name()).orElse(null);
-                if(tool==null || !allowed.contains(call.name())) {
-                    invocations.add(new ToolInvocation(call.name(),call.name(),"DENIED","工具不可用或超出专家作用域",0));
-                    messages.add(LlmProvider.ChatMessage.toolResult(call.id(),"工具不可用或超出专家作用域")); state="FAILED"; continue;
-                }
-                int startSeq = emit(ctx, streamId, AgentStreamEvent.toolStart(streamId, 0, tool.name(), tool.runningLabel()));
-                long start=System.currentTimeMillis();
-                ToolResult result;
-                try { result=ToolOutcomeHandler.execute(toolRegistry,ctx,call); }
-                catch(java.util.concurrent.CancellationException e) { state="CANCELLED"; break; }
-                long duration=System.currentTimeMillis()-start;
-                sensitivity=Sensitivity.max(sensitivity,tool.sensitivity());
-                String safe=policy.egressText(tool.sensitivity(),tool.toLlmText(ctx,result));
-                if(safe==null) safe="此结果为受限资料，请在对应业务页面查看。";
-                invocations.add(new ToolInvocation(tool.name(),tool.label(),result.status(),safe,duration));
-                refs.addAll(result.references()==null?List.of():result.references());
-                Map<String,Object> row=new LinkedHashMap<>();
-                row.put("tool",tool.name()); row.put("label",tool.label()); row.put("status",result.status());
-                row.put("durationMs",duration); row.put("write",tool.writeOperation()); row.put("sensitivity",tool.sensitivity().name().toLowerCase());
-                if (result.error() != null) row.put("error", result.error());
-                row.put("argsJson",policy.egressArgs(tool.sensitivity(),audit.toJson(call.arguments()))); row.put("ts",start);
-                rows.add(row);
-                publisher.recordToolCall(ctx.getConversationId(),null,streamId,publisher.nextSeq(streamId),ctx.getUserId(),tool.name(),tool.label(),
-                    audit.toJson(call.arguments()),tool.sensitivity().name().toLowerCase(),tool.writeOperation()?"WRITE":"READ",duration,result.status(),result.error());
-                try { audit.log(ctx,tool.name(),call.arguments(),tool.writeOperation()?"PREVIEW":"READ",tool.sensitivity(),result.status()); }
-                catch(Exception ignored) { /* audit is independent of a successful preview */ }
-                ToolOutcomeHandler.PendingAction pending = null;
-                try {
-                    if (aborted(streamId)) { state = "CANCELLED"; break; }
+                for(LlmProvider.ToolCallRequest call:calls) {
+                    if(aborted(streamId)) { state="CANCELLED"; break; }
                     if (boundary.superseded().getAsBoolean()) { state = "CANCELLED"; text = "收到补充指令，原步骤已停止。"; break rounds; }
-                    pending = outcomes.prepare(ctx, tool, result, call);
-                } finally {
-                    ToolCallDisplay.attach(row, tool, result, pending, policy);
-                    emit(ctx, streamId, AgentStreamEvent.toolEnd(streamId, 0, startSeq, row));
+                    AgentTool tool=toolRegistry.find(call.name()).orElse(null);
+                    if(tool==null || !allowed.contains(call.name())) {
+                        invocations.add(new ToolInvocation(call.name(),call.name(),"DENIED","工具不可用或超出专家作用域",0));
+                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(),"工具不可用或超出专家作用域")); state="FAILED"; continue;
+                    }
+                    int startSeq = emit(ctx, streamId, AgentStreamEvent.toolStart(streamId, 0, tool.name(), tool.runningLabel()));
+                    long start=System.currentTimeMillis();
+                    ToolResult result;
+                    try { result=ToolOutcomeHandler.execute(toolRegistry,ctx,call); }
+                    catch(java.util.concurrent.CancellationException e) { state="CANCELLED"; break; }
+                    long duration=System.currentTimeMillis()-start;
+                    sensitivity=Sensitivity.max(sensitivity,tool.sensitivity());
+                    String safe=policy.egressText(tool.sensitivity(),tool.toLlmText(ctx,result));
+                    if(safe==null) safe="此结果为受限资料，请在对应业务页面查看。";
+                    invocations.add(new ToolInvocation(tool.name(),tool.label(),result.status(),safe,duration));
+                    refs.addAll(result.references()==null?List.of():result.references());
+                    Map<String,Object> row=new LinkedHashMap<>();
+                    row.put("tool",tool.name()); row.put("label",tool.label()); row.put("status",result.status());
+                    row.put("durationMs",duration); row.put("write",tool.writeOperation()); row.put("sensitivity",tool.sensitivity().name().toLowerCase());
+                    if (result.error() != null) row.put("error", result.error());
+                    row.put("argsJson",policy.egressArgs(tool.sensitivity(),audit.toJson(call.arguments()))); row.put("ts",start);
+                    rows.add(row);
+                    publisher.recordToolCall(ctx.getConversationId(),null,streamId,publisher.nextSeq(streamId),ctx.getUserId(),tool.name(),tool.label(),
+                        audit.toJson(call.arguments()),tool.sensitivity().name().toLowerCase(),tool.writeOperation()?"WRITE":"READ",duration,result.status(),result.error());
+                    try { audit.log(ctx,tool.name(),call.arguments(),tool.writeOperation()?"PREVIEW":"READ",tool.sensitivity(),result.status()); }
+                    catch(Exception ignored) { /* audit is independent of a successful preview */ }
+                    ToolOutcomeHandler.PendingAction pending = null;
+                    try {
+                        if (aborted(streamId)) { state = "CANCELLED"; break; }
+                        if (boundary.superseded().getAsBoolean()) { state = "CANCELLED"; text = "收到补充指令，原步骤已停止。"; break rounds; }
+                        pending = outcomes.prepare(ctx, tool, result, call);
+                    } finally {
+                        ToolCallDisplay.attach(row, tool, result, pending, policy);
+                        emit(ctx, streamId, AgentStreamEvent.toolEnd(streamId, 0, startSeq, row));
+                    }
+                    if(pending.waiting()) return new Result(agent,safe,invocations,pending.form()!=null?"WAITING_INPUT":"WAITING_CONFIRM",
+                        provider,degraded,sensitivity,pending.plan(),pending.form(),refs,rows);
+                    messages.add(LlmProvider.ChatMessage.toolResult(call.id(),safe));
+                    if(!result.isOk()) state="FAILED";
                 }
-                if(pending.waiting()) return new Result(agent,safe,invocations,pending.form()!=null?"WAITING_INPUT":"WAITING_CONFIRM",
-                    provider,degraded,sensitivity,pending.plan(),pending.form(),refs,rows);
-                messages.add(LlmProvider.ChatMessage.toolResult(call.id(),safe));
-                if(!result.isOk()) state="FAILED";
+                if("CANCELLED".equals(state) || predecided!=null) break;
             }
-            if("CANCELLED".equals(state) || predecided!=null) break;
         }
         return new Result(agent,policy.egressText(sensitivity,text),invocations,state,provider,degraded,sensitivity,null,null,refs,rows);
     }

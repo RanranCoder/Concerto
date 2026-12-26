@@ -93,7 +93,8 @@ public class DagScheduler {
                 .filter(request -> Objects.equals(runId, request.getRunId()))
                 .map(request -> request.getSteeringConsumed() > 0).orElse(false);
         boolean remote = state.pythonScheduled(run);
-        if (remote && python == null) throw new BizException(409, "请恢复 Python 协作服务后继续");
+        boolean local = state.localPython(run);
+        if (remote && !local && python == null) throw new BizException(409, "请恢复 Python 协作服务后继续");
         String token=UUID.randomUUID().toString();
         if(!state.acquire(runId,token)) return state.blackboard(run,state.nodes(runId));
         List<SpecialistAgent.Result> live=new ArrayList<>();
@@ -129,7 +130,7 @@ public class DagScheduler {
                 if (remote) {
                     if (publisher.isAborted(ctx.getStreamId())) break;
                     var snapshot = state.snapshot(state.owned(runId, userId), token, parallel);
-                    var decision = python.advance(snapshot);
+                    var decision = local ? PythonDispatch.local(snapshot) : python.advance(snapshot);
                     if (hasCorrection.getAsBoolean()) continue;
                     if (publisher.isAborted(ctx.getStreamId())) break;
                     var accepted = state.accept(snapshot, decision);

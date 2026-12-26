@@ -4,13 +4,14 @@ WORKDIR /app/pams-backend
 COPY pams-backend/pom.xml .
 RUN mvn -q -B dependency:go-offline
 COPY contracts/proto /app/contracts/proto
+COPY pams-ai/concerto_ai/local_runtime.py /app/pams-ai/concerto_ai/
 COPY pams-backend/src ./src
 RUN mvn -q -B package -DskipTests
 
 # ---- 运行阶段：JRE 21 ----
 FROM eclipse-temurin:21-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 AS word-runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl libreoffice-writer poppler-utils fonts-noto-cjk util-linux \
+    && apt-get install -y --no-install-recommends python3 curl libreoffice-writer poppler-utils fonts-noto-cjk util-linux \
     && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 pams-backend/word-check.sh /usr/local/bin/concerto-word-check
 ENV TZ=Asia/Shanghai \

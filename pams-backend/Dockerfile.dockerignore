@@ -7,3 +7,7 @@
 !pams-backend/word-check.sh
 !pams-backend/src/
 !pams-backend/src/**
+
+!pams-ai/
+!pams-ai/concerto_ai/
+!pams-ai/concerto_ai/local_runtime.py

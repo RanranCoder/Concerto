@@ -1,0 +1,73 @@
+package com.pams.module.agent.python;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
+
+/** One isolated interpreter per standalone operation. Only control metadata crosses the pipe. */
+public final class LocalPython implements AutoCloseable {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String SCRIPT = script();
+    private final Process process;
+    private final BufferedReader output;
+    private final BufferedWriter input;
+
+    private static String script() {
+        try (var resource = LocalPython.class.getResourceAsStream("/agent/local_runtime.py")) {
+            if (resource == null) throw new IllegalStateException("缺少 Python 编排模块");
+            // Keep the Windows command line free of nested double quotes and newlines.
+            // Only the packaged resource goes into -c. Request data always travels over stdin.
+            return "exec(__import__('base64').b64decode('"
+                    + java.util.Base64.getEncoder().encodeToString(resource.readAllBytes()) + "'))";
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public LocalPython() {
+        var binary = System.getProperty("os.name").startsWith("Windows") ? "python" : "python3";
+        var builder = new ProcessBuilder(System.getenv().getOrDefault("PAMS_AGENT_PYTHON_BIN", binary),
+                "-I", "-S", "-X", "utf8", "-c", SCRIPT);
+        builder.environment().keySet().removeIf(key -> !key.equalsIgnoreCase("SystemRoot")
+                && !key.equalsIgnoreCase("PATH"));
+        try {
+            process = builder.start();
+            output = process.inputReader(StandardCharsets.UTF_8);
+            input = process.outputWriter(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("无法启动 Python，请检查 PAMS_AGENT_PYTHON_BIN", e);
+        }
+    }
+
+    public JsonNode exchange(Object value) {
+        var response = new FutureTask<JsonNode>(() -> {
+            input.write(JSON.writeValueAsString(value));
+            input.newLine();
+            input.flush();
+            String line = output.readLine();
+            if (line == null) throw new EOFException("Python 编排中断");
+            return JSON.readTree(line);
+        });
+        Thread.startVirtualThread(response);
+        try {
+            return response.get(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException();
+        } catch (ExecutionException | TimeoutException e) {
+            throw new IllegalStateException("Python 编排失败", e);
+        }
+    }
+
+    @Override public void close() {
+        process.destroyForcibly();
+        try {
+            input.close();
+            output.close();
+        } catch (IOException ignored) {
+            // The child may already have closed its pipes.
+        }
+    }
+}

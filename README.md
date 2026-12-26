@@ -73,9 +73,11 @@ docker compose up -d --no-build backend web
 
 有 `org:manage` 权限的账号可在「系统设置 → AI 服务」测试连接并启用组织默认服务。未设置组织默认服务时，部署侧可以通过 `PAMS_AGENT_MODEL` 和 `PAMS_AGENT_API_KEY` 提供模型，并用 `PAMS_AGENT_PROTOCOL` 和 `PAMS_AGENT_BASE_URL` 选择协议及 API 根地址。默认协议是 `openai_responses`，兼容的 Chat Completions 服务可配置 `openai_chat_completions`。模型 ID 或密钥缺失时，部署默认服务使用内置规则模式（stub）。 [AI 服务设置](docs/design/ai-services/README.md)
 
+Agent 的普通对话、知识问答和协作需要 Python。后端镜像已安装 Python，直接运行 JAR 时默认在 Windows 调用 `python`，其他系统调用 `python3`。可用 `PAMS_AGENT_PYTHON_BIN` 指定解释器的绝对路径。单机编排只使用标准库，无需启动消息队列。[运行方式](pams-ai/README.md#单机编排)
+
 ## 本地开发
 
-准备 **JDK 21、Maven 3.9+、Node.js 22.20+（22.x）和 PostgreSQL 18**。在仓库根目录运行以下命令安装前端依赖。
+准备 **JDK 21、Maven 3.9+、Python 3.12–3.14、Node.js 22.20+（22.x）和 PostgreSQL 18**。在仓库根目录运行以下命令安装前端依赖。
 
 ```bash
 test -f .env || cp .env.example .env

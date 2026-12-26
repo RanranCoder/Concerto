@@ -4,6 +4,10 @@ from agent_rollout import p95, readonly_issues, summarize
 
 
 class RolloutTest(unittest.TestCase):
+    def test_standalone_is_distinct_from_worker_and_historical_java(self):
+        report = summarize(["agent.route request=abcdefgh mode=standard engine=python_local reason=disabled org=1"])
+        self.assertEqual(report["groups"][0]["engine"], "python_local")
+
     def test_readonly_smoke(self):
         logs = [
             "agent.route request=abcdefgh mode=readonly engine=python reason=readonly_model org=1",

@@ -1,5 +1,6 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.module.agent.core.CitationMapper;
 import com.pams.module.agent.core.KbPrompts;
@@ -105,11 +106,20 @@ public class KbPipeline {
      *         （避免两条链路各写一份"收官逻辑"而漂移）
      */
     public KbOutcome run(String question, Long convId, ToolContext ctx, String streamId) {
+        try (var runtime = new LocalPython()) {
+            String policy = runtime.exchange(Map.of("knowledge", true)).required("policy").asText();
+            return run(question, convId, ctx, streamId, policy);
+        }
+    }
+
+    KbOutcome run(String question, Long convId, ToolContext ctx, String streamId, String policy) {
         var prepared = prepare(question, ctx);
         emitNote(ctx, streamId, prepared.retrieval().usable() ? "正在核验知识库依据…" : "知识库里没有找到相关依据");
         prepared = review(prepared, ctx);
         if (prepared.fragments().isEmpty()) return finish(question, convId, ctx, prepared, "", null, false);
-        var response = llmCaller.callKnowledge(modelMessages(question, prepared, ctx), streamId);
+        var messages = modelMessages(question, prepared, ctx);
+        messages.set(0, LlmProvider.ChatMessage.text("system", messages.getFirst().content() + policy));
+        var response = llmCaller.callKnowledge(messages, streamId);
         return finish(question, convId, ctx, prepared, response.content(), response.provider(), response.degraded());
     }
 

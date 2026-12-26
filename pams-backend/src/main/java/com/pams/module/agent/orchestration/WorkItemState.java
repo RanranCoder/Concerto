@@ -160,6 +160,10 @@ public class WorkItemState {
         return snapshotData(run).path("pythonScheduled").asBoolean();
     }
 
+    boolean localPython(AgentRun run) {
+        return snapshotData(run).path("localPython").asBoolean();
+    }
+
     CollabSnapshot snapshot(AgentRun run, String token, int capacity) {
         var snapshot = CollabSnapshot.newBuilder().setRunId(run.getId()).setVersion(run.getEventSeq())
                 .setLease(token).setCapacity(capacity);
@@ -238,7 +242,7 @@ public class WorkItemState {
         AgentRun run = lock(id);
         requireActive(run);
         if (!Objects.equals(token, run.getDispatchToken())) throw new BizException(409, "协作调度权已变化");
-        if (pythonScheduled(run) != replacement.isPythonScheduled()) throw new BizException(409, "调度方已变化");
+        if (pythonScheduled(run) != replacement.isPythonScheduled() || localPython(run) != replacement.isLocalPython()) throw new BizException(409, "调度方已变化");
         validate(replacement.getPlan());
         var oldNodes = nodes(id);
         if (oldNodes.stream().anyMatch(node -> "RUNNING".equals(node.getStatus()) || node.getContractJson() != null)) return false;
@@ -504,6 +508,7 @@ public class WorkItemState {
         var bb=new Blackboard(); bb.setGoal(run.getGoal()); bb.setMode(run.getMode()); bb.setPersistedState(overall(run,all));
         var data = snapshotData(run);
         bb.setPythonScheduled(data.path("pythonScheduled").asBoolean());
+        bb.setLocalPython(data.path("localPython").asBoolean());
         if (bb.isPythonScheduled()) data.path("summaryOrder").forEach(id -> bb.getSummaryOrder().add(id.asLong()));
         for(var n:all) {
             var p=new Blackboard.PlanItem(); p.setId(n.getNodeKey()); p.setAgent(n.getAgentName()); p.setTask(n.getInstruction());

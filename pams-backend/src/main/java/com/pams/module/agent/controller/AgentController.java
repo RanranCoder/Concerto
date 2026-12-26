@@ -100,7 +100,9 @@ public class AgentController {
         if (context.getRequestId() == null) context = context.withRequestId(java.util.UUID.randomUUID().toString());
         if (!context.getRequestId().matches("[A-Za-z0-9_-]{8,64}")) return Result.fail(400, "请求标识无效");
         log.info("agent.route request={} mode={} background={} engine={} reason={} org={}", context.getRequestId(),
-                context.getMode(), background, route.worker() ? "python" : "java", route.reason(), user.getOrgId());
+                context.getMode(), background, route.worker() ? "python"
+                        : com.pams.module.agent.service.LongTermMemory.isCommand(message) ? "java" : "python_local",
+                route.reason(), user.getOrgId());
         if (route.worker()) {
             var accepted = pythonJobs.submit(message, context, refs);
             if (background) return Result.ok(accepted);

@@ -1,5 +1,6 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
 import com.pams.module.agent.config.AgentProperties;
 import com.pams.module.agent.core.AgentActionPlan;
 import com.pams.module.agent.core.AgentTool;
@@ -9,11 +10,9 @@ import com.pams.module.agent.core.Sensitivity;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.agent.core.ToolRegistry;
 import com.pams.module.agent.core.ToolResult;
-import com.pams.module.agent.core.WriteAgentTool;
 import com.pams.module.agent.entity.AgentConversation;
 import com.pams.module.agent.entity.AgentMessage;
 import com.pams.module.agent.entity.AgentRun;
-import com.pams.module.agent.entity.AgentTask;
 import com.pams.module.agent.llm.LlmProvider;
 import com.pams.module.agent.orchestration.Blackboard;
 import com.pams.module.agent.orchestration.CollaborationRouter;
@@ -32,28 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 
-/**
- * 灵思编排器（业务设计方案 B0 核心 / D1 / D2 / D4 / D5 / D7）。
- *
- * <p>一次问答的完整链路：
- * <pre>
- *  ①推 THINKING（**必须在意图分类之前**，否则 TTFE 不达标）
- *  ②组装上下文（system + 最近 K 轮，内容已写时脱敏）
- *  ③调 LLM → 可能返回 tool_calls
- *  ④逐个派发工具（ToolRegistry.dispatch 内含 403 断言）
- *  ⑤工具结果过 PolicyGuard.egress 才进上下文（restricted 不出网 → 固定话术）
- *  ⑥写类工具返回 plan → TaskGate.createPlan → 推 PLAN_READY → 本轮结束（等用户确认）
- *  ⑦回到 ③，最多 maxToolIterations 轮
- *  ⑧落库消息 + 推 MESSAGE_DONE
- * </pre>
- *
- * <p><b>为什么不用 {@code @Async}</b>：需要显式携带 SecurityContext 与流控，
- * 且要在编排开始前就返回 streamId。故用 {@link com.pams.module.agent.config.AgentExecutorConfig}
- * 提供的 {@code agentExecutor}（已包 {@code DelegatingSecurityContextAsyncTaskExecutor}）。
- *
- * <p><b>降级策略</b>：主 provider 抛异常 → 重试 1 次 → 仍失败则用 StubProvider 的规则回复，
- * 并把 {@code degraded=true} 透传到前端（灵思 §3.5.1 必须明示"当前为规则模式"）。
- */
+/** 处理会话、授权工具和持久化。单机模式由随包 Python 模块决定下一步。 */
 @Slf4j
 @Service
 public class AgentOrchestrator {
@@ -296,12 +274,7 @@ public class AgentOrchestrator {
             degraded = kb.degraded();
         }
 
-        // ===== 多 Agent 协作分流（C 批次：协作内聚进灵思）=====
-        // 标准模式下由路由器判定是否升级；命中则整轮交给协调者执行，**不再进单 Agent 工具循环**。
-        // 与 kbMode 同样是"前置分流"而非嵌进循环 —— 单 Agent 那段代码保持零改动。
-        //
-        // 协作与单 Agent 共用**同一条流**（streamId）与同一套事件：
-        // 前端因此不需要知道"这次是协作"，过程区自然就把专家进度与审查结论显示出来了。
+        // 协作与普通对话共用事件流，工具授权与持久化仍在当前用户上下文中执行。
         boolean collabMode = false;
         String collaborationState = memoryHandled ? memoryReply.startsWith("未更改长期记忆：") ? "FAILED" : "SUCCESS" : null;
         Long collaborationRunId = null;
@@ -329,209 +302,194 @@ public class AgentOrchestrator {
         }
 
         if (!kbMode && !collabMode && !memoryHandled)
-        try {
-            // ===== ② 组装 LLM 上下文 =====
+        try (var runtime = new LocalPython()) {
             List<LlmProvider.ChatMessage> messages = buildContext(convId, message, ctx, attached.note());
 
             // 可见工具清单（不可见 ⇒ 不可诱导，D3 第 2 层）
             List<AgentTool> visible = registry.visibleTools(ctx);
             List<LlmProvider.ToolSpec> specs = toSpecs(visible);
 
-            int iteration = 0;
             int round = 0;
             int steeringCursor = 0;
             int maxIter = Math.max(props.getMaxToolIterations(), 1);
             long budgetStarted=System.nanoTime();
             int budgetCalls=0;
 
-            while (true) {
-                // 中止检查点（阶段边界）
-                if (publisher.isAborted(streamId)) {
-                    throw new java.util.concurrent.CancellationException();
-                }
-                var instructions = pendingInstructions(streamId, steeringCursor, false);
-                for (var instruction : instructions) {
-                    messages.add(LlmProvider.ChatMessage.text("user", instruction.text()));
-                }
-                steeringCursor += instructions.size();
-                if (!instructions.isEmpty()) emitNote(ctx, streamId, "已接续你补充的指令");
-
-                // ===== ③ 调 LLM（含重试 1 次 + 降级；文本增量按 round 实时推送） =====
-                com.pams.module.agent.prompt.RuntimeProgress.refresh(messages,maxIter,iteration,budgetCalls,budgetStarted);
-                LlmProvider.ChatResponse response = callLlm(messages, specs, ctx, streamId, round++);
-                if (!instructions.isEmpty()) requests.markSteeringConsumed(streamId, steeringCursor);
-                providerName = response.provider();
-                degraded = response.degraded();
-
-                // 无工具调用 → 这就是最终答复
-                if (response.toolCalls() == null || response.toolCalls().isEmpty()) {
-                    if (!pendingInstructions(streamId, steeringCursor, true).isEmpty()) continue;
-                    reply = response.content() == null ? "" : response.content();
-                    break;
-                }
-
-                // 轮数上限保护（防 LLM 死循环，D5）
-                if (iteration >= maxIter) {
-                    if (!pendingInstructions(streamId, steeringCursor, true).isEmpty()) continue;
-                    log.warn("灵思工具调用轮数达上限 {}，强制收尾：stream={}", maxIter, streamId);
-                    reply = response.content() != null && !response.content().isBlank()
-                            ? response.content()
-                            : "任务较复杂，已执行到上限。以上是当前能查到的结果，如需继续请分步提问。";
-                    break;
-                }
-                iteration++;
-
-                // Preserve native output state across tool exchanges.
-                messages.add(LlmProvider.ChatMessage.assistantCalling(response));
-                int toolGroupStart = messages.size();
-
-                // ===== ④⑤ 逐个派发 + 结果过闸口 =====
-                boolean writePlanProduced = false;
-                boolean formRequested = false;
-                for (LlmProvider.ToolCallRequest call : response.toolCalls()) {
-                    if (!pendingInstructions(streamId, steeringCursor, false).isEmpty()) {
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(), "收到用户的新指令，本次调用未执行。"));
-                        continue;
-                    }
-                    budgetCalls++;
-                    AgentTool tool = registry.find(call.name()).orElse(null);
-
-                    // 幻觉工具名：不抛异常，返回可读结果让 LLM 自我纠正
-                    if (tool == null) {
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(),
-                                "未知工具 " + call.name() + "，请从可用工具中选择。"));
-                        continue;
-                    }
-
-                    // 权限不可见 / 只读模式 —— 与 dispatch 一致地显式拦截（这里先给出可读反馈）
-                    if (!registry.visibleTo(tool, ctx)) {
-                        // 只读模式与"权限不足"必须给模型不同的话术：
-                        // 前者是可解除的档位，后者是账号权限，混为一谈会让用户去申请一个本来就有权限的功能
-                        boolean readonly = ctx.isReadonly() && tool.writeOperation();
-                        String reason = readonly ? "只读模式" : "权限不足";
-                        recordToolRow(convId, ctx, streamId, tool, call, "DENIED", 0L, reason);
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(), readonly
-                                ? "当前处于只读模式，不能执行写操作 " + tool.name()
-                                  + "。请如实告知用户：如果需要写入数据，请把输入框的模式切到「标准模式」。"
-                                : "工具 " + tool.name() + " 需要更高权限，无法为你执行。"));
-                        toolCallVo.add(toolCallEntry(tool, "DENIED", 0L, reason, call.arguments()));
-                        continue;
-                    }
-
-                    int seq = emit(ctx, AgentStreamEvent.toolStart(streamId, 0, tool.name(), tool.runningLabel()));
-
-                    long t0 = System.currentTimeMillis();
-                    ToolResult result = ToolOutcomeHandler.execute(registry, ctx, call);
-                    long cost = System.currentTimeMillis() - t0;
-
-                    // 留存档位取本轮最严：碰过敏感数据的轮次，答复与思维链都不再按 NORMAL 全量留存
-                    turnSensitivity = Sensitivity.max(turnSensitivity, tool.sensitivity());
-
-                    recordToolRow(convId, ctx, streamId, tool, call, result.status(), cost, result.error());
-                    // 审计是旁路：任何异常都不得影响主链路（outcome 已产出，用户不该因为
-                    // "审计写不进去"而看不到结果）
-                    safeAudit(ctx, tool, call, result);
-
-                    var toolEntry = toolCallEntry(tool, result.status(), cost, result.error(), call.arguments());
-                    toolCallVo.add(toolEntry);
-                    if (result.references() != null && !result.references().isEmpty()) {
-                        allReferences.addAll(result.references());
-                    }
-
-                    ToolOutcomeHandler.PendingAction action = null;
-                    try {
-                        if (publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
-                        if ((result.plan() == null && !result.needsInput()) || pendingInstructions(streamId, steeringCursor, false).isEmpty()) {
-                            action = outcomeHandler.prepare(ctx, tool, result, call);
-                        } else {
-                            toolEntry.put("actionStatus", "SKIPPED");
+            LlmProvider.ChatResponse response = null;
+            int toolGroupStart = 0;
+            Object feedback = Map.of("limit", maxIter);
+            // Python receives counts, indices and confirmation state only. Resolve every tool locally.
+            dispatch: while (true) {
+                if (publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
+                var command = runtime.exchange(feedback);
+                switch (command.required("action").asText()) {
+                    case "model" -> {
+                        int iteration = command.required("index").asInt();
+                        var instructions = pendingInstructions(streamId, steeringCursor, false);
+                        for (var instruction : instructions) {
+                            messages.add(LlmProvider.ChatMessage.text("user", instruction.text()));
                         }
-                    } catch (java.util.concurrent.CancellationException cancelled) {
-                        toolEntry.put("actionStatus", "CANCELLED");
-                        throw cancelled;
-                    } catch (RuntimeException failure) {
-                        toolEntry.put("actionStatus", "FAILED");
-                        throw failure;
-                    } finally {
-                        ToolCallDisplay.attach(toolEntry, tool, result, action, policyGuard);
-                        emit(ctx, AgentStreamEvent.toolEnd(streamId, 0, seq, toolEntry));
+                        steeringCursor += instructions.size();
+                        if (!instructions.isEmpty()) emitNote(ctx, streamId, "已接续你补充的指令");
+                        com.pams.module.agent.prompt.RuntimeProgress.refresh(messages,maxIter,iteration,budgetCalls,budgetStarted);
+                        response = llmCaller.callLlm(messages, specs, ctx, streamId, round++);
+                        if (!instructions.isEmpty()) requests.markSteeringConsumed(streamId, steeringCursor);
+                        providerName = response.provider();
+                        degraded = response.degraded();
+                        feedback = response.toolCalls() == null ? 0 : response.toolCalls().size();
                     }
-                    if (action == null) {
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(), "收到用户的新指令，旧方案未提交。"));
-                        continue;
+                    case "seal" -> feedback = pendingInstructions(streamId, steeringCursor, true).isEmpty();
+                    case "answer", "limit" -> {
+                        reply = response.content() == null ? "" : response.content();
+                        if ("limit".equals(command.get("action").asText()) && reply.isBlank())
+                            reply = "任务较复杂，已执行到上限。以上是当前能查到的结果，如需继续请分步提问。";
+                        break dispatch;
                     }
-                    if (action.receipt() != null) {
-                        Object receipt = action.receipt().get("result");
-                        if (receipt instanceof Map<?,?> details && details.get("references") instanceof List<?> references) {
-                            for (Object reference : references) {
-                                if (reference instanceof Map<?,?> map) {
-                                    Map<String,Object> link = new LinkedHashMap<>();
-                                    map.forEach((key,value) -> link.put(String.valueOf(key),value));
-                                    allReferences.add(link);
+                    case "pending" -> {
+                        reply = pendingForm != null ? new ToolOutcomeHandler.PendingAction(null,pendingForm).inputQuestion()
+                                : buildPlanReply(pendingPlan, degraded);
+                        break dispatch;
+                    }
+                    case "withdraw" -> {
+                        taskGate.cancelUnsubmitted(streamId, ctx.getUserId());
+                        pendingForm = null;
+                        pendingPlan = null;
+                        // Complete the provider tool-call group before adding the user's next message.
+                        var unanswered = new java.util.LinkedHashSet<String>();
+                        for (var call : response.toolCalls()) unanswered.add(call.id());
+                        for (var messageEntry : messages.subList(toolGroupStart, messages.size())) {
+                            unanswered.remove(messageEntry.toolCallId());
+                        }
+                        for (String callId : unanswered) messages.add(LlmProvider.ChatMessage.toolResult(callId, "收到用户的新指令，旧方案已撤回。"));
+                        feedback = true;
+                    }
+                    case "tool" -> {
+                        int index = command.required("index").asInt();
+                        var call = response.toolCalls().get(index);
+                        if (index == 0) {
+                            messages.add(LlmProvider.ChatMessage.assistantCalling(response));
+                            toolGroupStart = messages.size();
+                        }
+                        feedback = false;
+                        if (!pendingInstructions(streamId, steeringCursor, false).isEmpty()) {
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(), "收到用户的新指令，本次调用未执行。"));
+                            continue;
+                        }
+                        budgetCalls++;
+                        AgentTool tool = registry.find(call.name()).orElse(null);
+
+                        // 幻觉工具名：不抛异常，返回可读结果让 LLM 自我纠正
+                        if (tool == null) {
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(),
+                                    "未知工具 " + call.name() + "，请从可用工具中选择。"));
+                            continue;
+                        }
+
+                        // 权限不可见 / 只读模式 —— 与 dispatch 一致地显式拦截（这里先给出可读反馈）
+                        if (!registry.visibleTo(tool, ctx)) {
+                            // 只读模式与"权限不足"必须给模型不同的话术：
+                            // 前者是可解除的档位，后者是账号权限，混为一谈会让用户去申请一个本来就有权限的功能
+                            boolean readonly = ctx.isReadonly() && tool.writeOperation();
+                            String reason = readonly ? "只读模式" : "权限不足";
+                            recordToolRow(convId, ctx, streamId, tool, call, "DENIED", 0L, reason);
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(), readonly
+                                    ? "当前处于只读模式，不能执行写操作 " + tool.name()
+                                      + "。请如实告知用户：如果需要写入数据，请把输入框的模式切到「标准模式」。"
+                                    : "工具 " + tool.name() + " 需要更高权限，无法为你执行。"));
+                            toolCallVo.add(toolCallEntry(tool, "DENIED", 0L, reason, call.arguments()));
+                            continue;
+                        }
+
+                        int seq = emit(ctx, AgentStreamEvent.toolStart(streamId, 0, tool.name(), tool.runningLabel()));
+
+                        long t0 = System.currentTimeMillis();
+                        ToolResult result = ToolOutcomeHandler.execute(registry, ctx, call);
+                        long cost = System.currentTimeMillis() - t0;
+
+                        // 留存档位取本轮最严：碰过敏感数据的轮次，答复与思维链都不再按 NORMAL 全量留存
+                        turnSensitivity = Sensitivity.max(turnSensitivity, tool.sensitivity());
+
+                        recordToolRow(convId, ctx, streamId, tool, call, result.status(), cost, result.error());
+                        // 审计是旁路：任何异常都不得影响主链路（outcome 已产出，用户不该因为
+                        // "审计写不进去"而看不到结果）
+                        safeAudit(ctx, tool, call, result);
+
+                        var toolEntry = toolCallEntry(tool, result.status(), cost, result.error(), call.arguments());
+                        toolCallVo.add(toolEntry);
+                        if (result.references() != null && !result.references().isEmpty()) {
+                            allReferences.addAll(result.references());
+                        }
+
+                        ToolOutcomeHandler.PendingAction action = null;
+                        try {
+                            if (publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
+                            if ((result.plan() == null && !result.needsInput()) || pendingInstructions(streamId, steeringCursor, false).isEmpty()) {
+                                action = outcomeHandler.prepare(ctx, tool, result, call);
+                            } else {
+                                toolEntry.put("actionStatus", "SKIPPED");
+                            }
+                        } catch (java.util.concurrent.CancellationException cancelled) {
+                            toolEntry.put("actionStatus", "CANCELLED");
+                            throw cancelled;
+                        } catch (RuntimeException failure) {
+                            toolEntry.put("actionStatus", "FAILED");
+                            throw failure;
+                        } finally {
+                            ToolCallDisplay.attach(toolEntry, tool, result, action, policyGuard);
+                            emit(ctx, AgentStreamEvent.toolEnd(streamId, 0, seq, toolEntry));
+                        }
+                        if (action == null) {
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(), "收到用户的新指令，旧方案未提交。"));
+                            continue;
+                        }
+                        if (action.receipt() != null) {
+                            Object receipt = action.receipt().get("result");
+                            if (receipt instanceof Map<?,?> details && details.get("references") instanceof List<?> references) {
+                                for (Object reference : references) {
+                                    if (reference instanceof Map<?,?> map) {
+                                        Map<String,Object> link = new LinkedHashMap<>();
+                                        map.forEach((key,value) -> link.put(String.valueOf(key),value));
+                                        allReferences.add(link);
+                                    }
                                 }
                             }
+                            String receiptText = policyGuard.egressText(tool.sensitivity(), "草稿操作回执：" + receipt
+                                    + "。任务状态：" + action.receipt().get("status"));
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(), receiptText == null ? "草稿操作结果受限，请核对任务状态。" : receiptText));
+                            continue;
                         }
-                        String receiptText = policyGuard.egressText(tool.sensitivity(), "草稿操作回执：" + receipt
-                                + "。任务状态：" + action.receipt().get("status"));
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(), receiptText == null ? "草稿操作结果受限，请核对任务状态。" : receiptText));
-                        continue;
-                    }
-                    if (action.form() != null) {
-                        pendingForm = action.form(); formRequested = true; break;
-                    }
-                    if (action.plan() != null) {
-                        pendingPlan = action.plan(); writePlanProduced = true; break;
-                    }
+                        if (action.form() != null) {
+                            pendingForm = action.form(); feedback = true; continue;
+                        }
+                        if (action.plan() != null) {
+                            pendingPlan = action.plan(); feedback = true; continue;
+                        }
 
-                    // ===== 结果过 PolicyGuard 闸口才进上下文 =====
-                    // 两步分工：① tool.toLlmText 只做裁剪（普通读结果带有界事实，敏感/写结果只带摘要）
-                    //          ② PolicyGuard 做唯一"净化"（SENSITIVE 遮罩 / RESTRICTED 拦截）
-                    // ⚠️ 修复（审计 A2）：此前直接用了 ① 的结果，把 ② 的返回值丢掉，
-                    //    导致 SENSITIVE 的 mask() 从未生效（restricted 因 null 判断反而正常）。
-                    String text = tool.toLlmText(ctx, result);
-                    if (text == null || text.isBlank()) text = result.status();
-                    // The next page must present the exact source baseline, even when it contains long digit runs.
-                    String egress = "readMaterialDocument".equals(tool.name()) && result.isOk()
-                            ? policyGuard.egressWorkerToolText(tool.sensitivity(), text)
-                            : policyGuard.egressText(tool.sensitivity(), text);
-                    if (egress == null) {
-                        // restricted：不经 LLM，由模板渲染固定话术（D4）
-                        Map<String, Object> ref = policyGuard.reference("restricted", null,
-                                tool.label(), null);
-                        allReferences.add(ref);
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(),
-                                policyGuard.restrictedNotice(tool.label(), null)));
-                    } else {
-                        messages.add(LlmProvider.ChatMessage.toolResult(call.id(), egress));
+                        // ===== 结果过 PolicyGuard 闸口才进上下文 =====
+                        // 两步分工：① tool.toLlmText 只做裁剪（普通读结果带有界事实，敏感/写结果只带摘要）
+                        //          ② PolicyGuard 做唯一"净化"（SENSITIVE 遮罩 / RESTRICTED 拦截）
+                        // ⚠️ 修复（审计 A2）：此前直接用了 ① 的结果，把 ② 的返回值丢掉，
+                        //    导致 SENSITIVE 的 mask() 从未生效（restricted 因 null 判断反而正常）。
+                        String text = tool.toLlmText(ctx, result);
+                        if (text == null || text.isBlank()) text = result.status();
+                        // The next page must present the exact source baseline, even when it contains long digit runs.
+                        String egress = "readMaterialDocument".equals(tool.name()) && result.isOk()
+                                ? policyGuard.egressWorkerToolText(tool.sensitivity(), text)
+                                : policyGuard.egressText(tool.sensitivity(), text);
+                        if (egress == null) {
+                            // restricted：不经 LLM，由模板渲染固定话术（D4）
+                            Map<String, Object> ref = policyGuard.reference("restricted", null,
+                                    tool.label(), null);
+                            allReferences.add(ref);
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(),
+                                    policyGuard.restrictedNotice(tool.label(), null)));
+                        } else {
+                            messages.add(LlmProvider.ChatMessage.toolResult(call.id(), egress));
+                        }
                     }
-                }
-
-                if ((formRequested || writePlanProduced) && !pendingInstructions(streamId, steeringCursor, true).isEmpty()) {
-                    taskGate.cancelUnsubmitted(streamId, ctx.getUserId());
-                    pendingForm = null;
-                    pendingPlan = null;
-                    // Complete the provider tool-call group before adding the user's next message.
-                    var unanswered = new java.util.LinkedHashSet<String>();
-                    for (var call : response.toolCalls()) unanswered.add(call.id());
-                    for (var messageEntry : messages.subList(toolGroupStart, messages.size())) {
-                        unanswered.remove(messageEntry.toolCallId());
-                    }
-                    for (String callId : unanswered) messages.add(LlmProvider.ChatMessage.toolResult(callId, "收到用户的新指令，旧方案已撤回。"));
-                    continue;
-                }
-                if (formRequested) {
-                    // Missing information is a conversation pause; the form is an optional input surface.
-                    reply = new ToolOutcomeHandler.PendingAction(null,pendingForm).inputQuestion();
-                    break;
-                }
-
-                if (writePlanProduced) {
-                    // 写清单已生成：本轮不再继续调 LLM，等用户确认
-                    reply = buildPlanReply(pendingPlan, degraded);
-                    break;
+                    default -> throw new IllegalStateException("未知 Python 编排指令");
                 }
             }
-
         } catch (java.util.concurrent.CancellationException cancelled) { throw cancelled;
         } catch (Exception e) {
             log.error("灵思编排失败：stream={}", streamId, e);
@@ -616,16 +574,22 @@ public class AgentOrchestrator {
     private KbPipeline.KbOutcome runKb(String question, Long conversationId, ToolContext ctx, String stream) {
         if (requests == null) return kbPipeline.run(question, conversationId, ctx, stream);
         int cursor = 0;
-        while (true) {
-            var corrections = pendingInstructions(stream, cursor, false);
-            if (!corrections.isEmpty()) {
-                question = SteeringInput.appendTo(question, corrections);
-                cursor += corrections.size();
-                emitNote(ctx, stream, "已按补充指令重新检索知识库");
+        try (var runtime = new LocalPython()) {
+            var command = runtime.exchange(Map.of("knowledge", true));
+            KbPipeline.KbOutcome outcome = null;
+            while ("knowledge".equals(command.required("action").asText())) {
+                String policy = command.required("policy").asText();
+                var corrections = pendingInstructions(stream, cursor, false);
+                if (!corrections.isEmpty()) {
+                    question = SteeringInput.appendTo(question, corrections);
+                    cursor += corrections.size();
+                    emitNote(ctx, stream, "已按补充指令重新检索知识库");
+                }
+                outcome = kbPipeline.run(question, conversationId, ctx, stream, policy);
+                if (!corrections.isEmpty()) requests.markSteeringConsumed(stream, cursor);
+                command = runtime.exchange(pendingInstructions(stream, cursor, true).isEmpty());
             }
-            var outcome = kbPipeline.run(question, conversationId, ctx, stream);
-            if (!corrections.isEmpty()) requests.markSteeringConsumed(stream, cursor);
-            if (pendingInstructions(stream, cursor, true).isEmpty()) return outcome;
+            return java.util.Objects.requireNonNull(outcome);
         }
     }
 
@@ -654,22 +618,6 @@ public class AgentOrchestrator {
             out.add(new LlmProvider.ToolSpec(t.name(),t.description(),t.parametersSchema()));
         }
         return out;
-    }
-
-    /**
-     * 调 LLM（含重试 1 次 + 降级 + 字符流推送）。
-     *
-     * <p>实现已抽到 {@link AgentLlmCaller} —— 办事型（工具循环）与资料型（知识库问答）
-     * 共用同一份。抽出的直接动因是消除 {@code KbPipeline} ↔ 本类的循环依赖，
-     * 但即使没有它也该抽：<b>round 语义、DeltaBatch 双阈值、降级走同一套拼装</b>
-     * 这三件事都在两边踩过坑，复制一份就等着行为分叉。
-     *
-     * <p>这里保留薄委托，让既有 4 处调用点零改动。
-     */
-    LlmProvider.ChatResponse callLlm(List<LlmProvider.ChatMessage> messages,
-                                     List<LlmProvider.ToolSpec> specs,
-                                     ToolContext ctx, String streamId, int round) {
-        return llmCaller.callLlm(messages, specs, ctx, streamId, round);
     }
 
     /** 写清单生成后的固定话术（用户看到的是清单卡 + 这句话） */

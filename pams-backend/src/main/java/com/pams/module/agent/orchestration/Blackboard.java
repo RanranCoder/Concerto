@@ -16,6 +16,7 @@ public class Blackboard {
 
     private String goal;
     private boolean pythonScheduled;
+    private boolean localPython;
     private List<Long> summaryOrder = new ArrayList<>();
     /** P1 串行 / P2 并行 / P3 反思 / P4 委派 */
     private String mode;
