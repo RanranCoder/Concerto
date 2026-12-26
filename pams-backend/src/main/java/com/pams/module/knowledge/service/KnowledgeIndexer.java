@@ -8,6 +8,7 @@ import com.pams.module.knowledge.python.PythonKnowledgeClient;
 import com.pams.module.knowledge.python.LocalKnowledge;
 import com.pams.module.knowledge.repository.KbChunkRepository;
 import com.pams.module.knowledge.source.KnowledgeSource;
+import com.pams.module.org.repository.OrganizationRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,13 +48,24 @@ public class KnowledgeIndexer {
     private final Map<String, KnowledgeSource> sources = new LinkedHashMap<>();
     private final KbChunkRepository chunkRepository;
     private final KnowledgeChunker chunker;
+    private final OrganizationRepository organizations;
 
     public KnowledgeIndexer(List<KnowledgeSource> all,
                             KbChunkRepository chunkRepository,
-                            KnowledgeChunker chunker) {
+                            KnowledgeChunker chunker, OrganizationRepository organizations) {
+        this.organizations = organizations;
         for (KnowledgeSource s : all) sources.put(s.sourceType(), s);
         this.chunkRepository = chunkRepository;
         this.chunker = chunker;
+    }
+
+    // PostgreSQL revision writes serialize replacements until commit. Without that table,
+    // lock the parent even for the first insert, when no chunk exists to lock yet.
+    private void lockIndex() {
+        if (revision != null && revision.markChanged()) return;
+        // The lock is only for serialization. An absent parent must not prevent processing
+        // source changes (including removals) in the existing tenant context.
+        organizations.findForUpdate(OrgContext.getOrDefault());
     }
 
     /** 已注册的源类型（供源清单接口与统计） */
@@ -68,7 +80,7 @@ public class KnowledgeIndexer {
      */
     @Transactional
     public Map<String, Integer> reindexAll() {
-        if (revision != null) revision.markChanged();
+        lockIndex();
         Map<String, Integer> report = new LinkedHashMap<>();
         for (KnowledgeSource src : sources.values()) {
             report.put(src.sourceType(), replaceSourceType(src));
@@ -86,7 +98,7 @@ public class KnowledgeIndexer {
             log.warn("知识库重建跳过：未注册的源类型 {}", sourceType);
             return 0;
         }
-        if (revision != null) revision.markChanged();
+        lockIndex();
         return replaceSourceType(src);
     }
 
@@ -118,7 +130,7 @@ public class KnowledgeIndexer {
             log.warn("知识库增量重建跳过：未注册的源类型 {}", sourceType);
             return 0;
         }
-        if (revision != null) revision.markChanged();
+        lockIndex();
         chunkRepository.deleteBySource(sourceType, sourceId);
 
         int written = 0;

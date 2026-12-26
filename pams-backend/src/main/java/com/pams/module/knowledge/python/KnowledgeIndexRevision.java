@@ -19,13 +19,14 @@ public class KnowledgeIndexRevision {
                 "SELECT to_regclass('pams.kb_index_revision') IS NOT NULL", Boolean.class));
     }
 
-    public void markChanged() {
-        if (!available) return;
+    public boolean markChanged() {
+        if (!available) return false;
         long org = OrgContext.getOrDefault();
         db.update("""
                 INSERT INTO kb_index_revision(org_id,revision) VALUES (?,1)
                 ON CONFLICT (org_id) DO UPDATE SET revision=kb_index_revision.revision+1
                 """, org);
+        return true;
     }
 
     void requireSchema() {
