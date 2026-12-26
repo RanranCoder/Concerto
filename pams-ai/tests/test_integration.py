@@ -343,6 +343,8 @@ ssl_options.fail_if_no_peer_cert = false
             "PAMS_RABBIT_TRUST_STORE": trust.as_uri(), "PAMS_RABBIT_TRUST_STORE_PASSWORD": passwords["trust"],
         }
         if staging:
+            for capability in ("KB", "WRITE", "COLLAB"):
+                java_env[f"PAMS_AGENT_PYTHON_{capability}_ORG_IDS"] = ""
             java_env["PAMS_AI_ENCRYPTION_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
             java_env["SERVER_ADDRESS"] = "127.0.0.1"
         if live:
@@ -569,7 +571,15 @@ ssl_options.fail_if_no_peer_cert = false
                 with nullcontext() if live else model_server(cert, key) as fixture:
                     config = live or dict(displayName="Rehearsal", modelId="fixture", apiKey=SYNTHETIC_MODEL_KEY,
                                           protocol="openai_chat_completions", baseUrl=fixture[0])
-                    report = verify_staging(public, sql, submit, wait, dbjob, config)
+                    def advance(capability):
+                        nonlocal java
+                        assert not any(row["category"] == "receipt_mismatch" for row in inventory())
+                        stop(java)
+                        java_env[f"PAMS_AGENT_PYTHON_{capability}_ORG_IDS"] = "1"
+                        java = start_java("java-" + capability.lower(), PAMS_AGENT_PYTHON_SYNC_WAIT_MS="5000")
+                        wait(lambda: public.get("ready").status_code == 200)
+
+                    report = verify_staging(public, sql, submit, wait, dbjob, config, advance)
                     assert not any(row["category"] == "receipt_mismatch" for row in inventory())
                     if any(config["apiKey"].encode() in path.read_bytes() for path in logs):
                         raise AssertionError("provider secret found in child logs")

@@ -1,0 +1,124 @@
+{
+  "model": "deepseek-flash",
+  "protocol": "openai_responses",
+  "providerVersion": 0,
+  "connectionMs": 1998,
+  "confirmedActivities": 1,
+  "collaboration": "SUCCESS",
+  "readToolCalls": 2,
+  "knowledgeSource": 101,
+  "source": "live",
+  "backendSha256": "aa227ec51650cde7d26b16c781f204ed067b299873d21830aa081874fee1249f",
+  "environment": "isolated",
+  "fixture": "test_live_provider",
+  "batches": {
+    "readonly": {
+      "groups": [
+        {
+          "org": 1,
+          "mode": "readonly",
+          "engine": "python_model",
+          "reason": "readonly_model",
+          "requests": 1,
+          "unfinished": 0,
+          "states": {
+            "SUCCESS": 1
+          },
+          "failures": 0,
+          "failureRate": 0.0,
+          "textSamples": 1,
+          "firstTextP95Ms": 6478,
+          "elapsedP95Ms": 6479
+        }
+      ],
+      "conflictingRequests": 0,
+      "orphanRequests": 0,
+      "invalidLines": 0
+    },
+    "knowledge": {
+      "groups": [
+        {
+          "org": 1,
+          "mode": "kb",
+          "engine": "python_model",
+          "reason": "knowledge",
+          "requests": 1,
+          "unfinished": 0,
+          "states": {
+            "SUCCESS": 1
+          },
+          "failures": 0,
+          "failureRate": 0.0,
+          "textSamples": 1,
+          "firstTextP95Ms": 3838,
+          "elapsedP95Ms": 3839
+        }
+      ],
+      "conflictingRequests": 0,
+      "orphanRequests": 0,
+      "invalidLines": 0
+    },
+    "preview": {
+      "groups": [
+        {
+          "org": 1,
+          "mode": "readonly",
+          "engine": "python_model",
+          "reason": "continuation",
+          "requests": 1,
+          "unfinished": 0,
+          "states": {
+            "SUCCESS": 1
+          },
+          "failures": 0,
+          "failureRate": 0.0,
+          "textSamples": 1,
+          "firstTextP95Ms": 2726,
+          "elapsedP95Ms": 4165
+        },
+        {
+          "org": 1,
+          "mode": "standard",
+          "engine": "python_model",
+          "reason": "standard",
+          "requests": 1,
+          "unfinished": 0,
+          "states": {
+            "WAITING_CONFIRM": 1
+          },
+          "failures": 0,
+          "failureRate": 0.0,
+          "textSamples": 1,
+          "firstTextP95Ms": 5421,
+          "elapsedP95Ms": 5421
+        }
+      ],
+      "conflictingRequests": 0,
+      "orphanRequests": 0,
+      "invalidLines": 0
+    },
+    "collaboration": {
+      "groups": [
+        {
+          "org": 1,
+          "mode": "standard",
+          "engine": "python_collab",
+          "reason": "collaboration",
+          "requests": 1,
+          "unfinished": 0,
+          "states": {
+            "SUCCESS": 1
+          },
+          "failures": 0,
+          "failureRate": 0.0,
+          "textSamples": 1,
+          "firstTextP95Ms": 29405,
+          "elapsedP95Ms": 29405
+        }
+      ],
+      "conflictingRequests": 0,
+      "orphanRequests": 0,
+      "invalidLines": 0
+    }
+  }
+}

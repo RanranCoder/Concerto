@@ -23,7 +23,7 @@ def live_config(path):
     return dict(config, displayName="Staging")
 
 
-def verify_staging(public, sql, submit, wait, dbjob, config):
+def verify_staging(public, sql, submit, wait, dbjob, config, advance):
     def post(path, payload):
         result = public.post("agent/providers" + path, json=payload, timeout=100).raise_for_status().json()
         if result["code"] != 200:
@@ -67,12 +67,18 @@ def verify_staging(public, sql, submit, wait, dbjob, config):
     read = check(submit("请调用 queryActivityOverview 查询活动概况，简要总结结果。",
                         refs=[{"type": "activity", "id": 51001}]))
     assert read["tool_calls"] > 0
+    advance("KB")
     kb = check(submit("志愿时长补录的预发时限是几天？请用天数回答并标注来源。", mode="kb"))
     assert kb["tool_calls"] == 0
-    assert sql(f"""SELECT count(*) FROM pams.agent_message WHERE stream_id='{kb["stream_id"]}'
-                   AND role='ASSISTANT' AND citations_json->0->>'sourceId'='101'
-                   AND content ~ '(七|7)天'""") == "1"
+    answer = sql(f"""SELECT json_build_object(
+                       'source', citations_json->0->>'sourceId',
+                       'days', content ~ '(^|[^0-9.零一二三四五六七八九十百千万点])(七|7)[[:space:]]*天')
+                   FROM pams.agent_message WHERE stream_id='{kb["stream_id"]}' AND role='ASSISTANT'""")
+    evidence = json.loads(answer)
+    assert evidence["source"] == "101", evidence
+    assert evidence["days"], evidence
 
+    advance("WRITE")
     preview = check(submit("请创建活动，活动名称为“Python 确认活动”，开始日期为 2030-12-10，请生成确认清单。",
                            mode="standard"), "WAITING_CONFIRM")
     count = "SELECT count(*) FROM pams.activity WHERE name='Python 确认活动'"
@@ -88,12 +94,17 @@ def verify_staging(public, sql, submit, wait, dbjob, config):
     assert sql("SELECT count(*) FROM pams.activity WHERE name='Python 确认活动' AND start_date='2030-12-10'") == "1"
     check(receipt["continuation"])
 
-    collab = submit("预发联合演练：查询活动概况并策划活动方案，仅输出文字建议，不创建或修改数据。",
-                    mode="standard", collab=True)
+    advance("COLLAB")
+    collab = submit(
+        "预发联合演练（测试标签）：请查询已有活动“预发样例活动”（ID 51001，2026-09-14）的概况。"
+        "参考查询结果，为30名学生在校内教室策划一场60分钟的志愿服务培训，预算为零。"
+        "仅输出文字建议，未指定的细节可自行假设并标明，不创建或修改数据。",
+        mode="standard", collab=True,
+    )
     stream = collab["streamId"]
     assert not dbjob(collab["requestId"])
     status = wait(lambda: sql(f"""SELECT status FROM pams.agent_run WHERE stream_id='{stream}'
-                                  AND finished_at IS NOT NULL"""), timeout=180)
+                                  AND (finished_at IS NOT NULL OR status IN ('WAITING_INPUT','WAITING_CONFIRM'))"""), timeout=180)
     assert status == "SUCCESS"
     assert sql(f"""SELECT blackboard_json->>'pythonScheduled' FROM pams.agent_run WHERE stream_id='{stream}'""") == "true"
     assert sql(f"""SELECT count(*) FROM pams.agent_provider_task_usage WHERE stream_id='{stream}'

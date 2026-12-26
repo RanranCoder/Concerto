@@ -116,4 +116,4 @@ PAMS_AI_INTEGRATION=1 PAMS_AI_LIVE=1 python -m pytest -q tests/test_integration.
 
 真实调用从仓库根目录未跟踪的 `.env` 读取 `PAMS_AGENT_MODEL`、`PAMS_AGENT_PROTOCOL`、`PAMS_AGENT_BASE_URL` 和 `PAMS_AGENT_API_KEY`。也可用 `PAMS_AI_LIVE_ENV` 指向单独的本地配置文件。每行一个 `KEY=value`，不展开变量。使用可信的公网 HTTPS 服务，协议为 `openai_responses` 或 `openai_chat_completions`。不要启用 pytest 的局部变量输出或上传原始日志。
 
-验收先调用组织服务的连接、流式工具往返、保存和激活接口。随后验证带活动引用的只读查询、知识库回源引用、创建活动预览、重复确认和续跑、Python 多专家调度，并复核 Worker 模型版本、调用上限和 SSE 回放。只向临时数据库写入测试业务数据。成功后在该用例的 pytest 临时目录生成 `staging.json`，记录来源、模型配置版本、后端 JAR 摘要和验收指标。只将 `source=live` 的通过记录作为真实模型证据，另用 [批次统计脚本](../scripts/release/README.md#agent-第五阶段分批验收) 汇总同目录的 `java.log`。此项不覆盖目标部署节点的网络、容量、恢复及正式放量。
+验收先调用组织服务的连接、流式工具往返、保存和激活接口。初始只开放模型只读查询，验证带活动引用的请求。随后依次加入知识问答、写预览和多专家协作名单，每批沿用同一数据库和 Worker，重启测试后端加载累计名单。任一批业务断言失败或清单出现回执差异即停止。依次验证知识库回源引用、创建活动预览、重复确认和续跑、Python 多专家调度，并复核 Worker 模型版本、调用上限和 SSE 回放。只向临时数据库写入测试业务数据。成功后在该用例的 pytest 临时目录生成 `staging.json`，记录来源、模型配置版本、后端 JAR 摘要和验收指标。只将 `source=live` 的通过记录作为真实模型证据，另用 [批次统计脚本](../scripts/release/README.md#agent-第五阶段分批验收) 分别统计同目录的 `java.log`、`java-kb.log`、`java-write.log`、`java-collab.log`。此项不覆盖目标部署节点的网络、容量、恢复及正式放量。
