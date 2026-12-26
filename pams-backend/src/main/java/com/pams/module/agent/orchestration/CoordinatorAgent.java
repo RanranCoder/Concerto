@@ -16,6 +16,7 @@ import java.util.List;
  * 协作入口：生成带显式依赖的计划，交给持久化 DAG 调度器执行。
  * 业务写入由 TaskGate 确认。
  */
+@lombok.extern.slf4j.Slf4j
 @Service
 public class CoordinatorAgent {
 
@@ -151,6 +152,10 @@ public class CoordinatorAgent {
         Blackboard bb;
         try {
             remote = python != null && providers.collaboration(streamId) != null;
+            if (ctx != null && ctx.getRequestId() != null) {
+                log.info("agent.scheduler request={} org={} engine={}", ctx.getRequestId(), run.getOrgId(),
+                        remote ? "python_collab" : "java_collab");
+            }
             bb = planWithContext(goal, mode, context, false, remote);
         } catch (RuntimeException failure) {
             runService.finishRun(run.getId(), AgentRun.STATUS_FAILED, new Blackboard());

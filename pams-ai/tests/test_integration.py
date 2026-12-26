@@ -223,6 +223,10 @@ def run_contract(tmp_path, *, ordinary_only, collaboration_only=False, tools_onl
         return docker("exec", pg, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
                       "-U", "postgres", "-d", database, "-c", query)
 
+    def inventory():
+        query = (ROOT / "scripts/release/agent_inventory.sql").read_text(encoding="utf-8")
+        return json.loads(sql(query))["inventory"]
+
     def host_port(name, container_port):
         return int(docker("port", name, str(container_port)).splitlines()[0].rsplit(":", 1)[1])
 
@@ -545,6 +549,7 @@ ssl_options.fail_if_no_peer_cert = false
                     sql(f"INSERT INTO pams.agent_provider_default (org_id, config_id) VALUES (1, {provider})")
                     if collaboration_only:
                         verify_collaboration(provider, model_requests)
+                        assert "org=1 engine=python_collab" in (tmp_path / "java.log").read_text(encoding="utf-8")
                         return
                     worker("ordinary", 0, model=True)
                     wait(lambda: "consuming" in (tmp_path / "ordinary.log").read_text(encoding="utf-8").lower())
@@ -558,6 +563,9 @@ ssl_options.fail_if_no_peer_cert = false
                     material = verify_worker(public, sql, uid, tmp_path, submit, wait, dbjob, model_requests, unblock)
                     baseline = (public, submit, wait, dbjob, model_requests, unblock, material, worker_grpc)
                     compare_engine("python", *baseline)
+                    snapshot = inventory()
+                    assert any(row["category"] == "attachments" for row in snapshot)
+                    assert not any(row["category"] == "receipt_mismatch" for row in snapshot), snapshot
                     stop(java)
                     java = start_java("java-baseline", PAMS_AGENT_PYTHON_ORG_IDS="",
                                       PAMS_AGENT_PYTHON_MODEL_ORG_IDS="", PAMS_AGENT_PYTHON_WRITE_ORG_IDS="",

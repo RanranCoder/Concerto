@@ -164,8 +164,11 @@ public class AgentEventPublisher {
                 }
                 if (terminal) {
                     timings.remove(sid);
-                    log.info("agent.finish request={} firstTextMs={} elapsedMs={} state={}", event.payload().get("requestId"),
-                            timing.firstTextMs(), elapsed, event.payload().getOrDefault("executionState", event.type()));
+                    var identity = identities.get(sid);
+                    log.info("agent.finish request={} firstTextMs={} elapsedMs={} state={} org={} event={}",
+                            event.payload().get("requestId"), timing.firstTextMs(), elapsed,
+                            event.payload().getOrDefault("executionState", event.type()),
+                            identity == null ? null : identity.getOrgId(), event.type());
                 }
             }
             if (terminal && !backgroundChats.contains(sid)) finished.add(sid);

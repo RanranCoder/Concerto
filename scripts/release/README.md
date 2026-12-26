@@ -44,3 +44,21 @@ python3 scripts/release/measure.py --site "$staging_url" --release "$candidate_s
 候选报告逐项比较是否在基线的 1.2 倍以内。任一项超标时退出码为 1。
 
 [批次 4 放量手册](../../docs/Concerto-批次4生产放量操作手册.md) · [PostgreSQL 迁移与候选验收](../postgresql/README.md)
+
+## Agent 第五阶段分批验收
+
+每批使用固定的候选包、模型版本和脱敏数据快照。先按上文验证来源和生效配置。部署检查会拒绝未包含在模型名单中的写预览或知识问答组织。协作名单独立校验。先在预发用真实模型核对工具、授权、引用和业务结果，再依次验证只读、知识问答、写预览、协作。保留每批变更前后的名单及恢复点编号。
+
+在切换前、切换后和兼容窗口结束时分别采集。通过已有 PostgreSQL 服务配置连接 V81 数据库，使用能查看目标组织全部相关表的只读账号。日志输入限同一批次所有后端实例的完整文本日志，包含请求开始、结束和续跑。不要把凭据放入命令参数。
+
+```bash
+psql -XqAt -v ON_ERROR_STOP=1 -f scripts/release/agent_inventory.sql > "$batch-inventory.json"
+python3 scripts/release/agent_rollout.py --release "$approved_commit" --model "$model_version" \
+  --fixture "$snapshot_id" --batch "$batch" "$log_dir"/backend*.log > "$batch-routing.json"
+```
+
+- 清单按组织汇总在途请求、任务、协作恢复状态、Worker 版本、过期租约或截止时间、未发布消息和未交付事件。协作状态前缀为黑板中的 `pythonScheduled`。文件记录、带引用的会话流分别计数。另查 RabbitMQ 就绪、未确认和死信消息，校验文件实物与备份可恢复性。
+- `receipt_mismatch` 表示 Worker 关联动作缺失、等待状态冲突或成功动作缺少成功任务、结果或续跑。逐笔对照业务数据和审计回执。发现异常、越权或重复写入时立即暂停受影响写入，结果未知时人工对账，禁止自动重放。
+- 批次报告按组织、模式、引擎和原因聚合。协作以规划时选择的调度方为准，Worker 以提交后入队记录为准，`continuation` 单列。入队后还需核对消费记录。没有入队证据的 Python 请求标为 `unconfirmed`。同组织同请求的相同事件去重。冲突、孤立、格式异常、未结束或空样本均需核实，不能据此放行。
+- 延迟从服务端绑定流算起，P95 取最近秩。首段只计有正文的流。失败率分母为有结束事件的流，分子为 ERROR 事件或 FAILED、ERROR、REVOKED、PARTIAL、NEEDS_RECONCILE、RESULT_UNKNOWN 状态。取消和等待确认单列状态。流结束不代表业务已提交。
+- 回退时还原受影响的组织名单。停用模型名单时同步收回对应写预览、问答和规则名单，协作名单单独恢复。保持原 Worker、API、协议、服务身份和模型版本，直至在途任务与待确认动作结算。核实新请求的引擎分布和历史回执后再评估清理。默认路由切换和移除旧实现分别发布。

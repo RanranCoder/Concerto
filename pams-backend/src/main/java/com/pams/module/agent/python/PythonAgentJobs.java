@@ -268,7 +268,8 @@ public class PythonAgentJobs {
                 model && !ToolContext.MODE_KB.equals(mode) ? snapshotHistory(request.getConversationId()) : null, parent);
         dispatch(id, 1, "work", 0);
         afterCommit(() -> log.info(
-                "agent.dispatch request={} mode={} engine={}", request.getId(), mode, model ? "python_model" : "python_rule"));
+                "agent.dispatch request={} mode={} engine={} org={} continuation={}", request.getId(), mode,
+                model ? "python_model" : "python_rule", request.getOrgId(), parent != null));
     }
 
     public boolean exists(String request) {

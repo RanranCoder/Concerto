@@ -85,6 +85,15 @@ class ReleaseBundleTest(unittest.TestCase):
         with patch.dict(agent, PAMS_AI_MODEL_WORKER_ENABLED="false"):
             with self.assertRaisesRegex(ValueError, "model consumer"):
                 deployment_check(manifest, config)
+        for key in ("PAMS_AGENT_PYTHON_KB_ORG_IDS", "PAMS_AGENT_PYTHON_WRITE_ORG_IDS"):
+            with patch.dict(backend, {key: "1, 2"}), self.assertRaisesRegex(ValueError, "require model routing"):
+                deployment_check(manifest, config)
+        with patch.dict(backend, PAMS_AGENT_PYTHON_WRITE_ORG_IDS="1, 2", PAMS_AGENT_PYTHON_MODEL_ORG_IDS="2,1"):
+            self.assertEqual(deployment_check(manifest, config), required_range)
+        with patch.dict(backend, PAMS_AGENT_PYTHON_MODEL_ORG_IDS="1,*"), self.assertRaisesRegex(
+            ValueError, "invalid organization list"
+        ):
+            deployment_check(manifest, config)
         with patch.dict(backend, PAMS_AGENT_PYTHON_KB_ORG_IDS="1"):
             with self.assertRaisesRegex(ValueError, "dedicated consumer"):
                 deployment_check(manifest, config)

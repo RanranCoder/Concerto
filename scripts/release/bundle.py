@@ -177,12 +177,27 @@ def deployment_check(manifest, config, *, require_grpc=False):
         raise ValueError("gRPC callbacks require PAMS_AI_WORKER_GRPC_ENABLED=true")
     if knowledge != (index is not None):
         raise ValueError("enable the knowledge profile together with PAMS_AGENT_KB_PYTHON_ENABLED")
-    if backend["PAMS_AGENT_PYTHON_MODEL_ORG_IDS"].strip() and (
+    # Match the Java startup checks before replacing a running backend.
+    def organizations(key):
+        raw = backend.get(key, "").strip()
+        if not raw:
+            return set()
+        ids = [value.strip() for value in raw.split(",")]
+        if any(not re.fullmatch(r"[0-9]{1,19}", value) or not 0 < int(value) < 2**63 for value in ids):
+            raise ValueError(f"invalid organization list in {key}")
+        return set(map(int, ids))
+
+    models = organizations("PAMS_AGENT_PYTHON_MODEL_ORG_IDS")
+    writes = organizations("PAMS_AGENT_PYTHON_WRITE_ORG_IDS")
+    answers = organizations("PAMS_AGENT_PYTHON_KB_ORG_IDS")
+    if not (writes | answers) <= models:
+        raise ValueError("write and knowledge answer organizations require model routing")
+    if models and (
         not enabled(agent, "PAMS_AI_MODEL_WORKER_ENABLED")
         or not enabled(backend, "PAMS_AGENT_PYTHON_EXPORT_CREDENTIALS")
     ):
         raise ValueError("model routing requires the model consumer and credential export")
-    if backend.get("PAMS_AGENT_PYTHON_KB_ORG_IDS", "").strip() and (
+    if answers and (
         backend.get("PAMS_AI_KB_ANSWER_WORKER_ENABLED", "false").lower() != "true"
     ):
         raise ValueError("knowledge answer routing requires its dedicated consumer")
