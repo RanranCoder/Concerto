@@ -1,6 +1,7 @@
 package com.pams.module.agent.orchestration;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pams.module.agent.python.LocalPython;
+
 import com.pams.common.*;
 import com.pams.module.agent.config.AgentProperties;
 import com.pams.module.agent.core.*;
@@ -16,7 +17,7 @@ import java.util.*;
 public class ControlledPlanningService {
     private static final Set<String> PREPARATIONS=Set.of("createActivity","draftPlanSections","draftArticleFromActivity","generateActivityTasks","prepareTaskPlanChange","prepareTaskProgressUpdate","preparePlanRevision","prepareArticleRevision","prepareArticleSubmission","preparePlanSubmission");
     private final AgentProperties props;private final AgentRegistry agents;private final ToolRegistry tools;
-    private final AgentLlmCaller caller;private final CoordinatorAgent coordinator;private final ObjectMapper json=new ObjectMapper();
+    private final AgentLlmCaller caller;private final CoordinatorAgent coordinator;
     public ControlledPlanningService(AgentProperties props,AgentRegistry agents,ToolRegistry tools,AgentLlmCaller caller,CoordinatorAgent coordinator){this.props=props;this.agents=agents;this.tools=tools;this.caller=caller;this.coordinator=coordinator;}
     public record Preview(String status,boolean previewOnly,String reasonCode,int attempts,String promptVersion,String promptSha256,
                           String capabilitySha256,String model,Blackboard plan,List<String> constraints,List<String> clarifications,List<ControlledPlanValidator.Step> steps){}
@@ -32,23 +33,39 @@ public class ControlledPlanningService {
         Map<String,ControlledPlanValidator.Capability> initial=capabilities(ctx);
         if(initial.isEmpty())return fallback(baseline,"NO_AVAILABLE_CAPABILITIES",0,"","");
         if(initial.size()>120)return fallback(baseline,"CAPABILITY_BUDGET",0,"","");
-        var menu=new ArrayList<Map<String,Object>>();
-        for(var cap:initial.values()){
-            menu.add(Map.of("agent",cap.agent(),"capability",cap.tool().name()));
+        var capabilities = new ArrayList<Map<String, Object>>();
+        for (var cap : initial.values()) {
+            var tool = cap.tool();
+            capabilities.add(Map.of("agent", cap.agent(), "name", tool.name(),
+                    "parameters", tool.parametersSchema(), "description", Objects.toString(tool.description(), ""),
+                    "operationKind", tool.writeOperation() ? "PREPARE" : "READ"));
         }
-        String input;
-        var schemas=new TreeMap<String,Object>();for(var cap:initial.values())schemas.put(cap.tool().name(),compactSchema(cap.tool().parametersSchema()));
-        var descriptions=new TreeMap<String,Object>();for(var cap:initial.values())descriptions.put(cap.tool().name(),Map.of("description",clip(cap.tool().description(),60),"operationKind",cap.tool().writeOperation()?"PREPARE":"READ"));
-        try{input=json.writeValueAsString(Map.of("goal",goal,"mode",ctx.getMode(),"capabilities",menu,"parameterSchemas",schemas,"capabilityDescriptions",descriptions,"ruleBaseline",baseline.getPlan()));}
-        catch(Exception e){return fallback(baseline,"INPUT_INVALID",0,"","");}
-        if(input.length()>48000)return fallback(baseline,"INPUT_BUDGET",0,"","");
-        String digest;try{digest=PlanDocumentReader.hash(json.writeValueAsString(Map.of("capabilities",menu,"parameterSchemas",schemas,"descriptions",descriptions)));}catch(Exception e){return fallback(baseline,"INPUT_INVALID",0,"","");}
+        String input, digest;
+        try {
+            var prompt = LocalPython.decide("plannerInput", Map.of("goal", goal, "mode", ctx.getMode(),
+                    "tools", capabilities, "baseline", baseline.getPlan()));
+            input = prompt.required("input").asText();
+            if (input.length() > 48000) return fallback(baseline, "INPUT_BUDGET", 0, "", "");
+            digest = PlanDocumentReader.hash(prompt.required("manifest").asText());
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
+        } catch (RuntimeException invalid) {
+            return fallback(baseline, "INPUT_INVALID", 0, "", "");
+        }
         String stream=evaluationStream==null?"plan-preview-"+UUID.randomUUID():evaluationStream;int attempts=0;String model="",failure="INVALID_PLAN";
         var messages=new ArrayList<LlmProvider.ChatMessage>();messages.add(LlmProvider.ChatMessage.text("system",PromptResolver.text(PromptResolver.Id.PLANNER)));messages.add(LlmProvider.ChatMessage.text("user",input));
         try{
             caller.beginTask(stream,ctx);
-            for(int round=0;round<2;round++){
-                attempts++;
+            LlmProvider.ChatResponse previous = null;
+            while (true) {
+                var decision = LocalPython.decide("planning", Map.of("attempts", attempts));
+                String action = decision.required("action").asText();
+                if ("stop".equals(action)) break;
+                if (++attempts > 2) throw new IllegalStateException("规划调用超限");
+                if ("repair".equals(action) && previous != null) {
+                    messages.add(LlmProvider.ChatMessage.assistantCalling(previous));
+                    messages.add(LlmProvider.ChatMessage.text("user", decision.required("instruction").asText()));
+                } else if (!"model".equals(action)) throw new IllegalStateException("规划指令无效");
                 var response=caller.callPlanning(messages,stream);
                 if(response==null || response.degraded() || "stub".equals(response.provider()) || "length".equals(response.finishReason()) || response.toolCalls()!=null&&!response.toolCalls().isEmpty())return fallback(baseline,"MODEL_UNVERIFIED",attempts,digest,model);
                 model=clip(response.model(),200);
@@ -62,7 +79,7 @@ public class ControlledPlanningService {
                             result.plan(),result.constraints(),result.clarifications(),result.steps());
                 }catch(java.util.concurrent.CancellationException e){throw e;}
                 catch(Exception invalid){
-                    if(round==0){messages.add(LlmProvider.ChatMessage.assistantCalling(response));messages.add(LlmProvider.ChatMessage.text("user","服务端校验未通过。仅修复JSON契约、当前可用能力、引用和依赖；不得扩大原始目标。这是唯一一次修复机会。"));}
+                    previous = response;
                 }
             }
         }catch(java.util.concurrent.CancellationException | AgentEvaluationMeter.LimitExceeded e){throw e;}
@@ -85,10 +102,4 @@ public class ControlledPlanningService {
     }
     private Preview fallback(Blackboard baseline,String reason,int attempts,String digest,String model){return new Preview("RULE_BASELINE",true,reason,attempts,"planner/v1",PromptResolver.resolve(PromptResolver.Id.PLANNER).sha256(),digest,model,baseline,List.of(),List.of(),List.of());}
     private static String clip(String value,int max){return value==null?"":value.substring(0,Math.min(value.length(),max));}
-    private static Object compactSchema(Object value){
-        if(value instanceof Map<?,?> map){var out=new TreeMap<String,Object>();for(var entry:map.entrySet()){
-            String key=entry.getKey().toString();if(Set.of("description","title","examples","default").contains(key)&&!(entry.getValue() instanceof Map<?,?>))continue;
-            out.put(key,compactSchema(entry.getValue()));}return out;}
-        if(value instanceof List<?> list)return list.stream().map(ControlledPlanningService::compactSchema).toList();return value;
-    }
 }

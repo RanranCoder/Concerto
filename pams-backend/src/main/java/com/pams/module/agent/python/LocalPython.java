@@ -6,7 +6,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 
-/** One isolated interpreter per standalone operation. Only control metadata crosses the pipe. */
+/** One isolated interpreter per standalone operation. Inputs stay local and are sent only over stdin. */
 public final class LocalPython implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String SCRIPT = script("/agent/local_runtime.py");
@@ -24,6 +24,26 @@ public final class LocalPython implements AutoCloseable {
                     + java.util.Base64.getEncoder().encodeToString(resource.readAllBytes()) + "'))";
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
+    }
+
+    private static final String POLICY = script("/agent/inference_policy.py");
+
+    // Only stateless policy calls share processes. Stateful turns always own their interpreter.
+    private static final BlockingQueue<LocalPython> IDLE = new ArrayBlockingQueue<>(4);
+
+    public static JsonNode decide(String operation, java.util.Map<String, ?> facts) {
+        var request = new java.util.LinkedHashMap<String, Object>(facts);
+        request.put("operation", operation);
+        var runtime = IDLE.poll();
+        if (runtime == null) runtime = new LocalPython(POLICY);
+        boolean complete = false;
+        try {
+            var result = runtime.exchange(request);
+            complete = true;
+            return result;
+        } finally {
+            if (!complete || !IDLE.offer(runtime)) runtime.close();
         }
     }
 

@@ -21,27 +21,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     @Override public Integer contextWindowTokens() { return endpoint.contextWindowTokens(); }
     public boolean supportsToolCalling() { return true; }
     private ObjectNode body(ChatRequest request, boolean stream) {
-        var body = JSON.createObjectNode().put("model", endpoint.model()).put("stream", stream)
-                .put("store", false).put("max_output_tokens", request.maxTokens());
-        body.putArray("include").add("reasoning.encrypted_content");
-        if (endpoint.summary()) body.putObject("reasoning").put("summary", "auto");
-        var input = body.putArray("input");
-        for (var msg : request.messages()) {
-            if (msg.nativeItems() != null && !msg.nativeItems().isEmpty()) {
-                for (var item : msg.nativeItems()) input.add(JSON.valueToTree(item));
-            } else if ("tool".equals(msg.role())) {
-                input.addObject().put("type", "function_call_output").put("call_id", msg.toolCallId()).put("output", Objects.toString(msg.content(), ""));
-            } else {
-                if (msg.toolCalls() != null && !msg.toolCalls().isEmpty()) throw new IllegalStateException("Responses 工具轮次缺少原生输出状态");
-                input.addObject().put("role", msg.role()).put("content", Objects.toString(msg.content(), ""));
-            }
-        }
-        if (!request.tools().isEmpty()) {
-            var tools = body.putArray("tools");
-            for (var tool : request.tools()) tools.addObject().put("type", "function").put("name", tool.name())
-                    .put("description", tool.description()).put("strict", false).set("parameters", JSON.valueToTree(tool.parameters()));
-        }
-        return body;
+        return OpenAiTransport.payload(endpoint, request, name(), stream);
     }
     public ChatResponse chat(ChatRequest request) { return parse(transport.send("/responses", body(request, false), null)); }
     private ChatResponse parse(JsonNode root) {

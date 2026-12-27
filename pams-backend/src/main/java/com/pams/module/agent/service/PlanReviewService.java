@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.module.agent.core.*;
 import com.pams.module.agent.llm.LlmProvider;
@@ -29,15 +31,16 @@ public class PlanReviewService {
         if(text!=null && tool.sensitivity()==Sensitivity.NORMAL && text.length()<=24000) {
             var node=state.nodes(ctx.getRunId()).stream().filter(n->n.getId().equals(ctx.getWorkItemId())).findFirst().orElseThrow();
             String instruction=node.getInstruction();
-            int roleBoundary=instruction==null?-1:instruction.lastIndexOf("\n本步骤：");
-            if(instruction!=null && instruction.startsWith("用户目标：") && roleBoundary>0)instruction=instruction.substring(0,roleBoundary);
             String sources=state.nodes(ctx.getRunId()).stream().filter(n->state.dependencies(node).contains(n.getNodeKey()))
                 .map(n->Map.entry(n,state.sourceFacts(n))).filter(e->!e.getValue().isBlank()).map(e->"step:"+e.getKey().getNodeKey()+" "+e.getValue()).reduce("",(a,b)->a+"\n"+b);
             if(sources.length()<=12000) {
                 try {
+                    var review = LocalPython.decide("review", Map.of("task", Objects.toString(instruction, ""),
+                            "sources", sources, "text", text));
+                    instruction = review.required("task").asText();
                     var response=caller.callIsolated(List.of(
                         LlmProvider.ChatMessage.text("system", com.pams.module.agent.prompt.PromptResolver.text(com.pams.module.agent.prompt.PromptResolver.Id.REVIEWER)),
-                        LlmProvider.ChatMessage.text("user","【任务 task】\n"+instruction+"\n【上游】\n"+sources+"\n【正文】\n"+text)),List.of(),ctx.getStreamId());
+                        LlmProvider.ChatMessage.text("user",review.required("prompt").asText())),List.of(),ctx.getStreamId());
                     if(!response.degraded() && !"stub".equals(response.provider())) result=parse(response.content(),text,instruction,sources);
                 } catch(java.util.concurrent.CancellationException cancelled) { throw cancelled; }
                 catch(Exception ignored) { /* Invalid/unavailable review stays explicitly unverified. */ }

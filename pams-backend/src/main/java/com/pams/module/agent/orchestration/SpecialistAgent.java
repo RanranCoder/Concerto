@@ -64,13 +64,12 @@ public class SpecialistAgent {
         String provider="", text="", state="SUCCESS";
         boolean degraded=false;
         Sensitivity sensitivity=Sensitivity.NORMAL;
-        boolean actionRequired=!boundary.amendedPlan() && !ctx.isReadonly() && !ctx.isKb()
-            && scoped.stream().anyMatch(AgentTool::writeOperation)
-            && task!=null && List.of("待确认","等待确认","拟执行清单","保存草稿","生成推文草稿").stream().anyMatch(task::contains);
+        boolean canPrepare = !boundary.amendedPlan() && !ctx.isReadonly() && !ctx.isKb()
+                && scoped.stream().anyMatch(AgentTool::writeOperation);
         int max=Math.max(1,props.getMaxToolIterations());
         long budgetStarted=System.nanoTime();
         try (var runtime = predecided == null ? new LocalPython() : null) {
-            Object feedback = Map.of("limit", max, "preview", actionRequired);
+            Object feedback = Map.of("limit", max, "preview", canPrepare, "task", java.util.Objects.toString(task, ""));
             LlmProvider.ChatResponse response = null;
             rounds: while (true) {
                 if (aborted(streamId)) { state="CANCELLED"; break; }
@@ -94,7 +93,7 @@ public class SpecialistAgent {
                         }
                         case "clarify" -> {
                             messages.add(LlmProvider.ChatMessage.assistantCalling(response));
-                            messages.add(LlmProvider.ChatMessage.text("user","本任务要求可确认预览，目前没有对应清单。请使用可见工具准备待确认清单；缺必要参数时明确说明。没有工具回执不得宣称已保存、已发布或已完成。"));
+                            messages.add(LlmProvider.ChatMessage.text("user", command.required("instruction").asText()));
                             continue;
                         }
                         case "missing", "limit" -> {

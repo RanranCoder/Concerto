@@ -6,11 +6,19 @@ Java 按组织、模式、引用和模型可用性选择聊天执行路径。受
 
 ## 单机编排
 
-Maven 从 [local_runtime.py](concerto_ai/local_runtime.py) 和 [knowledge_core.py](concerto_ai/knowledge_core.py) 打包单机编排与知识库计算模块。更新任一模块后需要重新构建后端 JAR。测试和直接运行 JAR 需要 Python 3.12–3.14，可设置 `PAMS_AGENT_PYTHON_BIN`。后端 Docker 镜像自带解释器。
+Maven 从 [local_runtime.py](concerto_ai/local_runtime.py)、[inference_policy.py](concerto_ai/inference_policy.py) 和 [knowledge_core.py](concerto_ai/knowledge_core.py) 打包单机编排、推理策略及知识库计算模块。更新任一模块后需要重新构建后端 JAR。测试和直接运行 JAR 需要 Python 3.12–3.14，可设置 `PAMS_AGENT_PYTHON_BIN`。后端 Docker 镜像自带解释器。
 
 未启用远程 Worker 或请求不满足外发条件时，后端通过标准输入输出调用本机 Python。Python 决定离线规则模式的工具选择、普通对话的协作升级和专家调用轮次、补充指令后的续跑、知识问答策略和协作节点顺序。协作规划与调度和 gRPC 服务共用实现。Java 持有模型连接、执行授权工具、复核来源、落库并推送事件。显式记忆命令由 Java 直接处理。单机解释器启动失败时请求失败，不切到其他模型服务。
 
 `agent.route` 中的 `python_local` 表示单机编排，`python` 表示远程队列入口。协作调度分别记录 `python_local_collab` 和 `python_collab`。原有组织名单控制远程服务及凭据外发范围。存量远程任务继续通过原服务恢复，已持久化的受控计划和无 Python 标记的历史任务保留原执行方式。
+
+### 推理策略与执行边界
+
+单机推理策略在 [inference_policy.py](concerto_ai/inference_policy.py) 中维护。它接收经授权的上下文、已固定版本的提示词和允许使用的工具，生成模型输入、上下文保留顺序、工具正文节选和失败处理指令。普通调用最多尝试两次，可退回离线规则。远程专家调用失败后直接报错。受控规划仅在输出校验不通过时允许一次修复。Java 独立校验模型、输出上限、消息顺序、工具权限、来源和业务回执。
+
+单机模型请求由 Python 组装 Responses 或 Chat Completions 请求体。Java 持有服务地址和密钥，负责网络传输、协议解析、超时取消和 SSE 事件发布。请求体可能包含经授权的正文、工具结果和原生协议状态，只通过本机标准输入输出传递。禁止记录管道内容。远程 Worker 沿用独立的授权和凭据外发配置。
+
+每个有状态的单机轮次独占解释器。无状态策略调用独占一次管道交互，最多保留 4 个空闲进程，未限制活跃进程数。交互失败或超过 5 秒时销毁对应进程。修改随包脚本后需重新构建并重启后端。并发隔离与失败恢复由 `LocalPythonPolicyTest` 验证。
 
 ## 3C 模型与人工确认
 

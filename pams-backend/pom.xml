@@ -171,6 +171,7 @@
         <includes>
           <include>local_runtime.py</include>
           <include>knowledge_core.py</include>
+          <include>inference_policy.py</include>
         </includes>
         <targetPath>agent</targetPath>
       </resource>

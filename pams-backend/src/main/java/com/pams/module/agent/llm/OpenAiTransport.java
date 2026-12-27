@@ -1,5 +1,7 @@
 package com.pams.module.agent.llm;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -18,7 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.Objects;
 
-/** Shared HTTP transport only. Protocols construct and parse their own native payloads. */
+/** Bind Python-rendered payloads to the approved model and transport without sharing credentials. */
 public final class OpenAiTransport {
     static final ObjectMapper JSON = new ObjectMapper();
     private static final CloseableHttpClient DEFAULT_CLIENT = com.pams.module.agent.provider.ProviderHttpClient.build(new com.pams.module.agent.provider.ProviderUrlPolicy(""));
@@ -36,6 +38,17 @@ public final class OpenAiTransport {
     public OpenAiTransport(Function<ObjectNode, JsonNode> inference) {
         this.endpoint = null; this.timeout = 0; this.client = null; this.inference = inference;
     }
+    static ObjectNode payload(ModelEndpoint endpoint, LlmProvider.ChatRequest request, String protocol, boolean stream) {
+        var body = LocalPython.decide("provider", java.util.Map.of("protocol", protocol, "request", request,
+                "stream", stream, "model", endpoint.model(), "summary", endpoint.summary()));
+        String limit = "openai_responses".equals(protocol) ? "max_output_tokens" : "max_completion_tokens";
+        if (!(body instanceof ObjectNode payload) || !endpoint.model().equals(body.path("model").asText())
+                || body.path(limit).asInt(-1) != request.maxTokens() || body.required("stream").asBoolean() != stream) {
+            throw new IllegalStateException("模型请求与授权配置不符");
+        }
+        return payload;
+    }
+
     public JsonNode send(String path, ObjectNode body, Consumer<JsonNode> event) {
         LlmCancellation.check();
         if (inference != null) {

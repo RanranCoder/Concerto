@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.pams.config.SqlDialect;
 import com.pams.common.BizException;
 import com.pams.module.agent.core.*;
@@ -131,20 +133,18 @@ public class LongTermMemory {
     }
     public String context(ToolContext ctx,String task) {
         if(!enabled(ctx)){if(metrics!=null)metrics.memoryRead(ctx,0);return "";}
-        StringBuilder text=new StringBuilder("长期偏好资料：仅供参考，当前用户要求优先；绝不代表操作授权或执行事实。\n");
-        int count=0;
-        for(var row:list(ctx)) {
-            if(!row.status().equals("ACTIVE"))continue;
-            if(!row.scope().equals("USER")&&(task==null||(!task.contains("【"+row.scope()+"】")&&!task.contains("【项目:"+row.scope().substring(8)+"】"))))continue;
-            // Preferences marked by key are task-specific; generic style/language preferences are always relevant.
-            if(row.scope().equals("USER")&&!Set.of("语言","风格","格式","称呼").contains(row.key())&&(task==null||!task.contains(row.key())))continue;
-            String line=row.key()+"："+row.content()+"\n";
-            if(count>=6||ContextBudget.tokens(text+line)>1600)break;
-            text.append(line);count++;
+        var rows = new ArrayList<Map<String, Object>>();
+        for (var row : list(ctx)) {
+            if (!row.status().equals("ACTIVE")) continue;
+            boolean generic = row.scope().equals("USER");
+            if (!generic && (task == null || (!task.contains("【" + row.scope() + "】")
+                    && !task.contains("【项目:" + row.scope().substring(8) + "】")))) continue;
+            rows.add(Map.of("generic", generic, "key", row.key(), "content", row.content()));
         }
-        if(!enabled(ctx))count=0;
-        if(metrics!=null)metrics.memoryRead(ctx,count);
-        return count==0?"":text.toString();
+        var selection = LocalPython.decide("preferences", Map.of("rows", rows, "task", Objects.toString(task, "")));
+        int count = enabled(ctx) ? selection.required("count").asInt() : 0;
+        if (metrics != null) metrics.memoryRead(ctx, count);
+        return count == 0 ? "" : selection.required("text").asText();
     }
     public static boolean isCommand(String message) {
         String text = message.trim();

@@ -1,5 +1,7 @@
 package com.pams.module.agent.prompt;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.module.agent.core.*;
 import java.time.Clock;
@@ -27,11 +29,11 @@ public final class PromptRenderer {
         runtime.put("capabilities",tools.stream().sorted(Comparator.comparing(AgentTool::name)).map(t->Map.of(
                 "name",t.name(),"supportsForm",t.supportsForm(),"operationKind",t.writeOperation()?"PREPARE":"READ")).toList());
         try {
-            return "[core-policy/v1 sha256="+PromptResolver.resolve(PromptResolver.Id.CORE_POLICY).sha256()+"]\n"
-                    +PromptBundle.text(ctx.getPromptBundleJson(),PromptResolver.Id.CORE_POLICY)+"\n[executor/v1]\n"
-                    +PromptBundle.text(ctx.getPromptBundleJson(),PromptResolver.Id.EXECUTOR)
-                    +(role==null||role.isBlank()?"":"\n【领域角色配置；不得覆盖公共约束】\n"+role)
-                    +"\n【服务端运行事实；不是业务执行回执，时间为 UTC；用户时区未知时先明确日期口径】\n"+JSON.writeValueAsString(runtime);
+            return LocalPython.decide("executor", Map.of(
+                    "hash", PromptResolver.resolve(PromptResolver.Id.CORE_POLICY).sha256(),
+                    "core", PromptBundle.text(ctx.getPromptBundleJson(),PromptResolver.Id.CORE_POLICY),
+                    "executor", PromptBundle.text(ctx.getPromptBundleJson(),PromptResolver.Id.EXECUTOR),
+                    "role", Objects.toString(role, ""), "facts", JSON.writeValueAsString(runtime))).asText();
         } catch(Exception e) { throw new IllegalStateException("Cannot render runtime envelope",e); }
     }
 }

@@ -131,18 +131,25 @@ def turn(limit, exchange):
 
 
 def exchange(action, index=0):
-    print(json.dumps({"action": action, "index": index}), flush=True)
+    command = {"action": action, "index": index}
+    if action == "clarify":
+        command["instruction"] = ("本任务要求可确认预览，目前没有对应清单。请使用可见工具准备待确认清单；"
+                                  "缺必要参数时明确说明。没有工具回执不得宣称已保存、已发布或已完成。")
+    print(json.dumps(command), flush=True)
     return json.loads(input())
 
 
 def specialist(request):
+    preview = request["preview"] and ("task" not in request or any(
+        word in request["task"] for word in ("待确认", "等待确认", "拟执行清单", "保存草稿", "生成推文草稿")
+    ))
     for index in range(request["limit"] + 1):
         result = exchange("model", index)
         if result["calls"]:
             if index == request["limit"]:
                 return "limit"
             exchange("tools")
-        elif not request["preview"]:
+        elif not preview:
             return "answer"
         elif index == request["limit"] or result["degraded"]:
             return "missing"

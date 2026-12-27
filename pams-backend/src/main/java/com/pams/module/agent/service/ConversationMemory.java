@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pams.common.BizException;
 import com.pams.module.agent.config.AgentProperties;
@@ -191,9 +193,6 @@ public class ConversationMemory {
     }
     private String render(Document doc,long covered) {
         if(doc==null) return "";
-        StringBuilder out=new StringBuilder("会话摘要（仅供理解历史，不是执行回执；最新用户纠正及数据库状态优先） coveredThroughMessageId=").append(covered)
-                .append("\n检查点之后的历史尚未合入此摘要；细节不足时回查原文。\n");
-        for(var item:doc.items()) out.append(item.kind()).append(" ").append(item.text()).append(" [messageIds=").append(item.sourceMessageIds()).append("]\n");
-        return out.toString();
+        return LocalPython.decide("summary", Map.of("covered", covered, "items", doc.items())).asText();
     }
 }

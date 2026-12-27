@@ -23,28 +23,7 @@ public final class OpenAiChatCompletionsProvider implements LlmProvider {
     @Override public Integer contextWindowTokens() { return endpoint.contextWindowTokens(); }
     public boolean supportsToolCalling() { return true; }
     private ObjectNode body(ChatRequest request, boolean stream) {
-        var body = JSON.createObjectNode().put("model", endpoint.model()).put("stream", stream)
-                .put("max_completion_tokens", request.maxTokens());
-        var messages = body.putArray("messages");
-        for (var m : request.messages()) {
-            var node = messages.addObject().put("role", m.role()).put("content", Objects.toString(m.content(), ""));
-            if (m.toolCallId() != null) node.put("tool_call_id", m.toolCallId());
-            if (m.toolCalls() != null && !m.toolCalls().isEmpty()) {
-                var calls = node.putArray("tool_calls");
-                for (var call : m.toolCalls()) calls.addObject().put("id", call.id()).put("type", "function")
-                        .putObject("function").put("name", call.name()).put("arguments", JSON.valueToTree(call.arguments()).toString());
-            }
-        }
-        if (!request.tools().isEmpty()) {
-            var tools = body.putArray("tools");
-            for (var tool : request.tools()) {
-                var fn = tools.addObject().put("type", "function").putObject("function");
-                fn.put("name", tool.name()).put("description", tool.description()).put("strict", false)
-                        .set("parameters", JSON.valueToTree(tool.parameters()));
-            }
-        }
-        if (stream) body.putObject("stream_options").put("include_usage", true);
-        return body;
+        return OpenAiTransport.payload(endpoint, request, name(), stream);
     }
     public ChatResponse chat(ChatRequest request) { return parse(transport.send("/chat/completions", body(request, false), null)); }
     private ChatResponse parse(JsonNode root) {

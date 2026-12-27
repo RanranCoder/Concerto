@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.pams.common.BizException;
 import com.pams.module.agent.config.AgentProperties;
 import com.pams.module.agent.llm.LlmProvider;
@@ -44,51 +46,29 @@ public class ContextBudget {
     public List<LlmProvider.ChatMessage> fit(List<LlmProvider.ChatMessage> input, List<LlmProvider.ToolSpec> tools) {
         int limit = window - props.getMaxTokens() - props.getContextSafetyTokens()
                 - tokens(json(tools));
-        List<LlmProvider.ChatMessage> out = new ArrayList<>();
+        var rows = new ArrayList<Map<String, Object>>();
         for (var m : input) {
-            // Only tool bodies may be excerpted. Calls, IDs and reasoning stay intact as a protocol unit.
-            out.add("tool".equals(m.role()) ? withToolBody(m,
-                    excerpt(m.content(), Math.max(256, props.getContextToolResultTokens()))) : m);
+            var row = new HashMap<String, Object>();
+            row.put("role", m.role());
+            row.put("cost", cost(m));
+            row.put("boundary", "system".equals(m.role()) && TURN_BOUNDARY.equals(m.content()));
+            row.put("memory", m.content() != null && m.content().startsWith(MEMORY_PREFIX));
+            if ("tool".equals(m.role()) && m.content() != null) row.put("body", m.content());
+            rows.add(row);
         }
-        int currentUser = -1;
-        for (int i = 0; i < out.size(); i++) if ("system".equals(out.get(i).role()) && TURN_BOUNDARY.equals(out.get(i).content())) currentUser = i;
-        if (currentUser < 0) {
-            // Callers without an assembled history (e.g. KB) are one indivisible live turn.
-            for (int i = 0; i < out.size(); i++) if ("user".equals(out.get(i).role())) { currentUser = i; break; }
+        var selection = LocalPython.decide("fit", Map.of("rows", rows, "limit", limit,
+                "toolLimit", Math.max(256, props.getContextToolResultTokens())));
+        List<LlmProvider.ChatMessage> out = new ArrayList<>();
+        int previous = -1;
+        for (var item : selection) {
+            int index = item.required("index").asInt(-1);
+            if (index <= previous || index >= input.size()) throw new IllegalStateException("上下文顺序无效");
+            var original = input.get(index);
+            if (item.has("body") && !"tool".equals(original.role())) throw new IllegalStateException("不可改写非工具消息");
+            out.add(item.has("body") ? withToolBody(original, item.get("body").asText()) : original);
+            previous = index;
         }
-        // Remove old user/assistant turns together, never split the live tool exchange.
-        int inputCost;
-        while ((inputCost = out.stream().mapToInt(ContextBudget::cost).sum()) > limit) {
-            int start = -1, end = -1;
-            for (int i = 0; i < currentUser; i++) if ("user".equals(out.get(i).role())
-                    && (out.get(i).content()==null || !out.get(i).content().startsWith(MEMORY_PREFIX))) {
-                start = i; break;
-            }
-            if (start >= 0) {
-                end = start + 1;
-                while (end < currentUser && !"user".equals(out.get(end).role())
-                        && !"system".equals(out.get(end).role())) end++;
-                currentUser -= end - start;
-                out.subList(start, end).clear();
-            } else break;
-        }
-        // Several individually bounded results can still overflow the live turn.
-        // Reduce older bodies first while retaining the complete tool exchange.
-        for (int i = 0; i < out.size() && inputCost > limit; i++) {
-            var message = out.get(i);
-            if (!"tool".equals(message.role())) continue;
-            int oldCost = cost(message);
-            String omitted = "[工具结果已省略]";
-            if (tokens(message.content()) <= tokens(omitted)) continue;
-            // JSON escapes the newline added by excerpt(), costing one extra byte.
-            int target = tokens(message.content()) - (inputCost - limit) - 1;
-            var reduced = withToolBody(message, target < tokens(omitted)
-                    ? omitted : excerpt(message.content(), target));
-            int reducedCost = cost(reduced);
-            if (reducedCost >= oldCost) continue;
-            out.set(i, reduced);
-            inputCost -= oldCost - reducedCost;
-        }
+        int inputCost = out.stream().mapToInt(ContextBudget::cost).sum();
         if (inputCost > limit) {
             throw new BizException(4400, "当前任务资料超出上下文预算，请缩小资料范围或拆分任务。");
         }

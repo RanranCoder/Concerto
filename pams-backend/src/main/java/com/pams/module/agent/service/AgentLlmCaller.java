@@ -1,5 +1,7 @@
 package com.pams.module.agent.service;
 
+import com.pams.module.agent.python.LocalPython;
+
 import com.pams.module.agent.config.AgentProperties;
 import com.pams.module.agent.core.ToolContext;
 import com.pams.module.agent.llm.LlmProvider;
@@ -81,44 +83,56 @@ public class AgentLlmCaller {
         LlmProvider.ChatRequest req = new LlmProvider.ChatRequest(
                 new ContextBudget(props, contextWindow(primaryProvider)).fit(messages, specs), specs, props.getTemperature(), props.getMaxTokens());
 
-        // 已经是 stub（未配 Key 或显式配置）→ 直连规则模式
-        if ("stub".equals(primaryProvider.name())) {
-            return emitWhole(observed(streamId,req,this::safeStub), ctx, streamId, round + 2000);
-        }
-
-        DeltaBatch batch = new DeltaBatch(ctx, streamId, round);
-        // 思维链单独一条流：与正文各自的合并节奏互不影响（推理往往先出、正文后出）
-        ReasoningBatch reasoning = new ReasoningBatch(ctx, streamId, round);
-        for (int attempt = 1; attempt <= 2; attempt++) {
+        return invoke(streamId, primaryProvider, false, offset -> {
+            var output = new DeltaBatch(ctx, streamId, round + offset);
+            var thoughts = new ReasoningBatch(ctx, streamId, round + offset);
             try {
-                if (attempt == 2) {
-                    // 上一次可能已经吐了半截文本：换个 round，前端自然从头拼
-                    batch = new DeltaBatch(ctx, streamId, round + 1000);
-                    reasoning = new ReasoningBatch(ctx, streamId, round + 1000);
-                }
-                DeltaBatch output=batch; ReasoningBatch thoughts=reasoning;
                 LlmProvider.ChatResponse resp = cancellation.call(streamId,()->streamId!=null && publisher.isAborted(streamId),props.getTimeoutMs(),
                     ()->observed(streamId,req,r->primaryProvider.chatStream(r, piece -> {
                         thoughts.flush();
                         output.accept(piece);
                     }, thoughts::accept)));
-                reasoning.finish();
-                batch.flush();
+                thoughts.finish();
+                output.flush();
                 return resp;
-            } catch (AgentEvaluationMeter.LimitExceeded e) { throw e;
-            } catch (java.util.concurrent.CancellationException e) {
-                batch.discard(); reasoning.discard(); throw e;
-            } catch (Exception e) {
-                batch.discard();
-                reasoning.discard();
-                if (attempt == 1) {
-                    log.warn("灵思主 provider 调用失败，重试 1 次：{}", e.getMessage());
-                } else {
-                    log.warn("灵思主 provider 重试仍失败，降级为规则模式：{}", e.getMessage());
+            } catch (RuntimeException failure) {
+                output.discard();
+                thoughts.discard();
+                throw failure;
+            }
+        }, () -> emitWhole(observed(streamId,req,this::safeStub), ctx, streamId, round + 2000));
+    }
+
+    private LlmProvider.ChatResponse invoke(String stream, LlmProvider provider, boolean remote,
+            java.util.function.IntFunction<LlmProvider.ChatResponse> model,
+            java.util.function.Supplier<LlmProvider.ChatResponse> fallback) {
+        var actions = LocalPython.decide("attempts", java.util.Map.of(
+                "remote", remote, "stub", "stub".equals(provider.name())));
+        int attempts = 0;
+        RuntimeException failure = null;
+        for (var action : actions) {
+            if (stream != null && publisher.isAborted(stream)) throw new java.util.concurrent.CancellationException();
+            switch (action.asText()) {
+                case "model" -> {
+                    if (++attempts > 2) throw new IllegalStateException("模型调用超限");
+                    try {
+                        return model.apply((attempts - 1) * 1000);
+                    } catch (AgentEvaluationMeter.LimitExceeded | java.util.concurrent.CancellationException stop) {
+                        throw stop;
+                    } catch (RuntimeException error) {
+                        failure = error;
+                        log.warn("模型调用失败：attempt={} type={}", attempts, error.getClass().getSimpleName());
+                    }
                 }
+                case "stub" -> {
+                    if (remote) throw new IllegalStateException("远程任务不可切换服务");
+                    return fallback.get();
+                }
+                case "fail" -> throw new IllegalStateException("专家模型推理未完成", failure);
+                default -> throw new IllegalStateException("无效的模型调用指令");
             }
         }
-        return emitWhole(observed(streamId,req,this::safeStub), ctx, streamId, round + 2000);
+        throw new IllegalStateException("模型调用缺少终态", failure);
     }
 
     /** Specialist output is task-local and must not enter the shared final-answer delta channel. */
@@ -139,24 +153,15 @@ public class AgentLlmCaller {
                                                  List<LlmProvider.ToolSpec> specs, String streamId, LlmProvider remote) {
         final LlmProvider primaryProvider = remote == null ? selected(streamId) : remote;
         LlmProvider.ChatRequest req = new LlmProvider.ChatRequest(new ContextBudget(props, contextWindow(primaryProvider)).fit(messages,specs),specs,props.getTemperature(),props.getMaxTokens());
-        for (int attempt=0; attempt<2; attempt++) {
+        return invoke(streamId, primaryProvider, remote != null, offset -> {
+            var response = cancellation.call(streamId, () -> streamId != null && publisher.isAborted(streamId),
+                    props.getTimeoutMs(), () -> observed(streamId, req, primaryProvider::chat));
             if (streamId != null && publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
-            try {
-                LlmProvider.ChatResponse response = "stub".equals(primaryProvider.name()) ? observed(streamId,req,this::safeStub)
-                    : cancellation.call(streamId,()->streamId!=null && publisher.isAborted(streamId),props.getTimeoutMs(),()->observed(streamId,req,primaryProvider::chat));
-                if (streamId != null && publisher.isAborted(streamId)) throw new java.util.concurrent.CancellationException();
-                if (remote != null) return new LlmProvider.ChatResponse(response.content(), response.toolCalls(),
-                        "python", response.degraded(), response.reasoningContent(), response.usage(), response.model(),
-                        response.finishReason(), response.nativeItems());
-                return response;
-            } catch (AgentEvaluationMeter.LimitExceeded e) { throw e; }
-            catch (java.util.concurrent.CancellationException e) { throw e; }
-            catch (Exception e) {
-                if (remote != null && attempt == 1) throw new IllegalStateException("专家模型推理未完成", e);
-                log.warn("专家模型调用失败：attempt={} reason={}",attempt+1,e.getMessage());
-            }
-        }
-        return observed(streamId,req,this::safeStub);
+            if (remote == null) return response;
+            return new LlmProvider.ChatResponse(response.content(), response.toolCalls(),
+                    "python", response.degraded(), response.reasoningContent(), response.usage(), response.model(),
+                    response.finishReason(), response.nativeItems());
+        }, () -> observed(streamId, req, this::safeStub));
     }
 
     /** Optional compaction gets one bounded attempt, never delays chat through retry + fallback. */

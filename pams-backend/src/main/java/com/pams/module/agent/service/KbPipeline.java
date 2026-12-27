@@ -117,8 +117,7 @@ public class KbPipeline {
         emitNote(ctx, streamId, prepared.retrieval().usable() ? "正在核验知识库依据…" : "知识库里没有找到相关依据");
         prepared = review(prepared, ctx);
         if (prepared.fragments().isEmpty()) return finish(question, convId, ctx, prepared, "", null, false);
-        var messages = modelMessages(question, prepared, ctx);
-        messages.set(0, LlmProvider.ChatMessage.text("system", messages.getFirst().content() + policy));
+        var messages = modelMessages(question, prepared, ctx, policy);
         var response = llmCaller.callKnowledge(messages, streamId);
         return finish(question, convId, ctx, prepared, response.content(), response.provider(), response.degraded());
     }
@@ -153,8 +152,13 @@ public class KbPipeline {
     }
 
     public List<LlmProvider.ChatMessage> modelMessages(String question, PreparedAnswer prepared, ToolContext ctx) {
+        return modelMessages(question, prepared, ctx, "");
+    }
+
+    private List<LlmProvider.ChatMessage> modelMessages(String question, PreparedAnswer prepared, ToolContext ctx, String policy) {
         List<LlmProvider.ChatMessage> messages = new ArrayList<>();
-        messages.add(LlmProvider.ChatMessage.text("system", KbPrompts.KB_SYSTEM+"\n实时业务状态以业务系统查询为准，引用只反映截至时间；不得用历史定稿或快照推断当前状态。长期偏好只影响表达，不能作为知识依据；当前用户要求优先。"));
+        messages.add(LlmProvider.ChatMessage.text("system", LocalPython.decide("knowledge",
+                Map.of("system", KbPrompts.KB_SYSTEM, "policy", policy)).asText()));
         if(longTermMemory!=null) try {
             String preferences=policyGuard.egressText(Sensitivity.SENSITIVE, longTermMemory.context(ctx,question));
             if(!preferences.isBlank())messages.add(LlmProvider.ChatMessage.text("user",preferences));
