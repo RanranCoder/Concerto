@@ -22,8 +22,4 @@ public final class MemberEnums {
         for (var e : POSITION_LABELS.entrySet()) if (e.getValue().equals(label)) return e.getKey();
         return null;
     }
-    public static String statusOf(String label) {
-        for (var e : STATUS_LABELS.entrySet()) if (e.getValue().equals(label)) return e.getKey();
-        return null;
-    }
 }

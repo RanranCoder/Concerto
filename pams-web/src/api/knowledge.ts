@@ -1,4 +1,4 @@
-import { get, post, put, del } from './http'
+import { get, post, put } from './http'
 
 /* ============================================================================
  * 知识库 API（灵思「对话」档位的运维与展示面）
@@ -163,27 +163,11 @@ export const kbStats = () => get<KnowledgeStatsVO>('/kb/stats')
 
 /* ------------------------------------------------------------------ 内容台账 */
 
-export const kbChunks = (params: { sourceType?: string; keyword?: string; page?: number; size?: number } = {}) =>
-  get<KbPage<KnowledgeChunkVO>>('/kb/chunks', {
-    sourceType: params.sourceType,
-    keyword: params.keyword,
-    page: params.page ?? 1,
-    size: params.size ?? 20,
-  })
-
 /** 某个源记录的完整分块（台账行展开时用） */
 export const kbChunksOf = (sourceType: string, sourceId: number) =>
   get<KnowledgeChunkVO[]>(`/kb/chunks/${encodeURIComponent(sourceType)}/${sourceId}`)
 
 /* ------------------------------------------------------------------ 人工文档 */
-
-export const kbDocuments = (params: { status?: string; keyword?: string; page?: number; size?: number } = {}) =>
-  get<KbPage<KbDocumentVO>>('/kb/documents', {
-    status: params.status,
-    keyword: params.keyword,
-    page: params.page ?? 1,
-    size: params.size ?? 20,
-  })
 
 export const kbDocument = (id: number) => get<KbDocumentVO>(`/kb/documents/${id}`)
 
@@ -192,8 +176,6 @@ export const kbCreateDocument = (body: KbDocumentRequest) =>
 
 export const kbUpdateDocument = (id: number, body: KbDocumentRequest) =>
   put<void>(`/kb/documents/${id}`, body)
-
-export const kbDeleteDocument = (id: number) => del<void>(`/kb/documents/${id}`)
 
 /* ------------------------------------------------------------------ 运维与检索记录 */
 

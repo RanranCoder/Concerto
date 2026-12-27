@@ -133,12 +133,6 @@ public class SeatLayoutService {
         }
     }
 
-    @Transactional
-    public void deleteByActivity(Long activityId) {
-        repository.findByActivityIdOrderByUpdatedAtDesc(activityId)
-                .forEach(repository::delete);
-    }
-
     private void apply(SeatLayout s, SeatLayoutRequest req) {
         s.setActivityId(req.getActivityId());
         s.setName(req.getName());

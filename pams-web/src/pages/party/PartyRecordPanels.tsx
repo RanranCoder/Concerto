@@ -871,19 +871,3 @@ export function TransferPanel({ memberId }: { memberId: number }) {
     </div>
   )
 }
-
-// ==================== 导出 ====================
-
-export interface RecordPanelProps {
-  memberId: number
-}
-
-export function RecordPanels({ memberId }: RecordPanelProps) {
-  return (
-    <div>
-      <InvestigationPanel memberId={memberId} />
-      <RegisterPanel memberId={memberId} />
-      <TransferPanel memberId={memberId} />
-    </div>
-  )
-}

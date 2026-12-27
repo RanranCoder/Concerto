@@ -21,13 +21,6 @@ export interface NewsSave {
   activityId?: number | null
 }
 
-export const NEWS_STATUS_MAP: Record<string, string> = {
-  DRAFT: '草稿',
-  PUBLISHED: '已发布',
-}
-
-export const NEWS_STATUS_OPTIONS = Object.entries(NEWS_STATUS_MAP).map(([value, label]) => ({ value, label }))
-
 export const listNews = (params: { keyword?: string; page?: number; size?: number }) =>
   get<PageResult<NewsVO>>('/news', params)
 export const getNews = (id: number) => get<NewsVO>(`/news/${id}`)

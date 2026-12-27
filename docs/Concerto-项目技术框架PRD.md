@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Web 与业务后端 | React、TypeScript、Vite 和 Nginx 提供工作台，Java 21、Spring Boot 4.0.2 承载 API、用户权限和业务事务。 [项目 README](../README.md) | Java 负责认证、租户授权、业务状态、审计和写入。工作台通过 HTTP API 操作，通过 SSE 接收 Agent 流式输出和通知，通过 STOMP 接收独立任务状态与授权变更事件。 |
 | AI 与计算 | 模型调用、Agent 编排、知识库检索、无课表计算和活动排班算法在 Java 进程内。 [Agent 设计](项目知识沉淀/协奏Concerto%20Agent%20设计原理.md) · [业务操作手册](协奏PAMS-当前业务功能与使用流程说明.md) | Python 承担模型调用、推理编排、检索计算和排班候选生成。Java 保存对话、任务和成果，执行工具与发布操作。 |
-| 数据库 | Compose 使用 MySQL 8.0，Flyway 迁移到 V74。常规后端测试使用 H2 的 MySQL 兼容模式，S5 专项使用 MySQL。 [应用配置](../pams-backend/src/main/resources/application.yml) · [V74](../pams-backend/src/main/resources/db/migration/V74__no_class_schedule_publication.sql) | PostgreSQL 覆盖空库部署和存量升级。迁移、约束、权限和并发验收使用真实 PostgreSQL。 |
+| 数据库 | Compose 使用 MySQL 8.0，Flyway 迁移到 V74。常规后端测试使用 H2 的 MySQL 兼容模式，S5 专项使用 MySQL。 [应用配置](../pams-backend/src/main/resources/application.yml) · [V74](https://github.com/RanranCoder/Concerto/blob/3bfd43723c1b0cf2f950caeb1ee507bc68a6e718/pams-backend/src/main/resources/db/migration/V74__no_class_schedule_publication.sql) | PostgreSQL 覆盖空库部署和存量升级。迁移、约束、权限和并发验收使用真实 PostgreSQL。 |
 | 后台任务与缓存 | 通知与 Agent 已有数据库 Outbox。登录、组织注册限流使用进程内 Caffeine，Agent 过程事件和连接订阅由 Java 进程管理。 [通知管线](design/PAMS-消息通知管线重设计-v1.md) · [接口清单](API-inventory.md) | RabbitMQ 投递后台任务，PostgreSQL 记录处理结果，Redis 提供共享缓存和限流。 |
 | 交付 | `main` 的 GitHub Actions 测试通过后，按提交 SHA 推送 GHCR 与阿里云 ACR 的镜像。服务器侧由 `deploy.sh` 更新 Compose 并重启服务。 [现有工作流](../.github/workflows/build-push-images.yml) · [部署脚本](../deploy.sh) | PR 自动验收，合并后自动部署预发并验证，按已验证的版本清单发布生产。每次发布记录镜像、迁移、冒烟和回滚结果。 |
 
@@ -85,7 +85,7 @@ flowchart LR
 | 项目 | 迁移要求 |
 | --- | --- |
 | Flyway 基线 | 建立 `db/migration-postgresql`。用经核对的 V74 等价结构初始化空 PostgreSQL 库，后续版本自 V75 递增。原 MySQL 迁移链和历史随备份归档，导入前验证源库的实际 Flyway 版本。区分首次启用的基础种子与存量数据导入模式。 |
-| 字段、约束和序列 | 保留主键、外键及关键业务唯一性。单独验证全局用户名、组织内复合键、软删索引、空值、大小写和中文排序等约束。保留历史本地日期与时间含义，按字段区分本地时间和绝对时刻。导入后校准标识列序列，抽测长文档、JSON 和密文。 [现有租户唯一键](../pams-backend/src/main/resources/db/migration-mysql/V34__tenant_unique_keys.sql) |
+| 字段、约束和序列 | 保留主键、外键及关键业务唯一性。单独验证全局用户名、组织内复合键、软删索引、空值、大小写和中文排序等约束。保留历史本地日期与时间含义，按字段区分本地时间和绝对时刻。导入后校准标识列序列，抽测长文档、JSON 和密文。 [现有租户唯一键](https://github.com/RanranCoder/Concerto/blob/3bfd43723c1b0cf2f950caeb1ee507bc68a6e718/pams-backend/src/main/resources/db/migration-mysql/V34__tenant_unique_keys.sql) |
 | 原生 SQL 与并发 | 盘点 JPA 原生查询、JdbcTemplate、Flyway 和演示种子。逐处移植 MySQL 的 upsert、时间函数、DDL、排序规则和行锁语义。在 PostgreSQL 上验证通知合并与去重、Agent 运行租约、排班发布、签到和考勤并发。 [Agent 运行租约](../pams-backend/src/main/java/com/pams/module/agent/orchestration/RuntimeLease.java) · [通知处理器](../pams-backend/src/main/java/com/pams/module/notification/service/NotificationOutboxWorker.java) |
 | 中文知识库检索 | 为 MySQL ngram 全文检索提供 PostgreSQL 方案。预发验证 `pg_trgm` 索引和短词限范围匹配，覆盖一至两个汉字、组织内常用简称、排序及权限过滤。用同一批查询测召回率和延迟，再确定上线索引。 [现有检索初始化器](../pams-backend/src/main/java/com/pams/module/knowledge/service/KnowledgeIndexInitializer.java) · [PostgreSQL pg_trgm](https://www.postgresql.org/docs/18/pgtrgm.html) |
 | 运行入口 | 同步 Compose、`.env.example`、Windows 启动脚本、S5 和通知验收、演示数据与建库指引。附件卷与 AI 密钥卷随迁移演练验证。 |

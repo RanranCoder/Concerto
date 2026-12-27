@@ -3,10 +3,10 @@
  *
  * 与 tokens.ts 的区别（重要）：
  *   tokens.ts    语义色：主色、成功/警告/危险、灰阶层级 —— 随明暗主题与组织主色变化
- *   本文件        分类色：座位区、材料类型、产物类型、协作者角色 —— 用于「区分身份」，
+ *   本文件        分类色：座位区、产物类型、协作者角色 —— 用于「区分身份」，
  *                 不表达状态，因此刻意使用固定色值（走主题会让 A 区和 B 区换主题后难分辨）
  *
- * 这些值以前散落在 SeatLayoutEditor / MaterialList / LingsiArtifactCard / 协作视图 等
+ * 这些值以前散落在 SeatLayoutEditor / LingsiArtifactCard / 协作视图 等
  * 文件里各写一份，同一个「活动」色在不同页面可能不一致；集中在这里保证一致。
  */
 
@@ -27,9 +27,6 @@ export const SEAT_ZONE_COLORS: Record<string, CategoryColor> = {
   invited: '#597ef7',
 }
 
-/** 座位区默认色（未指定颜色时） */
-export const SEAT_DEFAULT_COLOR: CategoryColor = SEAT_ZONE_COLORS.full
-
 /** 座位区默认色兜底（Excel 导入时给未识别类型） */
 export const SEAT_UNKNOWN_COLOR: CategoryColor = '#8C9AAB'
 
@@ -40,15 +37,6 @@ export const SEAT_UNKNOWN_COLOR: CategoryColor = '#8C9AAB'
  */
 export const SEAT_AISLE_HATCH =
   'repeating-linear-gradient(45deg, #e5e7eb, #e5e7eb 4px, #d1d5db 4px, #d1d5db 8px)'
-
-/** 材料业务类型配色 */
-export const MATERIAL_TYPE_COLORS: Record<string, CategoryColor> = {
-  PLAN: '#3f6fbf',
-  SUMMARY: '#4f7a52',
-  SIGNIN: '#a9701a',
-  PHOTO: '#7f77dd',
-  OTHER: '#6b7280',
-}
 
 /** 灵思产物类型配色 */
 export const ARTIFACT_TYPE_COLORS: Record<string, CategoryColor> = {

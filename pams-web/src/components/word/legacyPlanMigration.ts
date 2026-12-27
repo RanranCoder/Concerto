@@ -58,11 +58,6 @@ export const PLAN_TEMPLATE_SECTIONS: PlanSection[] = [
   { label: '十二、经费预算', field: 'budget', hint: '表格：物品/数量/单价(元)/总价(元)' },
 ]
 
-/** 获取章节显示名称（优先使用自定义名称） */
-export function getSectionDisplayName(sec: PlanSection): string {
-  return sec.customLabel || sec.label
-}
-
 /** 从活动信息生成的策划书 meta（抬头与大标题） */
 export interface PlanMeta {
   name?: string
@@ -89,22 +84,6 @@ export function stripHtml(s: string): string {
     .replace(/&amp;/g, '&')
     .replace(/\r\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
-}
-
-/** 纯文本 → 可编辑 HTML：转义并保留换行（DB 中的 \n 首次进入 contenteditable 需要 <br>） */
-export function textToHtml(s: string): string {
-  return (s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/\r\n/g, '\n')
-    .replace(/\n/g, '<br>')
-}
-
-/** 进入 contenteditable 前的归一化：已是 HTML（用户编辑产物）原样返回，纯文本则转义换行 */
-export function toEditableHtml(s: string): string {
-  if (/<[a-zA-Z][\s\S]*>/i.test(s || '')) return sanitizeEditableHtml(s || '')
-  return textToHtml(s)
 }
 
 /** 判定一段预算字符串是否为 HTML 表格（编辑器工具条插入的 <table> 富文本） */
@@ -230,11 +209,6 @@ export function isMetaSectionLabel(label: string): boolean {
 /** 判断是否为用户新增的自定义章节（正文走富文本，存 section_order.contentHtml） */
 export function isCustomSection(sec: PlanSectionOrderItem): boolean {
   return !sec.field && !isMetaSectionLabel(sec.label)
-}
-
-/** 章节顺序 → 存储 JSON 字符串 */
-export function serializeSectionOrder(items: PlanSectionOrderItem[]): string {
-  return JSON.stringify(items)
 }
 
 /** 预算字符串可能为 JSON 数组：[{item,quantity,unitPrice,totalPrice}]，否则视为纯文本 */

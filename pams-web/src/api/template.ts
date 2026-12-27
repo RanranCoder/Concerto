@@ -1,4 +1,4 @@
-import { get, post, put, del } from './http'
+import { get, post, del } from './http'
 
 export interface TemplateVO {
   id: number
@@ -46,5 +46,4 @@ export const TEMPLATE_CATEGORY_OPTIONS = TEMPLATE_CATEGORIES.map((v) => ({ value
 
 export const listTemplates = (params: { category?: string } = {}) => get<TemplateVO[]>('/templates', params)
 export const createTemplate = (data: TemplateSave) => post<TemplateVO>('/templates', data)
-export const updateTemplate = (id: number, data: TemplateSave) => put<void>(`/templates/${id}`, data)
 export const deleteTemplate = (id: number) => del<void>(`/templates/${id}`)

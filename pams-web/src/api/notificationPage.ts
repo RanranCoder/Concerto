@@ -25,8 +25,6 @@ export interface NotificationPreferenceVO {
 
 export const listNotificationsPage = (params: { type?: string; page?: number; size?: number }) =>
   get<PageResult<NotificationPageVO>>('/notifications/page', params)
-export const markNotificationAsRead = (id: number) => put<void>(`/notifications/${id}/read`)
-export const markAllNotificationsAsRead = () => put<void>('/notifications/read-all')
 export const getNotificationPreferences = () => get<NotificationPreferenceVO[]>('/notifications/preferences')
 export const saveNotificationPreferences = (prefs: NotificationPreferenceVO[]) =>
   put<void>('/notifications/preferences', prefs)

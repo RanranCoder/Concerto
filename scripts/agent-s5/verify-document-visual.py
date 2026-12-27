@@ -6,7 +6,7 @@ import json
 import hashlib
 import pdfplumber
 from pdf2image import convert_from_path, pdfinfo_from_path
-from PIL import Image, ImageChops
+from PIL import ImageChops
 
 root = Path(__file__).resolve().parents[2] / 'docs/audits/agent-closure-20261103/document-visual'
 before = root / 'poi-original.docx'

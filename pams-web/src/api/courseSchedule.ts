@@ -1,4 +1,4 @@
-import { get, post, put, http } from './http'
+import { get, post, http } from './http'
 import type { AxiosResponse } from 'axios'
 
 // ==================== F08 无课表 ====================
@@ -80,9 +80,6 @@ export interface FreeTimeAnalysisVO {
 }
 
 export const getScheduleConfigs = () => get<ScheduleConfigVO[]>('/course-schedules/configs')
-export const saveScheduleConfigs = (configs: ScheduleConfigVO[]) =>
-  put<void>('/course-schedules/configs', configs)
-
 export const getMySchedule = (semester?: string) =>
   get<MyScheduleVO>('/course-schedules/mine', { semester })
 export const saveMySchedule = (semester: string, cells: CourseCell[]) =>

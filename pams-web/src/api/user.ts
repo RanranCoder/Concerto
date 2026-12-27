@@ -29,15 +29,6 @@ export interface UserSave {
   status?: number
 }
 
-/** 角色（后端 sys_role） */
-export interface RoleVO {
-  id: number
-  code: string
-  name: string
-  level: number
-  dataScope: string
-}
-
 export const listUsers = (params: { keyword?: string; deptId?: number; roleId?: number; accountStatus?: 'ENABLED' | 'PENDING' | 'DISABLED'; managementSource?: UserVO['managementSource']; page?: number; size?: number }) =>
   get<PageResult<UserVO>>('/users', params)
 
@@ -68,7 +59,3 @@ export const listUserOptions = (params?: { deptId?: number }) => get<UserOptionV
 export const createUser = (data: UserSave) => post<number>('/users', data)
 export const updateUser = (id: number, data: UserSave) => put<void>(`/users/${id}`, data)
 export const deleteUser = (id: number) => del<void>(`/users/${id}`)
-export const resetPassword = (id: number) => post<void>(`/users/${id}/reset-password`)
-
-/** 角色下拉（角色-部门联动需要 role.code） */
-export const listRoles = () => get<RoleVO[]>('/roles')

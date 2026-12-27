@@ -26,10 +26,6 @@ function extOf(name: string): string {
   return i >= 0 ? name.slice(i + 1).toLowerCase() : ''
 }
 
-export function previewableExt(name: string): boolean {
-  return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'pdf', 'docx', 'doc', 'xlsx', 'xls'].includes(extOf(name))
-}
-
 const PdfFilePreview = lazy(() => import('./PdfFilePreview'))
 const excelPreviewLimit = 10 * 1024 * 1024
 

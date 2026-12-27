@@ -42,12 +42,9 @@ export const listChatCategories = () => get<GroupChatCategoryVO[]>('/chat/catego
 export const createChatCategory = (name: string) => post<number>('/chat/categories', { name })
 export const renameChatCategory = (id: number, name: string) => put<void>(`/chat/categories/${id}`, { name })
 export const deleteChatCategory = (id: number) => del<void>(`/chat/categories/${id}`)
-export const sortChatCategories = (ids: number[]) => put<void>('/chat/categories/sort', { ids })
-
 // 群聊
 export const listGroupChats = (params?: { keyword?: string; categoryId?: number; status?: string; department?: string }) =>
   get<GroupChatVO[]>('/chat', params)
-export const getGroupChat = (id: number) => get<GroupChatVO>(`/chat/${id}`)
 export const createGroupChat = (data: GroupChatSave) => post<number>('/chat', data)
 export const updateGroupChat = (id: number, data: GroupChatSave) => put<void>(`/chat/${id}`, data)
 export const archiveGroupChat = (id: number) => post<void>(`/chat/${id}/archive`)

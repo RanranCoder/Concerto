@@ -16,15 +16,6 @@ export const STAGE_LABEL_MAP: Record<string, string> = Object.fromEntries(
   PARTY_STAGES.map((s) => [s.value, s.label]),
 )
 
-/** 政治面貌红系配色（与 liquid glass 红系一致） */
-export const STAGE_COLOR_MAP: Record<string, string> = {
-  入党申请人: '#FA8C16',
-  入党积极分子: '#F5222D',
-  重点发展对象: '#D4380D',
-  预备党员: '#CF1322',
-  正式党员: '#DE2910',
-}
-
 /** 名单类型：推优/通过/汇总/发展对象/转移 */
 export const ROSTER_TYPES = [
   { value: 'RECOMMEND', label: '推优' },

@@ -348,11 +348,6 @@ public class ConversationStore {
         return messageRepository.save(m);
     }
 
-    @Transactional
-    public void deleteMessage(Long id) {
-        messageRepository.deleteById(id);
-    }
-
     /**
      * 历史消息（分页，倒序取出后反转为正序）。assistant 消息附带可交互的任务卡（plan/form）。
      *

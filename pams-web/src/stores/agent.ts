@@ -575,32 +575,6 @@ function mergeTimeline(list: TimelineItem[], e: AgentStreamEvent): TimelineItem[
   }
 }
 
-/**
- * 由 toolCalls 摘要派生历史时间轴（V26）。
- *
- * 为什么不用 /agent/streams/{id} 补拉：消息里持久化的 toolCalls 摘要
- * 与 agent_tool_call 流水同源（都是编排器写入），内容等价；
- * 本地派生零请求、对 V26 之前的旧消息也生效。
- * THINKING 行是一次性的过渡态，不参与历史恢复。
- */
-export function timelineFromToolCalls(toolCalls: AgentToolCallEntry[]): TimelineItem[] {
-  return (toolCalls ?? []).map((t, i) => ({
-    key: `tool-${i + 1}`,
-    seq: i + 1,
-    kind: 'tool' as const,
-    tool: t.tool,
-    label: t.label || t.tool,
-    status: t.actionStatus ?? t.status,
-    actionTaskId: t.actionTaskId,
-    durationMs: t.durationMs ?? 0,
-    error: t.error,
-    resultSummary: t.resultSummary,
-    targets: t.targets,
-    completed: true,
-    ts: 0,
-  }))
-}
-
 /* ============================================================ 字符流批量落地 */
 
 /**

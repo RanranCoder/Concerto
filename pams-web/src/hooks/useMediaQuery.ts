@@ -23,14 +23,3 @@ export function useMediaQuery(query: string): boolean {
 
   return matches
 }
-
-/**
- * 窄屏（分屏放不下）—— 低于 1200px 时不再做左右分屏。
- *
- * 阈值算法：1200 − 页面左右 padding 48 − 任务栏 252 − 栏间距 16 = 884，
- * 再让出 384px 的面板宽度 → 对话区还剩约 500px，正好是"内容 760px 居中"
- * 还能读的下限。再窄就该走 Drawer 了。
- */
-export function useNarrow(): boolean {
-  return useMediaQuery('(max-width: 1199px)')
-}

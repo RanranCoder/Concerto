@@ -29,12 +29,6 @@ export interface MaterialSave {
   fileId?: number | null
 }
 
-/** 材料归档树节点（后端 MaterialService.tree 原样返回） */
-export interface MaterialTreeActivityNode {
-  activityId: number | null
-  bizTypes: { bizType: string; materials: MaterialVO[] }[]
-}
-
 export const MATERIAL_BIZ_TYPES = [
   'PLAN',
   'SIGNIN',
@@ -67,7 +61,6 @@ export const MATERIAL_BIZ_TYPE_OPTIONS = MATERIAL_BIZ_TYPES.map((v) => ({ value:
 
 export const listMaterials = (params: { keyword?: string; bizType?: string; activityId?: number; deptId?: number; page?: number; size?: number }) =>
   get<PageResult<MaterialVO>>('/materials', params)
-export const getMaterialTree = (activityId?: number) => get<MaterialTreeActivityNode[]>('/materials/tree', { activityId })
 export const createMaterial = (data: MaterialSave & { createRequestId?: string }) =>
   post<MaterialVO>('/materials', data, { signal: getAuthSessionSignal() })
 export const updateMaterial = (id: number, data: MaterialSave) => put<void>(`/materials/${id}`, data)

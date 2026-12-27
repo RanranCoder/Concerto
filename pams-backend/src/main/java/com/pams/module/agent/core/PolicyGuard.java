@@ -1,6 +1,5 @@
 package com.pams.module.agent.core;
 
-import com.pams.module.agent.entity.AgentMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -157,11 +156,6 @@ public class PolicyGuard {
         };
     }
 
-    /** 该敏感级是否允许内容落库 */
-    public boolean contentPersistable(Sensitivity level) {
-        return level == Sensitivity.NORMAL;
-    }
-
     /** 工具入参落库前的摘要（D9：args_digest 只落 hash，不落明文） */
     public String digest(Map<String, Object> args) {
         if (args == null || args.isEmpty()) return "";
@@ -239,7 +233,4 @@ public class PolicyGuard {
     public List<Map<String, Object>> refs(Map<String, Object>... items) {
         return List.of(items);
     }
-
-    /** 便捷：new AgentMessage 时用的角色常量转发（避免各处硬编码字符串） */
-    public static String assistantRole() { return AgentMessage.ROLE_ASSISTANT; }
 }

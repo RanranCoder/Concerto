@@ -41,9 +41,6 @@ export interface BenchResult {
   summary: Record<string, ArmSummary>
 }
 
-export interface BenchTask { code: string; text: string }
-
-export const listBenchTasks = () => get<BenchTask[]>('/agent/bench/tasks')
 // Opt-in evaluation runs several bounded samples sequentially; ordinary API requests retain their timeout.
 export const runBench = (modes?: string[]) => post<BenchResult>('/agent/bench/run', { modes }, { timeout: 30 * 60_000 })
 export const listBenchResults = () => get<BenchRow[]>('/agent/bench/results')

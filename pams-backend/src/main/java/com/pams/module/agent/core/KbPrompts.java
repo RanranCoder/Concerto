@@ -138,9 +138,4 @@ public final class KbPrompts {
                 + "- 或者用制度里的原词提问（例如「发展党员」「三会一课」「主题党日」）\n\n"
                 + "如果这类问题确实该有资料，可以反馈给管理员补充。";
     }
-
-    /** 检索有命中但全被权限复核拦下时的话术 —— 与上一条**逐字相同**（防存在性泄露） */
-    public static String filteredReply(String question) {
-        return noEvidenceReply(question);
-    }
 }

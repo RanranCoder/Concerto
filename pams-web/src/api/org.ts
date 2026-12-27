@@ -46,15 +46,6 @@ export interface UnitSavePayload {
   sortOrder?: number
 }
 
-export interface OrgInvitation {
-  id: number
-  orgId: number
-  code: string
-  roleCode: string
-  orgUnitId: number | null
-  expireAt: string | null
-}
-
 /** Complete minimal account directory, scoped to the managed organization. */
 export interface OrgAccount {
   id: number
@@ -102,15 +93,9 @@ export const updateOrg = (data: {
   enabledPacks?: string[]
 }) => put<void>('/orgs/current', data)
 
-/** 架构树 */
-export const listUnits = () => get<OrgUnitNode[]>('/orgs/current/units')
-
 export const createUnit = (data: UnitSavePayload) => post<number>('/orgs/current/units', data)
 
 export const updateUnit = (id: number, data: UnitSavePayload) =>
   put<void>(`/orgs/current/units/${id}`, data)
 
 export const deleteUnit = (id: number) => del<void>(`/orgs/current/units/${id}`)
-
-export const createInvitation = (data: { roleCode?: string; orgUnitId?: number; ttlHours?: number }) =>
-  post<OrgInvitation>('/orgs/current/invitations', data)

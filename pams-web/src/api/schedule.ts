@@ -9,8 +9,6 @@ export const SCHEDULE_TYPES = [
   'STAMP',
   'CLASS_CHECK',
 ] as const
-export type ScheduleType = (typeof SCHEDULE_TYPES)[number]
-
 export const SCHEDULE_TYPE_MAP: Record<string, string> = {
   SMOKING_CURB: '控烟',
   CLASS_DUTY: '办公室值班',
@@ -24,16 +22,6 @@ export const SCHEDULE_TYPE_OPTIONS = SCHEDULE_TYPES.map((v) => ({
   value: v,
   label: SCHEDULE_TYPE_MAP[v],
 }))
-
-export const WEEKDAY_OPTIONS = [
-  { value: 1, label: '周一' },
-  { value: 2, label: '周二' },
-  { value: 3, label: '周三' },
-  { value: 4, label: '周四' },
-  { value: 5, label: '周五' },
-  { value: 6, label: '周六' },
-  { value: 7, label: '周日' },
-]
 
 export const WEEKDAY_NAMES = [
   '周一',

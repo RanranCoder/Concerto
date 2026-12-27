@@ -127,9 +127,4 @@ public final class ToolArgs {
     public static Map<String, Object> prop(String type, String description) {
         return map("type", type, "description", description);
     }
-
-    /** 无参工具的统一 Schema */
-    public static Map<String, Object> noArgs() {
-        return schema("object", Map.of(), List.of());
-    }
 }

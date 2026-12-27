@@ -63,8 +63,6 @@ export function toGanttTask(t: TaskVO, deptName?: string): GanttTask {
 }
 
 export const listTasks = (activityId: number) => get<TaskVO[]>('/tasks', { activityId })
-export const createTask = (data: TaskSave) => post<TaskVO>('/tasks', data)
-export const updateTask = (id: number, data: TaskSave) => put<void>(`/tasks/${id}`, data)
 export interface TaskPlanRequest {
   id?: number
   task: TaskSave

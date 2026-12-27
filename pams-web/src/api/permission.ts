@@ -76,7 +76,6 @@ export interface ChangePreview {
   expiresInSeconds: number
   expiresAt?: string
 }
-export const managedRoles = () => get<ManagedRole[]>('/roles')
 export const roleTemplates = () =>
   get<{ code: string; name: string }[]>('/roles/templates')
 export const updateRoleMetadata = (
@@ -156,8 +155,6 @@ export interface GovernanceLog {
   targetId: number
   createdAt: string
 }
-export const governanceLogs = () =>
-  get<GovernanceLog[]>('/orgs/current/audit-logs')
 export interface EffectivePermissions {
   businessPermissions: string[]
   managementCapabilities: string[]

@@ -1,4 +1,4 @@
-import { get, post, put, del } from './http'
+import { get, post, put } from './http'
 
 /** 考勤状态：待签到/正常/迟到/缺勤/请假/早退/补签/取消 */
 export const ATTENDANCE_STATUS = [
@@ -55,26 +55,6 @@ export interface AttendanceVO {
   signCount: number
 }
 
-export interface AttendanceSave {
-  scheduleId: number
-  personId?: number | null
-  personName: string
-  status: string
-  remark?: string | null
-}
-
-export interface AttendanceStats {
-  totalActivities: number
-  shouldAttend: number
-  signed: number
-  normal: number
-  late: number
-  absent: number
-  leave: number
-  makeup: number
-  pending: number
-}
-
 export interface AttendanceAuditVO {
   id: number
   attendanceId: number
@@ -98,7 +78,6 @@ export interface AttendanceFilter {
 
 export const listAttendances = (params: AttendanceFilter, options?: { silentError?: boolean }) =>
   get<AttendanceVO[]>('/attendances', params, options)
-export const getAttendanceStats = (params: AttendanceFilter) => get<AttendanceStats>('/attendances/stats', params)
 export const listMyAttendances = (options?: { silentError?: boolean }) =>
   get<AttendanceVO[]>('/attendances/my', undefined, options)
 export const updateAttendanceStatus = (id: number, data: { newStatus: string; remark?: string }) =>
@@ -107,12 +86,4 @@ export const makeupAttendance = (id: number, remark?: string) =>
   post<AttendanceVO>(`/attendances/${id}/makeup`, undefined, { params: { remark } })
 export const listAttendanceAudits = (id: number) => get<AttendanceAuditVO[]>(`/attendances/${id}/audits`)
 
-export const createAttendance = (data: AttendanceSave) => post<AttendanceVO>('/attendances', data)
 export const checkInForSchedule = (scheduleId: number) => post<AttendanceVO>('/attendances', { scheduleId })
-export const deleteAttendance = (id: number) => del<void>(`/attendances/${id}`)
-/** 按人汇总（兼容保留） */
-export const summaryAttendance = (params: { weekNo?: number; type?: string }) =>
-  get<Array<{ personName: string; shouldAttend: number; present: number; leave: number; absent: number; count: number }>>(
-    '/attendances/summary',
-    params,
-  )

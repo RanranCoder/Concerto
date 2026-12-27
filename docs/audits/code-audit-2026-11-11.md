@@ -23,7 +23,7 @@ HTTP 认证会比较 JWT 的签发时间和用户的 `tokenInvalidBefore`，登�
 
 ### PAMS-02 · 活动子资源创建缺少父活动归属校验
 
-议程、旧座位表、评分规则和评分记录的创建代码直接采用请求中的 `activityId`。子表的 `@TenantId` 约束子记录归属，数据库外键只引用父活动主键。两者结合仍允许子记录组织与父活动组织不同。相关入口也没有检查父活动是否已软删除。此类记录可能只出现在写入者所在组织的独立子资源查询中，形成归属不一致、正常业务视图难以发现的脏数据。该结论针对创建链路的父子归属校验。 [议程创建](../../pams-backend/src/main/java/com/pams/module/activity/controller/AgendaController.java#L27) · [座位创建](../../pams-backend/src/main/java/com/pams/module/activity/service/SeatService.java#L29) · [评分创建](../../pams-backend/src/main/java/com/pams/module/activity/service/ScoreService.java#L56) · [子资源外键](../../pams-backend/src/main/resources/db/migration/V1__init.sql#L78) · [租户字段](../../pams-backend/src/main/resources/db/migration/V31__tenant_org_columns.sql#L19)
+议程、旧座位表、评分规则和评分记录的创建代码直接采用请求中的 `activityId`。子表的 `@TenantId` 约束子记录归属，数据库外键只引用父活动主键。两者结合仍允许子记录组织与父活动组织不同。相关入口也没有检查父活动是否已软删除。此类记录可能只出现在写入者所在组织的独立子资源查询中，形成归属不一致、正常业务视图难以发现的脏数据。该结论针对创建链路的父子归属校验。 [议程创建](../../pams-backend/src/main/java/com/pams/module/activity/controller/AgendaController.java#L27) · [座位创建](../../pams-backend/src/main/java/com/pams/module/activity/service/SeatService.java#L29) · [评分创建](../../pams-backend/src/main/java/com/pams/module/activity/service/ScoreService.java#L56) · [子资源外键](https://github.com/RanranCoder/Concerto/blob/3bfd43723c1b0cf2f950caeb1ee507bc68a6e718/pams-backend/src/main/resources/db/migration/V1__init.sql#L78) · [租户字段](https://github.com/RanranCoder/Concerto/blob/3bfd43723c1b0cf2f950caeb1ee507bc68a6e718/pams-backend/src/main/resources/db/migration/V31__tenant_org_columns.sql#L19)
 
 **修复与验收。** 在写事务中按当前组织加载可用的父活动，再从父活动设置子记录归属。评估为相关表增加组合外键 `(org_id, activity_id)`，迁移前核查已有的父子归属不一致数据。验收覆盖本组织活动、其他组织活动、已删除活动，并确认被拒绝的请求没有落库。
 

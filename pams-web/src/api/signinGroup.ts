@@ -49,7 +49,6 @@ export const uploadSignInGroup = (activityId: number, file: File, groupId?: numb
 }
 export const renameSignInGroup = (id: number, groupName: string) =>
   put<void>(`/signins/groups/${id}/rename`, { groupName })
-export const sortSignInGroups = (ids: number[]) => put<void>('/signins/groups/sort', { ids })
 export const deleteSignInGroup = (id: number) => del<void>(`/signins/groups/${id}`)
 export const deleteSignInGroups = (ids: number[]) => del<number>('/signins/groups/batch', { data: { ids } })
 export const deleteSignInPerson = (rosterId: number) => del<void>(`/signins/groups/persons/${rosterId}`)

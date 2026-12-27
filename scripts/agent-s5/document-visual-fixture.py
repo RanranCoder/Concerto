@@ -3,7 +3,6 @@ import sys
 from pathlib import Path
 from docx import Document
 from docx.shared import Pt, Cm
-from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 output = Path(sys.argv[1]).resolve()

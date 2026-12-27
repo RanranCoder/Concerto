@@ -31,8 +31,6 @@ export interface PlanSave {
   syncActivity?: boolean
 }
 
-export const latestPlan = (activityId: number) =>
-  get<ActivityPlanVO | null>('/plans', { activityId })
 export const getPlan = (id: number) => get<ActivityPlanVO>(`/plans/${id}`)
 /** Version policy is sufficient; unrelated archive download permissions are not required. */
 export const fetchPlanDocument = async (id: number, options?: FileTransferOptions): Promise<Blob> => {

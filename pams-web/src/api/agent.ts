@@ -480,7 +480,6 @@ export const deleteConversation = (id: number) => del<void>(`/agent/conversation
 
 /* ------------------------------------------------------------ 任务门禁 */
 
-export const getAgentTask = (id: number) => get<AgentTaskVO>(`/agent/tasks/${id}`)
 export interface AgentWorkItem {
   id: number
   workItemId: number

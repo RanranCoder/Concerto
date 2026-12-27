@@ -26,12 +26,6 @@ public class AgentTaskPlanService {
         if(request.getAssigneeUserId()!=null && users.findById(request.getAssigneeUserId()).filter(u->Objects.equals(u.getOrgId(),ctx.getLoginUser().getOrgId()) && Integer.valueOf(1).equals(u.getStatus())).isEmpty()) throw new BizException(404,"负责人账号不存在或不可见");
     }
     @Transactional
-    public ToolResult prepare(ToolContext ctx,Map<String,Object> args) throws Exception {
-        return prepareInternal(ctx,args,KIND);
-    }
-    @Transactional
-    public ToolResult prepareGenerated(ToolContext ctx,Map<String,Object> args) throws Exception {return prepareInternal(ctx,args,"generateActivityTasks");}
-    @Transactional
     public ToolResult prepareBatch(ToolContext ctx,Long aid,String expected,List<?> suggestions,boolean onlyMissing)throws Exception{
         var a=activity(ctx,aid,true);var locked=activities.lockById(aid).orElseThrow();em.refresh(locked);
         var all=service.listByActivity(aid);all.forEach(em::refresh);String baseline=baseline(all);
@@ -53,7 +47,8 @@ public class AgentTaskPlanService {
         var raw=ops.plan(id,"活动「"+a.getName()+"」任务建议（"+requests.size()+"项）",items,ops.encode(requests),"活动ID："+aid,"计划基线："+baseline,"整批采用或取消；确认后原子保存，不设置未经定位的负责人。" );
         return ToolResult.plan("已准备真实任务建议预览，尚未写入；已有同名项已跳过。",new AgentActionPlan(null,raw.summary(),raw.total(),raw.items(),skipped,raw.detailLines(),false,null,raw.preview()));
     }
-    private ToolResult prepareInternal(ToolContext ctx,Map<String,Object> args,String kind) throws Exception {
+    @Transactional
+    public ToolResult prepare(ToolContext ctx,Map<String,Object> args) throws Exception {
         Long aid=ToolArgs.lng(args,"activityId"),id=ToolArgs.lng(args,"taskId");if(aid==null) throw new BizException(400,"需要明确activityId");
         var a=activity(ctx,aid,true);var locked=activities.lockById(aid).orElseThrow();em.refresh(locked);
         var all=service.listByActivity(aid);all.forEach(em::refresh);
@@ -72,7 +67,7 @@ public class AgentTaskPlanService {
         var request=new TaskPlan.Request(id,req,null,false);var preview=service.preview(request);
         if(!preview.impacts().isEmpty()) throw new BizException(409,"CONFLICT：变更将影响下游任务日期，请在原生任务计划界面处理关联影响");
         var persisted=new TaskPlan.Request(id,req,preview.token(),false);
-        String operation=ops.create(ctx,kind,Map.of("request",persisted,"before",old==null?Map.of():fields(old),"after",fields(preview.candidate())));
+        String operation=ops.create(ctx,KIND,Map.of("request",persisted,"before",old==null?Map.of():fields(old),"after",fields(preview.candidate())));
         String diff="原值：\n"+ops.encode(old==null?Map.of():fields(old))+"\n\n拟保存：\n"+ops.encode(fields(preview.candidate()));
         return ToolResult.plan("已准备单项任务计划变更，尚未保存。",ops.plan(operation,"活动「"+a.getName()+"」任务"+(id==null?"新增":"修改"),List.of(new AgentActionPlan.PlanItem(id,req.getName(),id==null?"新增":"修改")),diff,
                 "活动ID："+aid+"；任务ID："+Objects.toString(id,"新建"),"计划基线："+preview.token(),"仅采用这项变更；无删除、撤销或自动级联。"));

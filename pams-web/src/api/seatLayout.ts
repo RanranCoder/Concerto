@@ -1,4 +1,4 @@
-import { get, post, put, del } from './http'
+import { get, post, put } from './http'
 
 // ==================== F01 座位表布局 ====================
 
@@ -53,13 +53,6 @@ export interface ColorLabel {
 
 export const getActivitySeatLayout = (activityId: number) =>
   get<SeatLayoutVO | null>('/seat-layouts/activity', { activityId })
-export const listActivitySeatLayouts = (activityId: number) =>
-  get<SeatLayoutVO[]>('/seat-layouts/activity/all', { activityId })
 export const listSeatTemplates = () => get<SeatLayoutVO[]>('/seat-layouts/templates')
 export const createSeatLayout = (data: SeatLayoutSave) => post<number>('/seat-layouts', data)
 export const updateSeatLayout = (id: number, data: SeatLayoutSave) => put<void>(`/seat-layouts/${id}`, data)
-export const saveSeatLayoutAsTemplate = (id: number, category?: string) =>
-  post<number>(`/seat-layouts/${id}/save-as-template`, undefined, { params: { category } })
-export const createSeatLayoutFromTemplate = (templateId: number, activityId: number, name?: string) =>
-  post<number>('/seat-layouts/from-template', undefined, { params: { templateId, activityId, name } })
-export const deleteSeatTemplate = (id: number) => del<void>(`/seat-layouts/templates/${id}`)

@@ -137,10 +137,6 @@ public class AgentOrchestrator {
         return managed(message,conversationId,ctx,streamId,refs,collabEnabled);
     }
 
-    public String chatAsync(String message, Long conversationId, ToolContext ctx) {
-        return (String) submitChat(message, conversationId, ctx, List.of(), true).get("streamId");
-    }
-
     public Map<String, Object> submitChat(String message, Long conversationId, ToolContext ctx,
                                           List<Map<String, Object>> refs, boolean collab) {
         if (conversationId != null) conversations.require(conversationId, ctx.getUserId());

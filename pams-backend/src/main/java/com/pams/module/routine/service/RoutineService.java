@@ -302,10 +302,6 @@ public class RoutineService {
                 && !com.pams.module.agent.core.ToolContext.current(null,null).hasPermission("schedule:publish"))
             throw new BizException(403,"修改已生效班次需要排班发布权限");
     }
-    private Schedule getSchedule(Long id) {
-        return scheduleRepository.findById(id).orElseThrow(() -> new BizException(2401, "排班不存在"));
-    }
-
     private static String weekdayName(Integer weekday) {
         if (weekday == null) return "";
         String[] names = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
@@ -348,31 +344,6 @@ public class RoutineService {
             signinService.recordSelfCheckin(schedule, saved);
         }
         return saved;
-    }
-
-    @Transactional
-    public Attendance createAttendance(AttendanceRequest req) {
-        Attendance a = new Attendance();
-        a.setScheduleId(req.getScheduleId());
-        a.setPersonId(req.getPersonId());
-        a.setPersonName(req.getPersonName());
-        a.setStatus(req.getStatus());
-        a.setRemark(req.getRemark());
-        a.setRecordTime(BusinessTime.now());
-        a.setCreatedAt(BusinessTime.now());
-        return attendanceRepository.save(a);
-    }
-
-    /** 按 scheduleId/weekNo/personName 过滤考勤列表 */
-    public List<Attendance> listAttendances(Long scheduleId, Integer weekNo, String personName) {
-        List<Attendance> all = attendanceRepository.findAll();
-        // 仅当按周次过滤时才需要排班数据；批量加载替代逐条 findById 的 N+1
-        Map<Long, Schedule> scheduleById = weekNo != null ? loadScheduleByIds(all) : Map.of();
-        return all.stream()
-                .filter(a -> scheduleId == null || scheduleId.equals(a.getScheduleId()))
-                .filter(a -> weekNo == null || matchesWeekNo(a, weekNo, scheduleById))
-                .filter(a -> personName == null || personName.isBlank() || a.getPersonName().contains(personName))
-                .collect(Collectors.toList());
     }
 
     /**

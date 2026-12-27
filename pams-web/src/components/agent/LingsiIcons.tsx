@@ -138,15 +138,6 @@ export function Caret({ size = 16, open = false }: IconProps & { open?: boolean 
   )
 }
 
-/** 发送 */
-export function Send({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)} aria-hidden>
-      <path d="M14 2L7 9M14 2l-4.6 12-2.4-5-5-2.4z" />
-    </svg>
-  )
-}
-
 /** 向上发送 */
 export function ArrowUp({ size = 16 }: IconProps) {
   return (
@@ -220,17 +211,6 @@ export function Rules({ size = 16 }: IconProps) {
     <svg {...base(size)} aria-hidden>
       <path d="M3 4.2h10M3 8h10M3 11.8h6" />
       <circle cx="12" cy="11.8" r="1.5" />
-    </svg>
-  )
-}
-
-/** 能力清单 / 工具箱 */
-export function Toolbox({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)} aria-hidden>
-      <rect x="2" y="5.4" width="12" height="8" rx="1.6" />
-      <path d="M6 5.4V3.8A1.2 1.2 0 017.2 2.6h1.6A1.2 1.2 0 0110 3.8v1.6" />
-      <path d="M2 8.6h12" />
     </svg>
   )
 }
@@ -322,16 +302,6 @@ export function Pencil({ size = 16 }: IconProps) {
   return (
     <svg {...base(size)} aria-hidden>
       <path d="M10.8 2.8l2.4 2.4-8 8-3 .6.6-3z" />
-    </svg>
-  )
-}
-
-/** 产物（落库产生的实体变更） */
-export function Artifact({ size = 16 }: IconProps) {
-  return (
-    <svg {...base(size)} aria-hidden>
-      <path d="M3.2 6.6l4.8-2.4 4.8 2.4-4.8 2.4z" />
-      <path d="M3.2 10.2l4.8 2.4 4.8-2.4" />
     </svg>
   )
 }

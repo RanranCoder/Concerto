@@ -1,4 +1,4 @@
-import { get, post, put, del, http } from './http'
+import { get, post, put, del } from './http'
 
 export type SigninScanMode = 'ACCOUNT' | 'GUEST'
 
@@ -56,8 +56,6 @@ export const createSignin = (data: SigninSave) => post<SigninVO>('/signins', dat
 export const deleteSignin = (id: number) => del<void>(`/signins/${id}`)
 export const countSignins = (activityId: number) =>
   get<number>(`/signins/${activityId}/count`)
-export const generateSigninToken = (activityId: number, scanMode?: SigninScanMode) =>
-  post<SigninToken>('/signins/token', { activityId, scanMode })
 /** 正式考勤使用组织账号，访客签到以自报字段登记。 */
 export const scanSignin = (data: {
   purpose?: string
@@ -96,13 +94,6 @@ export const getScanConfig = async (token: string): Promise<ScanConfigVO> => {
 
 // ==================== 应签名单 ====================
 
-export interface SigninRosterVO {
-  id: number
-  activityId: number
-  fields: Record<string, string>
-  signed: boolean
-}
-
 export interface SigninFieldConfigVO {
   id: number
   activityId: number
@@ -120,32 +111,6 @@ export interface SigninSummaryVO {
   unsigned: number
 }
 
-export interface SigninRosterUploadResult {
-  added: number
-  skipped: number
-}
-
-export type RosterStatus = 'ALL' | 'SIGNED' | 'UNSIGNED'
-
-/** 应签名单列表（status：ALL/SIGNED/UNSIGNED，缺省 ALL） */
-export const listRoster = (activityId: number, status?: RosterStatus) =>
-  get<SigninRosterVO[]>('/signins/roster', { activityId, status })
-
-/** 上传 Excel 应签名单（multipart：activityId + file）。用原生 http.post，axios 自动设 multipart 头 */
-export const uploadRoster = (activityId: number, file: File) => {
-  const form = new FormData()
-  form.append('activityId', String(activityId))
-  form.append('file', file)
-  return http.post('/signins/roster/upload', form) as unknown as Promise<SigninRosterUploadResult>
-}
-
-/** 删除名单行 */
-export const deleteRoster = (id: number) => del<void>(`/signins/roster/${id}`)
-
-/** 应签汇总：expected/signed/unsigned */
-export const rosterSummary = (activityId: number) =>
-  get<SigninSummaryVO>('/signins/roster/summary', { activityId })
-
 /** 获取名单表头字段列表（从已上传的名单中提取） */
 export const getRosterHeaders = (activityId: number) =>
   get<string[]>('/signins/roster/headers', { activityId })
@@ -161,10 +126,6 @@ export const saveSigninFields = (
   activityId: number,
   fields: Array<{ fieldName: string; fieldKey: string; required: boolean; fieldType: string }>,
 ) => put<void>('/signins/fields', fields, { params: { activityId } })
-
-/** 手动补签（幂等）：对未签名单行补建签到记录，返回实际补签条数 */
-export const backfillSignins = (activityId: number, rosterIds: number[]) =>
-  post<number>('/signins/backfill', { activityId, rosterIds })
 
 /** 活动级签到凭证（单码）：token 只绑定活动，刷新即作废旧码 */
 export type ActivitySigninToken = Omit<SigninToken, 'qrContent'> & { qrContent?: string }

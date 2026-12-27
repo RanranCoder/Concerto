@@ -53,14 +53,6 @@ public class Blackboard {
         findings.add(f);
     }
 
-    public void addDecision(String by, String verdict, String reason) {
-        Decision d = new Decision();
-        d.setBy(by);
-        d.setVerdict(verdict);
-        d.setReason(reason);
-        decisions.add(d);
-    }
-
     /** 计划项：交由哪个 Agent 做什么。 */
     @Data
     public static class PlanItem {
